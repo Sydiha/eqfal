@@ -139,7 +139,10 @@ describeDatabase('optional monthly closing policy (PostgreSQL)', () => {
     try {
       await holder.query('BEGIN');
       await holder.query('SELECT id FROM fiscal_years WHERE id=$1 FOR UPDATE', [w.fy]);
-      const close = service.closeFiscalYear(w.fy, w.company, owner.id);
+      // Observe each concurrent promise the moment it is created so a rejection that lands
+      // before the awaits below can never surface as an unhandled rejection.
+      const settle = <T,>(p: Promise<T>) => p.then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
+      const close = settle(service.closeFiscalYear(w.fy, w.company, owner.id));
       let closeWaiting = false;
       for (let i = 0; i < 100; i++) {
         closeWaiting = (await h.count("SELECT COUNT(*) n FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%SELECT * FROM fiscal_years WHERE id = $1 AND company_id = $2 FOR UPDATE%'")) > 0;
@@ -148,7 +151,7 @@ describeDatabase('optional monthly closing policy (PostgreSQL)', () => {
       }
       expect(closeWaiting).toBe(true);
 
-      const create = periods.create(w.company, owner.id, w.fy, '2026-12-01', '2026-12-31');
+      const create = settle(periods.create(w.company, owner.id, w.fy, '2026-12-01', '2026-12-31'));
       let createWaiting = false;
       for (let i = 0; i < 100; i++) {
         createWaiting = (await h.count("SELECT COUNT(*) n FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%monthly-close-parent-lock%'")) > 0;
@@ -158,8 +161,11 @@ describeDatabase('optional monthly closing policy (PostgreSQL)', () => {
       expect(createWaiting).toBe(true);
       await holder.query('COMMIT');
 
-      await expect(close).resolves.toMatchObject({ status: 'closed' });
-      await expect(create).rejects.toMatchObject({ code: 'MONTHLY_CLOSE_FISCAL_YEAR_CLOSED' });
+      const closeResult = await close;
+      expect(closeResult).toMatchObject({ ok: true, value: { status: 'closed' } });
+      const createResult = await create;
+      expect(createResult.ok).toBe(false);
+      expect(createResult).toMatchObject({ error: { code: 'MONTHLY_CLOSE_FISCAL_YEAR_CLOSED' } });
       expect((await status(w)).status).toBe('closed');
       expect(await h.count("SELECT COUNT(*) n FROM monthly_close_periods WHERE fiscal_year_id=$1 AND period_start='2026-12-01'", [w.fy])).toBe(0);
     } finally {
