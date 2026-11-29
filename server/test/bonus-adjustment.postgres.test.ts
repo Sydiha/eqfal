@@ -22,7 +22,7 @@ db('approved bonus adjustments (PostgreSQL)', () => {
     const other = await h.company(`${label}-other`, outsider.id);
     await h.member(co, creator.id, ADJUST_CAPS);
     await h.member(co, approver.id, ADJUST_CAPS);
-    await h.member(co, recognizer.id, ['employee.view', 'employee_cost.salary.view', 'employee_cost.approve', 'accounting.journal.post']);
+    await h.member(co, recognizer.id, ADJUST_CAPS);
     await h.member(co, adjuster.id, ADJUST_CAPS);
     for (const u of [owner, creator, approver, recognizer, adjuster, outsider]) await u.client.login();
     const fy = await h.fiscalYear(co, 'FY2026', '2026-01-01', '2026-12-31');
@@ -67,7 +67,7 @@ db('approved bonus adjustments (PostgreSQL)', () => {
 
   it('enforces separation of duties for creator, approver and recognizer, and requires every capability', async () => {
     const x = await fixture('adj-sod');
-    for (const actor of [x.creator, x.approver]) {
+    for (const actor of [x.creator, x.approver, x.recognizer]) {
       const res = await x.adjust(x.body(), actor);
       expect(res.status, JSON.stringify(res.json)).toBe(403);
       expect(res.json.code).toBe('BONUS_ADJUSTMENT_SEPARATION_REQUIRED');
