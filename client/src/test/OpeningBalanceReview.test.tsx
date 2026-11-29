@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from './test-utils';
+import { act, fireEvent, screen, waitFor, within } from './test-utils';
 import { render } from './test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { OpeningBalanceReview } from '../components/OpeningBalanceReview';
@@ -91,20 +91,27 @@ describe('OpeningBalanceReview',()=>{
   const item=(id:string,ref:string)=>({id,category:'bank',account_id:cash.id,amount:'100.00',balance_side:'debit',source_type:'bank_statement',source_reference:ref,confidence:'high',note:null});
   const summary={debit:'100.00',credit:'0.00',difference:'100.00',confidence:{high:1,medium:0,low:0}};
   let releaseFirst:(r:Response)=>void=()=>undefined;
+  let firstRequested=false;
   vi.stubGlobal('fetch',vi.fn().mockImplementation((url:string)=>{
    if(url==='/api/fiscal-years')return response({fiscalYears:[year,year2]});
    if(url==='/api/accounts')return response({accounts:[cash,equity]});
    if(url.endsWith('/suggestions'))return response({suggestions:[]});
-   if(url===`/api/opening-balances/${year.id}`)return new Promise<Response>(resolve=>{releaseFirst=resolve;});
+   if(url===`/api/opening-balances/${year.id}`)return new Promise<Response>(resolve=>{firstRequested=true;releaseFirst=resolve;});
    if(url===`/api/opening-balances/${year2.id}`)return response({year:year2,review:{id:'r2',status:'draft',journal_entry_id:null},items:[item('i2','SECOND-YEAR')],summary});
    return response({});
   }));
   render(<OpeningBalanceReview canView canCreate canEdit canDelete canSubmit canReview canApprove onUnauthorized={vi.fn()}/>);
   await waitFor(()=>expect(screen.getByRole('combobox',{name:'Fiscal year'})).toBeInTheDocument());
+  // Ensure the first-year request is genuinely in flight (and releaseFirst is bound) before switching years.
+  await waitFor(()=>expect(firstRequested).toBe(true));
   fireEvent.change(screen.getByRole('combobox',{name:'Fiscal year'}),{target:{value:year2.id}});
   expect(await screen.findByText('SECOND-YEAR')).toBeInTheDocument();
-  releaseFirst(new Response(JSON.stringify({year,review:{id:'r1',status:'draft',journal_entry_id:null},items:[item('i1','FIRST-YEAR')],summary}),{status:200}));
-  await new Promise(resolve=>setTimeout(resolve,20));
+  // Resolve the stale response, then wait until the component has actually consumed its body.
+  const stale=new Response(JSON.stringify({year,review:{id:'r1',status:'draft',journal_entry_id:null},items:[item('i1','FIRST-YEAR')],summary}),{status:200});
+  const staleBodyRead=new Promise<void>(done=>{const json=stale.json.bind(stale);stale.json=()=>json().finally(done);});
+  releaseFirst(stale);
+  await staleBodyRead;
+  await act(async()=>{await Promise.resolve();});
   expect(screen.queryByText('FIRST-YEAR')).not.toBeInTheDocument();
   expect(screen.getByText('SECOND-YEAR')).toBeInTheDocument();
  });
