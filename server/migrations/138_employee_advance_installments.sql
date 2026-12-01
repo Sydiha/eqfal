@@ -148,7 +148,9 @@ BEGIN
  IF TG_OP='INSERT' THEN IF NEW.status='posted' THEN RAISE EXCEPTION 'payroll recovery can only post from an approved reservation' USING ERRCODE='23514'; END IF; RETURN NEW; END IF;
  IF TG_OP='DELETE' OR OLD.status IN('posted','released','expired') THEN RAISE EXCEPTION 'payroll recovery history is immutable' USING ERRCODE='55000'; END IF;
  IF OLD.status='selected' AND NEW.status='selected' THEN
-   IF (to_jsonb(NEW)-'reviewed_by'-'reviewed_at') IS DISTINCT FROM (to_jsonb(OLD)-'reviewed_by'-'reviewed_at') OR NEW.reviewed_by IS NULL THEN
+   -- Review evidence may be recorded once and is immutable afterwards.
+   IF (to_jsonb(NEW)-'reviewed_by'-'reviewed_at') IS DISTINCT FROM (to_jsonb(OLD)-'reviewed_by'-'reviewed_at')
+     OR OLD.reviewed_by IS NOT NULL OR OLD.reviewed_at IS NOT NULL OR NEW.reviewed_by IS NULL THEN
      RAISE EXCEPTION 'invalid or immutable payroll recovery transition' USING ERRCODE='55000'; END IF;
    RETURN NEW;
  END IF;
@@ -205,8 +207,18 @@ BEGIN
    SELECT status,issue_date INTO adv FROM employee_salary_advances WHERE id=NEW.advance_id AND company_id=NEW.company_id FOR UPDATE;
    IF adv.status IS DISTINCT FROM 'issued' THEN RAISE EXCEPTION 'installment plan requires an issued advance' USING ERRCODE='23514'; END IF;
    IF NEW.first_month<date_trunc('month',adv.issue_date)::date THEN RAISE EXCEPTION 'first installment month precedes the advance issue month' USING ERRCODE='23514'; END IF;
-   IF EXISTS(SELECT 1 FROM payroll_drafts d WHERE d.company_id=NEW.company_id AND d.period_month=NEW.first_month AND d.status='approved') THEN
-     RAISE EXCEPTION 'first installment month payroll is already approved' USING ERRCODE='23514'; END IF;
+   -- Only an editable (draft) or not yet created payroll month may start a plan.
+   -- approved covers posted payroll; cancelled/invalidated months keep their unique
+   -- period row (114) and can never carry payroll again.
+   IF EXISTS(SELECT 1 FROM payroll_drafts d WHERE d.company_id=NEW.company_id AND d.period_month=NEW.first_month AND d.status<>'draft')
+     OR EXISTS(SELECT 1 FROM journal_entries j JOIN payroll_drafts d ON d.id=j.source_id AND d.company_id=j.company_id
+       WHERE j.company_id=NEW.company_id AND j.source_type='payroll' AND j.status='posted' AND d.period_month=NEW.first_month) THEN
+     RAISE EXCEPTION 'first installment month payroll is no longer editable' USING ERRCODE='23514'; END IF;
+   -- Same closed-period rules as assertAccountingDateWritable (fiscal year, then monthly close).
+   -- Future months without a fiscal year or close period row are not restricted here.
+   IF EXISTS(SELECT 1 FROM fiscal_years f WHERE f.company_id=NEW.company_id AND f.status='closed' AND NEW.first_month BETWEEN f.start_date AND f.end_date)
+     OR EXISTS(SELECT 1 FROM monthly_close_periods m WHERE m.company_id=NEW.company_id AND m.status='closed' AND NEW.first_month BETWEEN m.period_start AND m.period_end) THEN
+     RAISE EXCEPTION 'first installment month is in a closed accounting period' USING ERRCODE='23514'; END IF;
    IF NOT EXISTS(SELECT 1 FROM payroll_deduction_policies p WHERE p.company_id=NEW.company_id AND p.status='approved' AND p.effective_from<=NEW.first_month) THEN
      RAISE EXCEPTION 'an approved payroll deduction policy is required' USING ERRCODE='23514'; END IF;
    IF NEW.supersedes_plan_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM employee_advance_installment_plans s WHERE s.id=NEW.supersedes_plan_id AND s.company_id=NEW.company_id AND s.advance_id=NEW.advance_id AND s.status='superseded') THEN
@@ -214,10 +226,11 @@ BEGIN
    RETURN NEW;
  END IF;
  IF OLD.status='approved' AND NEW.status IN('superseded','cancelled') AND (NEW.approved_by,NEW.approved_at) IS NOT DISTINCT FROM (OLD.approved_by,OLD.approved_at) THEN
-   -- In-flight (unreviewed, unapproved) selections under the old terms must be released first.
+   -- Active selected or reserved recoveries under the old terms must be released first
+   -- (selected: replace the selection; reserved: return the payroll draft to draft).
    IF EXISTS(SELECT 1 FROM payroll_employee_advance_recoveries r JOIN employee_advance_installments i ON i.id=r.installment_id AND i.company_id=r.company_id
-     WHERE i.company_id=OLD.company_id AND i.plan_id=OLD.id AND r.status='selected') THEN
-     RAISE EXCEPTION 'release selected installment recoveries before ending the plan' USING ERRCODE='55000'; END IF;
+     WHERE i.company_id=OLD.company_id AND i.plan_id=OLD.id AND r.status IN('selected','reserved')) THEN
+     RAISE EXCEPTION 'release selected or reserved installment recoveries before ending the plan' USING ERRCODE='55000'; END IF;
    RETURN NEW;
  END IF;
  RAISE EXCEPTION 'invalid or immutable installment plan transition' USING ERRCODE='55000';

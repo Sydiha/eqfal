@@ -184,13 +184,23 @@ db('advance installments migration 138 (PostgreSQL)',()=>{
   await link(x,x.draft,advance,march);
   const rec=(await h.q<{id:string}>('SELECT id FROM payroll_employee_advance_recoveries WHERE installment_id=$1',[march]))[0]!.id;
   await expect(h.q("UPDATE payroll_employee_advance_recoveries SET origin='manual' WHERE id=$1",[rec])).rejects.toThrow(/immutable/);
+  await expect(h.q('UPDATE payroll_employee_advance_recoveries SET reviewed_by=NULL,reviewed_at=NULL WHERE id=$1',[rec])).rejects.toThrow(/immutable/);
   await h.q('UPDATE payroll_employee_advance_recoveries SET reviewed_by=$2,reviewed_at=now() WHERE id=$1',[rec,x.editor.id]);
+  const firstReview=(await h.q('SELECT reviewed_by,reviewed_at FROM payroll_employee_advance_recoveries WHERE id=$1',[rec]))[0];
+  // Review evidence is recorded once: no re-review, no change of reviewer, no clearing while still selected.
+  await expect(h.q('UPDATE payroll_employee_advance_recoveries SET reviewed_at=now() WHERE id=$1',[rec])).rejects.toThrow(/immutable/);
+  await expect(h.q('UPDATE payroll_employee_advance_recoveries SET reviewed_by=$2 WHERE id=$1',[rec,x.approver.id])).rejects.toThrow(/immutable/);
+  await expect(h.q('UPDATE payroll_employee_advance_recoveries SET reviewed_by=NULL,reviewed_at=NULL WHERE id=$1',[rec])).rejects.toThrow(/immutable|review_pair/);
+  expect((await h.q('SELECT reviewed_by,reviewed_at FROM payroll_employee_advance_recoveries WHERE id=$1',[rec]))[0]).toEqual(firstReview);
   const approved=await approveDraft(x);expect(approved.status,JSON.stringify(approved.json)).toBe(200);
   await expect(h.q('UPDATE payroll_employee_advance_recoveries SET reviewed_at=now() WHERE id=$1',[rec])).rejects.toThrow(/immutable/);
   await expect(h.q("UPDATE employee_advance_installments SET proposed_amount=1 WHERE id=$1",[march])).rejects.toThrow(/frozen/);
-  // Rescheduling future months stays possible while this month is reserved.
-  await endPlan(p,x.approver.id);const p2=await plan(x,advance,{supersedes:p,first:'2026-04-01',amount:'40.00'});await approvePlan(p2,x.approver.id);
+  // A plan cannot be superseded or cancelled while an installment recovery is reserved.
+  await expect(endPlan(p,x.approver.id)).rejects.toThrow(/release selected or reserved/);
+  await expect(endPlan(p,x.approver.id,'cancelled')).rejects.toThrow(/release selected or reserved/);
   const posted=await x.poster.client.req('POST',`/payroll/drafts/${x.draft}/accounting-post`,{});expect(posted.status,JSON.stringify(posted.json)).toBe(201);
+  // Once posted (history), rescheduling future months is allowed.
+  await endPlan(p,x.approver.id);const p2=await plan(x,advance,{supersedes:p,first:'2026-04-01',amount:'40.00'});await approvePlan(p2,x.approver.id);
   const row=(await h.q('SELECT status,installment_id,origin,amount::text,reviewed_by FROM payroll_employee_advance_recoveries WHERE id=$1',[rec]))[0]!;
   expect(row).toEqual({status:'posted',installment_id:march,origin:'installment',amount:'10.06',reviewed_by:x.editor.id});
   expect(await h.count("SELECT count(*)::text n FROM journal_lines WHERE journal_entry_id=$1 AND memo='employee_salary_advance_receivable' AND credit=10.06",[posted.json.journal.id])).toBe(1);
@@ -236,6 +246,35 @@ db('advance installments migration 138 (PostgreSQL)',()=>{
   const totals=(await h.q<{principal:string;posted:string}>("SELECT a.amount::text principal,(SELECT COALESCE(sum(amount),0) FROM payroll_employee_advance_recoveries WHERE advance_id=a.id AND status='posted')::text posted FROM employee_salary_advances a WHERE a.id=$1",[advance]))[0]!;
   expect(Number(totals.posted)+Number(await balance(advance))).toBe(Number(totals.principal));
   await expect(h.q('DELETE FROM employee_advance_installments WHERE id=$1',[march])).rejects.toThrow(/immutable/);
+ });
+
+ it('rejects first months whose payroll is not editable or whose accounting period is closed, but not open future months',async()=>{
+  const x=await fixture('inst-first');const advance=await issueAdvance(x);await policy(x);
+  const fy=(await h.q<{id:string}>('SELECT id FROM fiscal_years WHERE company_id=$1',[x.co]))[0]!.id;
+  const tryFirst=async(first:string)=>{const p=await plan(x,advance,{first});try{await approvePlan(p,x.approver.id);return 'approved';}
+   catch(e){await endPlan(p,x.owner.id,'cancelled');return (e as Error).message;}};
+  // March draft approved (not yet posted).
+  expect((await approveDraft(x)).status).toBe(200);
+  expect(await tryFirst('2026-03-01')).toMatch(/no longer editable/);
+  // March posted.
+  expect((await x.poster.client.req('POST',`/payroll/drafts/${x.draft}/accounting-post`,{})).status).toBe(201);
+  expect(await tryFirst('2026-03-01')).toMatch(/no longer editable/);
+  // April draft cancelled: the month can never carry payroll again.
+  const april=await makeDraft(x,'2026-04-01');
+  const canceller=await h.user('inst-first-cancel');await h.member(x.co,canceller.id,['payroll.view','payroll.edit']);await canceller.client.login();
+  expect((await canceller.client.req('POST',`/payroll/drafts/${april}/lifecycle`,{action:'cancel',reason:'Draft created for the wrong month'})).status).toBe(200);
+  expect(await tryFirst('2026-04-01')).toMatch(/no longer editable/);
+  // May: closed monthly period.
+  await h.q("INSERT INTO monthly_close_periods(company_id,fiscal_year_id,period_start,period_end,status) VALUES($1,$2,'2026-05-01','2026-05-31','closed') ON CONFLICT(company_id,period_start,period_end) DO UPDATE SET status='closed'",[x.co,fy]);
+  expect(await tryFirst('2026-05-01')).toMatch(/closed accounting period/);
+  // 2027: closed fiscal year.
+  await h.fiscalYear(x.co,'FY2027','2027-01-01','2027-12-31','closed');
+  expect(await tryFirst('2027-03-01')).toMatch(/closed accounting period/);
+  // June: open draft month is allowed; 2028 has no fiscal year yet and is not restricted.
+  await makeDraft(x,'2026-06-01');
+  expect(await tryFirst('2026-06-01')).toBe('approved');
+  await endPlan((await h.q<{id:string}>("SELECT id FROM employee_advance_installment_plans WHERE advance_id=$1 AND status='approved'",[advance]))[0]!.id,x.approver.id);
+  expect(await tryFirst('2028-01-01')).toBe('approved');
  });
 
  it('isolates companies and writes no journal for policies, plans and installments',async()=>{
