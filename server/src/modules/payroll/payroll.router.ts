@@ -9,7 +9,7 @@ import { PayrollSettlementError, PayrollSettlementService } from './payroll-sett
 import { hasPrivilegedFinancialAuthority } from '../memberships/privileged-financial-authority';
 import { assertAccountingDateWritable } from '../monthly-close/accounting-period.guard';
 import { PayrollRecoveryCorrectionError,PayrollRecoveryCorrectionService } from './payroll-recovery-correction';
-import { AdvanceRecoveryPolicyError,assertDraftRecoveriesApprovable,assertEmployeeRecoveriesWithinPolicy,confirmProposals,proposeForEmployee } from './advance-recovery-proposal';
+import { AdvanceRecoveryPolicyError,assertDraftRecoveriesApprovable,assertEmployeeRecoveriesWithinPolicy,confirmProposals,findStaleProposals,proposeForEmployee } from './advance-recovery-proposal';
 
 export const payrollRouter=Router();
 const month=/^\d{4}-(0[1-9]|1[0-2])-01$/;
@@ -167,7 +167,7 @@ payrollRouter.post('/payroll/drafts/:id/employees/:employeeId/advance-recoveries
  const b=q.body;if(!uuid.test(q.params.id)||!uuid.test(q.params.employeeId)||!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).sort().join(',')!=='recovery_ids,version'||!Number.isInteger(b.version)||b.version<1||!Array.isArray(b.recovery_ids)||!b.recovery_ids.length||b.recovery_ids.length>50||b.recovery_ids.some((x:unknown)=>typeof x!=='string'||!uuid.test(x)))return void error(s,'PAYROLL_INVALID');
  const actor=getAuthenticatedContext(q)!.user.id;const c=await pool!.connect();try{await c.query('BEGIN');
   const d=await lockEditableLine(c,q,s,b.version);if(!d){await c.query('ROLLBACK');return;}
-  const reviewed=await confirmProposals(c,{company:company(q),draftId:q.params.id,employeeId:q.params.employeeId,actor,recoveryIds:b.recovery_ids});
+  const reviewed=await confirmProposals(c,{company:company(q),draftId:q.params.id,month:d.period_month,employeeId:q.params.employeeId,actor,recoveryIds:b.recovery_ids});
   // The reviewer becomes a draft contributor, so the existing self-approval rule applies.
   await c.query('INSERT INTO payroll_draft_contributors(company_id,draft_id,user_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[company(q),q.params.id,actor]);
   await c.query('UPDATE payroll_drafts SET version=version+1,updated_at=NOW() WHERE id=$1 AND company_id=$2',[q.params.id,company(q)]);
@@ -187,7 +187,10 @@ payrollRouter.get('/payroll/drafts/:id/advance-installments',...read,requireCapa
   JOIN employee_salary_advances a ON a.id=i.advance_id AND a.company_id=i.company_id
   LEFT JOIN LATERAL(SELECT x.* FROM payroll_employee_advance_recoveries x WHERE x.company_id=i.company_id AND x.installment_id=i.id AND x.draft_id=$2 AND x.status IN('selected','reserved','posted') LIMIT 1) r ON TRUE
   WHERE i.company_id=$1 AND i.due_month=$3 ORDER BY i.employee_id,i.due_month,a.issue_date,a.id`,[company(q),q.params.id,d.period_month])).rows;
- s.json({period_month:d.period_month,installments,review_required:installments.some(x=>x.review_required)});
+ // Stale automatic proposals (line, plan or policy changed since calculation) need refresh and fresh review.
+ const stale=await findStaleProposals(pool!,company(q),q.params.id,d.period_month);const staleBy=new Map(stale.map(x=>[x.recovery_id,x.reasons]));
+ for(const x of installments as Record<string,unknown>[]){const reasons=staleBy.get(x['recovery_id'] as string);x['stale']=!!reasons;x['stale_reasons']=reasons??[];}
+ s.json({period_month:d.period_month,installments,review_required:installments.some(x=>x.review_required),refresh_required:stale.length>0,stale_proposals:stale});
 }));
 payrollRouter.post('/payroll/drafts/:id/approve',...approve,route(async(q,s)=>{
  const b=q.body;

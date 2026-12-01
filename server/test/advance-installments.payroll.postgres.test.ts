@@ -180,7 +180,8 @@ db('advance installment payroll integration (PostgreSQL)',()=>{
   // Line edited after review below the cap: approval re-validates under lock.
   const april=await draft(x,'2026-04-01');await saveLine(x,april);await confirm(x,april,await pending(april));
   await saveLine(x,april,{salary:'1000.00',housing_allowance:'0.00'});
-  expect((await approve(x,april)).json).toMatchObject({code:'PAYROLL_DEDUCTION_LIMIT_EXCEEDED',details:{policy_cap_amount:'50.00'}});
+  // The reviewed proposal no longer matches the line: stale (refresh and review), not silently capped.
+  expect((await approve(x,april)).json).toMatchObject({code:'PAYROLL_RECOVERY_PROPOSAL_STALE',details:{proposals:[expect.objectContaining({reasons:expect.arrayContaining(['WAGE_BASE_CHANGED','POLICY_CAP_CHANGED','AMOUNT_EXCEEDS_CURRENT_PROPOSAL'])})]}});
  });
 
  it('is idempotent and concurrency safe, and isolates companies',async()=>{
@@ -232,5 +233,56 @@ db('advance installment payroll integration (PostgreSQL)',()=>{
   const s=await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${fresh.id}/schedule`,{through_month:'2026-06-01'});
   expect(s.json).toMatchObject({warnings:['ADVANCE_INSTALLMENT_DEFERRED_MONTHS_RESET'],reset_deferred_months:['2026-05-01']});
   expect((await propose(x,may)).json.outcomes[0]).toMatchObject({status:'proposed',proposed_amount:'150.00'});
+ });
+
+ it('treats reviewed proposals as stale when the payroll line changes their calculation evidence (6% plan, 5,000 then 4,000)',async()=>{
+  const x=await fixture('pc-stale-pct');const advance=await issueAdvance(x,'3000.00','2026-03-10');await approvedPolicy(x);
+  await approvedPlan(x,advance,{method:'percentage',fixed_amount:undefined,percentage:'6.00'});
+  const march=await draft(x,'2026-03-01');await saveLine(x,march);
+  const [rec]=await active(march);expect(rec).toMatchObject({amount:'300.00',origin:'installment'});
+  expect((await confirm(x,march,[rec!.id])).status).toBe(200);
+  // Wage base drops to 4,000: agreed is now 240, yet the old 300 still fits the 10% cap of 400.
+  await saveLine(x,march,{salary:'3000.00'});
+  expect(await active(march)).toEqual([expect.objectContaining({id:rec!.id,amount:'300.00',status:'selected',reviewed_by:x.editor.id})]); // nothing replaced silently
+  const view=(await x.editor.client.req('GET',`/payroll/drafts/${march}/advance-installments`)).json;
+  expect(view.refresh_required).toBe(true);
+  expect(view.installments[0]).toMatchObject({recovery_id:rec!.id,stale:true,stale_reasons:expect.arrayContaining(['WAGE_BASE_CHANGED','AGREED_AMOUNT_CHANGED','POLICY_CAP_CHANGED','NET_AVAILABLE_CHANGED','AMOUNT_EXCEEDS_CURRENT_PROPOSAL'])});
+  const blocked=await approve(x,march);expect(blocked.status).toBe(409);
+  expect(blocked.json).toMatchObject({code:'PAYROLL_RECOVERY_PROPOSAL_STALE',details:{required_action:'refresh_and_review',employee_ids:[x.employee],recovery_ids:[rec!.id],proposals:[expect.objectContaining({employee_id:x.employee,advance_id:advance})]}});
+  expect((await recs(march)).find(r=>r.id===rec!.id)!.status).toBe('selected');
+  // Explicit refresh releases the reviewed proposal (kept as history) and needs a fresh review.
+  const refreshed=await propose(x,march,true);expect(refreshed.status).toBe(200);
+  expect(refreshed.json.released).toEqual([expect.objectContaining({id:rec!.id,reviewed:true,amount:'300.00'})]);
+  expect(refreshed.json.outcomes[0]).toMatchObject({status:'proposed',agreed_amount:'240.00',proposed_amount:'240.00',policy_cap_amount:'400.00'});
+  expect((await approve(x,march)).json.code).toBe('PAYROLL_RECOVERY_PROPOSAL_UNREVIEWED');
+  await confirm(x,march,await pending(march));
+  expect((await approve(x,march)).status).toBe(200);
+  expect((await recs(march)).map(r=>[r.amount,r.status,r.end_reason])).toEqual(expect.arrayContaining([['300.00','released','installment_proposal_refreshed'],['240.00','reserved',null]]));
+ });
+
+ it('detects stale fixed-amount proposals, refuses reviewing them, and accepts unchanged lines',async()=>{
+  const x=await fixture('pc-stale-fixed');const advance=await issueAdvance(x,'3000.00','2026-03-10');await approvedPolicy(x);await approvedPlan(x,advance);
+  // Unchanged payroll values: re-saving the same line keeps the proposal current.
+  const march=await draft(x,'2026-03-01');await saveLine(x,march);await saveLine(x,march);
+  expect((await x.editor.client.req('GET',`/payroll/drafts/${march}/advance-installments`)).json.refresh_required).toBe(false);
+  await confirm(x,march,await pending(march));expect((await approve(x,march)).status).toBe(200);
+  // Fixed 300 stays below the new cap, but cap and net evidence changed: stale until refreshed.
+  const april=await draft(x,'2026-04-01');await saveLine(x,april);
+  await saveLine(x,april,{deductions:'4600.00'}); // net 400: the 300 still fits, but the evidence changed
+  const ids=await pending(april);
+  const r=await confirm(x,april,ids);expect(r.status).toBe(409);
+  expect(r.json).toMatchObject({code:'PAYROLL_RECOVERY_PROPOSAL_STALE',details:{required_action:'refresh_and_review',employee_ids:[x.employee],recovery_ids:ids}});
+  expect((await approve(x,april)).json.code).toBe('PAYROLL_RECOVERY_PROPOSAL_UNREVIEWED');
+  const again=await propose(x,april,true);expect(again.json.outcomes[0]).toMatchObject({proposed_amount:'300.00',net_available_amount:'400.00',limited_by:'none'});
+  await confirm(x,april,await pending(april));expect((await approve(x,april)).status).toBe(200);
+ });
+
+ it('marks proposals stale after a policy change even when the amount still fits',async()=>{
+  const x=await fixture('pc-stale-policy');const advance=await issueAdvance(x,'3000.00','2026-03-10');const pol=await approvedPolicy(x);await approvedPlan(x,advance);
+  const march=await draft(x,'2026-03-01');await saveLine(x,march);await confirm(x,march,await pending(march));
+  expect((await x.approver.client.req('POST',`/payroll/deduction-policies/${pol.id}/retire`,{row_version:pol.row_version,reason:'Replaced by an updated policy'})).status).toBe(200);
+  await approvedPolicy(x,{advance_recovery_max_pct:'20.00'}); // 300 still fits the new 1,000 cap
+  const res=await approve(x,march);
+  expect(res.json).toMatchObject({code:'PAYROLL_RECOVERY_PROPOSAL_STALE',details:{proposals:[expect.objectContaining({reasons:expect.arrayContaining(['POLICY_CHANGED','POLICY_CAP_CHANGED'])})]}});
  });
 });

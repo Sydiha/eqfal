@@ -193,6 +193,62 @@ export async function assertEmployeeRecoveriesWithinPolicy(c: Queryable, o: { co
   }
 }
 
+export type StaleProposal = { recovery_id: string; employee_id: string; advance_id: string; installment_id: string; reasons: string[] };
+
+/**
+ * Recomputes every selected automatic (installment) proposal of a draft from the current
+ * payroll line, plan terms and policy in force, and compares it with the stored calculation
+ * evidence. Any difference in wage base, agreed amount, policy version, policy cap or
+ * available net (or a link that is no longer due/approved) makes the proposal stale, even
+ * when the old amount would still fit the current cap. Read-only: nothing is rewritten.
+ * Order and cap/net consumption mirror proposeForEmployee: manual selections first, then
+ * installment proposals by due month, advance issue date, advance id.
+ */
+export async function findStaleProposals(c: Queryable, company: string, draftId: string, month: string, employeeId?: string): Promise<StaleProposal[]> {
+  const rows = (await c.query<{ id: string; employee_id: string; advance_id: string; amount: string; origin: string; installment_id: string | null;
+    i_status: string | null; plan_status: string | null; method: string | null; fixed_amount: string | null; percentage: string | null;
+    wage_base_amount: string | null; agreed_amount: string | null; policy_id: string | null; policy_cap_amount: string | null; net_available_amount: string | null; proposed_amount: string | null }>(
+    `SELECT r.id,r.employee_id,r.advance_id,r.amount::text,r.origin,r.installment_id,i.status i_status,p.status plan_status,p.method,p.fixed_amount::text,p.percentage::text,
+       i.wage_base_amount::text,i.agreed_amount::text,i.policy_id,i.policy_cap_amount::text,i.net_available_amount::text,i.proposed_amount::text
+     FROM payroll_employee_advance_recoveries r
+     JOIN employee_salary_advances a ON a.id=r.advance_id AND a.company_id=r.company_id
+     LEFT JOIN employee_advance_installments i ON i.id=r.installment_id AND i.company_id=r.company_id
+     LEFT JOIN employee_advance_installment_plans p ON p.id=i.plan_id AND p.company_id=i.company_id
+     WHERE r.company_id=$1 AND r.draft_id=$2 AND r.status='selected' AND ($3::uuid IS NULL OR r.employee_id=$3)
+     ORDER BY r.employee_id,i.due_month NULLS FIRST,a.issue_date,a.id`, [company, draftId, employeeId ?? null])).rows;
+  if (!rows.some(r => r.origin === 'installment')) return [];
+  const policy = await policyInForce(c, company, month);
+  const out: StaleProposal[] = [];
+  const employees = [...new Set(rows.map(r => r.employee_id))];
+  for (const emp of employees) {
+    const list = rows.filter(r => r.employee_id === emp);
+    const auto = list.filter(r => r.origin === 'installment');
+    if (!auto.length) continue;
+    const line = (await c.query<PayrollLine>(lineSql, [company, draftId, emp])).rows[0];
+    const limits = line ? employeeLimits(line, policy) : null;
+    let used = list.filter(r => r.origin !== 'installment').reduce((s, r) => s + cents(r.amount), 0n);
+    for (const r of auto) {
+      const reasons: string[] = [];
+      if (r.i_status !== 'due' || r.plan_status !== 'approved') reasons.push('INSTALLMENT_NOT_DUE');
+      if (!line || !limits) reasons.push('PAYROLL_LINE_MISSING');
+      if ((r.policy_id ?? null) !== (policy?.id ?? null)) reasons.push('POLICY_CHANGED');
+      if (line && limits && policy && limits.base !== null && limits.cap !== null) {
+        const agreed = r.method === 'fixed' ? cents(r.fixed_amount!) : percentOf(limits.base, r.percentage!);
+        const cap = max0(limits.cap - used), net = max0(limits.net - used);
+        const same = (stored: string | null, now: bigint) => stored !== null && cents(stored) === now;
+        if (!same(r.wage_base_amount, limits.base)) reasons.push('WAGE_BASE_CHANGED');
+        if (!same(r.agreed_amount, agreed)) reasons.push('AGREED_AMOUNT_CHANGED');
+        if (!same(r.policy_cap_amount, cap)) reasons.push('POLICY_CAP_CHANGED');
+        if (!same(r.net_available_amount, net)) reasons.push('NET_AVAILABLE_CHANGED');
+        if (r.proposed_amount === null || cents(r.amount) > cents(r.proposed_amount) || cents(r.amount) > min(agreed, cap, net)) reasons.push('AMOUNT_EXCEEDS_CURRENT_PROPOSAL');
+      }
+      if (reasons.length) out.push({ recovery_id: r.id, employee_id: emp, advance_id: r.advance_id, installment_id: r.installment_id!, reasons: [...new Set(reasons)] });
+      used += cents(r.amount);
+    }
+  }
+  return out;
+}
+
 /**
  * Payroll approval gate (runs under the draft lock, before reservation): every automatic
  * proposal must be explicitly reviewed, every installment link must still be current
@@ -208,16 +264,16 @@ export async function assertDraftRecoveriesApprovable(c: Queryable, company: str
      WHERE r.company_id=$1 AND r.draft_id=$2 AND r.status='selected' ORDER BY r.employee_id,r.advance_id`, [company, draftId])).rows;
   const unreviewed = rows.filter(r => r.origin === 'installment' && !r.reviewed);
   if (unreviewed.length) throw new AdvanceRecoveryPolicyError(409, 'PAYROLL_RECOVERY_PROPOSAL_UNREVIEWED', { employee_ids: [...new Set(unreviewed.map(r => r.employee_id))], recovery_ids: unreviewed.map(r => r.id) });
-  const policy = await policyInForce(c, company, month);
-  const stale = rows.filter(r => r.installment_id && (r.i_status !== 'due' || r.plan_status !== 'approved' || r.i_policy !== (policy?.id ?? null)));
-  if (stale.length) throw new AdvanceRecoveryPolicyError(409, 'PAYROLL_RECOVERY_PROPOSAL_STALE', { employee_ids: [...new Set(stale.map(r => r.employee_id))], recovery_ids: stale.map(r => r.id) });
+  const stale = await findStaleProposals(c, company, draftId, month);
+  if (stale.length) throw new AdvanceRecoveryPolicyError(409, 'PAYROLL_RECOVERY_PROPOSAL_STALE', {
+    required_action: 'refresh_and_review', employee_ids: [...new Set(stale.map(r => r.employee_id))], recovery_ids: stale.map(r => r.recovery_id), proposals: stale });
   const byEmployee = new Map<string, typeof rows>();
   for (const r of rows) byEmployee.set(r.employee_id, [...(byEmployee.get(r.employee_id) ?? []), r]);
   for (const [employeeId, list] of byEmployee) await assertEmployeeRecoveriesWithinPolicy(c, { company, draftId, month, employeeId, recoveries: list });
 }
 
 /** Records explicit review of exactly the listed unreviewed automatic proposals of one employee. */
-export async function confirmProposals(c: Queryable, o: { company: string; draftId: string; employeeId: string; actor: string; recoveryIds: string[] }) {
+export async function confirmProposals(c: Queryable, o: { company: string; draftId: string; month: string; employeeId: string; actor: string; recoveryIds: string[] }) {
   const pending = (await c.query<{ id: string; advance_id: string; amount: string }>(`SELECT id,advance_id,amount::text FROM payroll_employee_advance_recoveries
     WHERE company_id=$1 AND draft_id=$2 AND employee_id=$3 AND status='selected' AND origin='installment' AND reviewed_by IS NULL ORDER BY id FOR UPDATE`, [o.company, o.draftId, o.employeeId])).rows;
   if (!pending.length) throw new AdvanceRecoveryPolicyError(409, 'PAYROLL_RECOVERY_NOTHING_TO_REVIEW');
@@ -225,6 +281,9 @@ export async function confirmProposals(c: Queryable, o: { company: string; draft
   if (want.length !== o.recoveryIds.length || want.join(',') !== pending.map(p => p.id).join(',')) {
     throw new AdvanceRecoveryPolicyError(409, 'PAYROLL_RECOVERY_REVIEW_MISMATCH', { pending_recovery_ids: pending.map(p => p.id) });
   }
+  // A proposal whose calculation evidence no longer matches the payroll line cannot be reviewed; refresh first.
+  const stale = (await findStaleProposals(c, o.company, o.draftId, o.month, o.employeeId)).filter(x => want.includes(x.recovery_id));
+  if (stale.length) throw new AdvanceRecoveryPolicyError(409, 'PAYROLL_RECOVERY_PROPOSAL_STALE', { required_action: 'refresh_and_review', employee_ids: [o.employeeId], recovery_ids: stale.map(x => x.recovery_id), proposals: stale });
   await c.query(`UPDATE payroll_employee_advance_recoveries SET reviewed_by=$4,reviewed_at=clock_timestamp() WHERE company_id=$1 AND draft_id=$2 AND id=ANY($3::uuid[])`, [o.company, o.draftId, want, o.actor]);
   return pending;
 }
