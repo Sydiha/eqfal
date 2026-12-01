@@ -233,6 +233,9 @@ db('advance installment APIs (PostgreSQL)',()=>{
   const may=await makeDraft(x,'2026-05-01');
   const payApprover=await h.user('adopt-sup-pay');await h.member(x.co,payApprover.id,['payroll.view','payroll.approve']);await payApprover.client.login();
   const reopener=await h.user('adopt-sup-reopen');await h.member(x.co,reopener.id,['payroll.view','payroll.approve','payroll.edit']);await reopener.client.login();
+  // PR-C: saving the May line proposed the installment automatically; this scenario needs May
+  // approved without a recovery, so the proposal is explicitly released first.
+  const rel=await x.editor.client.req('PUT',`/payroll/drafts/${may}/employees/${x.employee}/advance-recoveries`,{version:1,recoveries:[],confirm_replace_proposals:true});expect(rel.status,JSON.stringify(rel.json)).toBe(200);
   const v=(await h.q<{version:number}>('SELECT version FROM payroll_drafts WHERE id=$1',[may]))[0]!.version;
   const ap=await payApprover.client.req('POST',`/payroll/drafts/${may}/approve`,{version:v});expect(ap.status,JSON.stringify(ap.json)).toBe(200);
   const next=(await approvedPlan(x,advance,{fixed_amount:'40.00',first_month:'2026-04-01',supersedes_plan_id:old.id})).plan;

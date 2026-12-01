@@ -135,6 +135,11 @@ advanceInstallmentRouter.post('/employee-salary-advance-installment-plans/:planI
   if (!pid || !v || !reason) return invalid(res, PLAN_INVALID, 'Invalid cancellation request');
   const s = plans(res); if (s) res.json(await s.cancel(company(q), actor(q), pid, v, reason, ctx(q).capabilities.includes('employee_salary_advance.installment.approve')));
 }));
+advanceInstallmentRouter.get('/employee-salary-advance-installment-plans/:planId/schedule-preview', ...read, ...planView, route(async (q, res) => {
+  const pid = id(q.params['planId']); const through = month(q.query['through_month']);
+  if (!pid || !through) return invalid(res, PLAN_INVALID, 'Invalid schedule preview request');
+  const s = plans(res); if (s) res.json(await s.schedulePreview(company(q), pid, through));
+}));
 advanceInstallmentRouter.post('/employee-salary-advance-installment-plans/:planId/schedule', ...write, ...planView, requireCapability('employee_salary_advance.installment.manage'), route(async (q, res) => {
   const b = body(q.body, ['through_month']), pid = id(q.params['planId']), through = month(b?.['through_month']);
   if (!pid || !through) return invalid(res, PLAN_INVALID, 'Invalid schedule request');
