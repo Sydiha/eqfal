@@ -1,11 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '../i18n';
 import i18n from '../i18n';
 import { EmployeeCostCenter } from '../components/EmployeeCostCenter';
 import { EmployeeCostPayments } from '../components/EmployeeCostPayments';
 
-beforeEach(async()=>{await i18n.changeLanguage('en');vi.restoreAllMocks();});
+// These suites use 2026-11 fixtures; pin only Date so the component's "current month" does not depend on the wall clock.
+beforeEach(async()=>{vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-11-15T09:00:00Z'));await i18n.changeLanguage('en');vi.restoreAllMocks();});
+afterEach(()=>{vi.useRealTimers();});
 const onUnauthorized=vi.fn();
 const openTab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}));
 
