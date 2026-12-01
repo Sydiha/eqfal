@@ -232,6 +232,11 @@ export const advanceInstallmentsEn = {
     replaceTitle: 'Replace automatic installment proposals?', replaceWarning: 'Saving your manual recovery amounts will release these automatic installment proposals for this employee:',
     replaceNote: 'Choose Keep proposals to leave them unchanged; your other payroll line changes are already saved.', replaceConfirm: 'Replace with my amounts', replaceKeep: 'Keep proposals',
     replaceKept: 'Automatic installment proposals were kept. Your manual recovery amounts were not saved.', reviewedFlag: 'reviewed', unreviewedFlag: 'not reviewed',
+    partialSavedTitle: 'Payroll line saved. Recovery amounts were not saved.',
+    partialAction: 'Correct the recovery amounts if needed, then press Retry recovery amounts. Only the recovery amounts are sent; the saved payroll line is not sent again.',
+    partialFieldsLocked: 'Salary fields are locked because they are already saved. To change them, close this window and edit the employee again.',
+    retryRecovery: 'Retry recovery amounts', closeWithoutRecovery: 'Close without saving recovery',
+    partialClosed: 'Payroll line saved. Recovery amounts were not saved; the previous recovery selection is unchanged.',
   },
 };
 
@@ -368,5 +373,10 @@ export const advanceInstallmentsAr: typeof advanceInstallmentsEn = {
     replaceTitle: 'استبدال مقترحات الأقساط التلقائية؟', replaceWarning: 'حفظ مبالغ الاسترداد اليدوية سيلغي مقترحات الأقساط التلقائية التالية لهذا الموظف:',
     replaceNote: 'اختر «إبقاء المقترحات» لتركها دون تغيير؛ بقية تعديلات سطر المسير محفوظة بالفعل.', replaceConfirm: 'استبدالها بمبالغي', replaceKeep: 'إبقاء المقترحات',
     replaceKept: 'بقيت مقترحات الأقساط التلقائية. لم تُحفظ مبالغ الاسترداد اليدوية.', reviewedFlag: 'تمت مراجعته', unreviewedFlag: 'لم يُراجع',
+    partialSavedTitle: 'حُفظ سطر المسير. لم تُحفظ مبالغ الاسترداد.',
+    partialAction: 'صحّح مبالغ الاسترداد إن لزم، ثم اضغط «إعادة محاولة حفظ الاسترداد». تُرسل مبالغ الاسترداد فقط، ولا يُعاد إرسال سطر المسير المحفوظ.',
+    partialFieldsLocked: 'حقول الراتب مقفلة لأنها محفوظة بالفعل. لتعديلها أغلق النافذة وعدّل الموظف من جديد.',
+    retryRecovery: 'إعادة محاولة حفظ الاسترداد', closeWithoutRecovery: 'إغلاق دون حفظ الاسترداد',
+    partialClosed: 'حُفظ سطر المسير. لم تُحفظ مبالغ الاسترداد، والاسترداد المحدد سابقاً لم يتغير.',
   },
 };

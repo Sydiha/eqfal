@@ -314,6 +314,81 @@ describe('monthly payroll keeps installment proposals unless the user confirms',
     expect(requests.filter(r => r.url.endsWith('/advance-recoveries') && r.method === 'PUT')[1]!.body).toEqual({ recoveries: [{ advance_id: 'a1', amount: '100.00' }], version: 2, confirm_replace_proposals: true });
   });
 
+  const linePuts = (requests: Req[]) => requests.filter(r => r.url === '/api/payroll/drafts/d1/employees/e1' && r.method === 'PUT');
+  const recoveryPuts = (requests: Req[]) => requests.filter(r => r.url.endsWith('/advance-recoveries') && r.method === 'PUT');
+  const saveWithRecovery = async (value: string) => {
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Edit' }))[0]!);
+    fireEvent.change(await screen.findByDisplayValue('300.00'), { target: { value } });
+    fireEvent.change(screen.getByLabelText('Overtime'), { target: { value: '10.00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+  };
+
+  it('reports a partial save: payroll line saved, recovery not saved, with a safe retry action', async () => {
+    const requests = setup(() => json({ code: 'PAYROLL_DEDUCTION_LIMIT_EXCEEDED' }, 409));
+    render(<MonthlyPayroll companyId="company-1" capabilities={caps} onUnauthorized={vi.fn()} />);
+    await saveWithRecovery('900.00');
+    const banner = await screen.findByTestId('payroll-partial-save');
+    expect(within(banner).getByText('Payroll line saved. Recovery amounts were not saved.')).toBeInTheDocument();
+    expect(within(banner).getByText(/the saved payroll line is not sent again/)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/exceeds the approved policy limit/);
+    expect(screen.getByLabelText('Overtime')).toHaveAttribute('readonly');
+    expect(screen.getByRole('button', { name: 'Retry recovery amounts' })).toBeEnabled();
+    expect(linePuts(requests)).toHaveLength(1);
+    expect(recoveryPuts(requests)).toHaveLength(1);
+  });
+
+  it('retries only the recovery amounts with the saved line version and never resubmits the payroll line', async () => {
+    let attempt = 0;
+    const requests = setup(body => (++attempt === 1 ? json({ code: 'PAYROLL_DEDUCTION_LIMIT_EXCEEDED' }, 409) : json({ recoveries: body.recoveries })));
+    render(<MonthlyPayroll companyId="company-1" capabilities={caps} onUnauthorized={vi.fn()} />);
+    await saveWithRecovery('900.00');
+    await screen.findByTestId('payroll-partial-save');
+    fireEvent.change(screen.getByDisplayValue('900.00'), { target: { value: '250.00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry recovery amounts' }));
+    await waitFor(() => expect(recoveryPuts(requests)).toHaveLength(2));
+    expect(recoveryPuts(requests)[1]!.body).toEqual({ recoveries: [{ advance_id: 'a1', amount: '250.00' }], version: 2 });
+    expect(linePuts(requests)).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByTestId('payroll-partial-save')).toBeNull());
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps the proposal replacement confirmation during a recovery retry', async () => {
+    let attempt = 0;
+    const requests = setup(body => (++attempt === 1 ? json({ code: 'PAYROLL_CONFLICT' }, 409) : body.confirm_replace_proposals ? json({ recoveries: body.recoveries }) : json({ code: 'PAYROLL_RECOVERY_PROPOSAL_REPLACE_CONFIRM_REQUIRED', details: { proposals: [{ id: 'r1', advance_id: 'a1', amount: '300.00', reviewed: false }] } }, 409)));
+    render(<MonthlyPayroll companyId="company-1" capabilities={caps} onUnauthorized={vi.fn()} />);
+    await saveWithRecovery('100.00');
+    await screen.findByTestId('payroll-partial-save');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry recovery amounts' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Replace automatic installment proposals?' });
+    expect(recoveryPuts(requests).map(r => r.body.confirm_replace_proposals)).toEqual([undefined, undefined]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Replace with my amounts' }));
+    await waitFor(() => expect(recoveryPuts(requests)).toHaveLength(3));
+    expect(recoveryPuts(requests)[2]!.body).toEqual({ recoveries: [{ advance_id: 'a1', amount: '100.00' }], version: 2, confirm_replace_proposals: true });
+    expect(linePuts(requests)).toHaveLength(1);
+  });
+
+  it('closing after a partial save sends nothing and states what was and was not saved', async () => {
+    const requests = setup(() => json({ code: 'PAYROLL_DEDUCTION_LIMIT_EXCEEDED' }, 409));
+    render(<MonthlyPayroll companyId="company-1" capabilities={caps} onUnauthorized={vi.fn()} />);
+    await saveWithRecovery('900.00');
+    await screen.findByTestId('payroll-partial-save');
+    const before = writes(requests).length;
+    fireEvent.click(screen.getByRole('button', { name: 'Close without saving recovery' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(await screen.findByText('Payroll line saved. Recovery amounts were not saved; the previous recovery selection is unchanged.')).toBeInTheDocument();
+    expect(writes(requests)).toHaveLength(before);
+  });
+
+  it('shows the partial-save state in Arabic', async () => {
+    setup(() => json({ code: 'PAYROLL_DEDUCTION_LIMIT_EXCEEDED' }, 409));
+    render(<MonthlyPayroll companyId="company-1" capabilities={caps} onUnauthorized={vi.fn()} />);
+    await saveWithRecovery('900.00');
+    await screen.findByTestId('payroll-partial-save');
+    await act(async () => { await i18n.changeLanguage('ar'); });
+    expect(screen.getByText('حُفظ سطر المسير. لم تُحفظ مبالغ الاسترداد.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'إعادة محاولة حفظ الاسترداد' })).toBeInTheDocument();
+  });
+
   it('explains unreviewed and stale proposal approval refusals', async () => {
     mockApi(r => r.url === '/api/payroll/drafts?month=2026-11-01' ? json({ draft, employees: [line], available_employees: [] }) : r.url.endsWith('/approve') ? json({ code: 'PAYROLL_RECOVERY_PROPOSAL_STALE' }, 409) : undefined);
     render(<MonthlyPayroll companyId="company-1" capabilities={['payroll.view', 'payroll.approve']} onUnauthorized={vi.fn()} />);
