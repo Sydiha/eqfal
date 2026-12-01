@@ -179,8 +179,9 @@ db('advance installments migration 138 (PostgreSQL)',()=>{
  });
 
  it('keeps the existing reserve, post and correction path unchanged for installment-linked recoveries',async()=>{
-  const x=await fixture('inst-post');const advance=await issueAdvance(x);await policy(x);
-  const p=await plan(x,advance);await approvePlan(p,x.approver.id);const march=await installment(x,p,advance,'2026-03-01');
+  const x=await fixture('inst-post');const advance=await issueAdvance(x);const pol=await policy(x);
+  // PR-C: payroll approval requires the installment snapshot to use the policy in force.
+  const p=await plan(x,advance);await approvePlan(p,x.approver.id);const march=await installment(x,p,advance,'2026-03-01',{policyId:pol});
   await link(x,x.draft,advance,march);
   const rec=(await h.q<{id:string}>('SELECT id FROM payroll_employee_advance_recoveries WHERE installment_id=$1',[march]))[0]!.id;
   await expect(h.q("UPDATE payroll_employee_advance_recoveries SET origin='manual' WHERE id=$1",[rec])).rejects.toThrow(/immutable/);
@@ -230,7 +231,9 @@ db('advance installments migration 138 (PostgreSQL)',()=>{
   expect((await approveDraft(x)).status).toBe(200);
   expect((await x.poster.client.req('POST',`/payroll/drafts/${x.draft}/accounting-post`,{})).status).toBe(201);
   // May draft open with a selected installment blocks ending the plan until released.
-  const mayDraft=await makeDraft(x,'2026-05-01');await link(x,mayDraft,advance,may);
+  // PR-C: saving the May payroll line proposes the May installment automatically (no manual link needed).
+  const mayDraft=await makeDraft(x,'2026-05-01');
+  expect(await h.count("SELECT count(*)::text n FROM payroll_employee_advance_recoveries WHERE installment_id=$1 AND status='selected' AND origin='installment'",[may])).toBe(1);
   await expect(endPlan(p1,x.approver.id)).rejects.toThrow(/release selected/);
   await h.q("UPDATE payroll_employee_advance_recoveries SET status='released',ended_at=clock_timestamp(),end_reason='plan_superseded' WHERE installment_id=$1 AND status='selected'",[may]);
   await endPlan(p1,x.approver.id);

@@ -9,6 +9,7 @@ import { PayrollSettlementError, PayrollSettlementService } from './payroll-sett
 import { hasPrivilegedFinancialAuthority } from '../memberships/privileged-financial-authority';
 import { assertAccountingDateWritable } from '../monthly-close/accounting-period.guard';
 import { PayrollRecoveryCorrectionError,PayrollRecoveryCorrectionService } from './payroll-recovery-correction';
+import { AdvanceRecoveryPolicyError,assertDraftRecoveriesApprovable,assertEmployeeRecoveriesWithinPolicy,confirmProposals,proposeForEmployee } from './advance-recovery-proposal';
 
 export const payrollRouter=Router();
 const month=/^\d{4}-(0[1-9]|1[0-2])-01$/;
@@ -31,6 +32,8 @@ const route=(fn:(q:Request,s:Response)=>Promise<void>)=>(q:Request,s:Response,n:
 const company=(q:Request)=>getAuthenticatedContext(q)!.activeCompanyId!;
 const audit=new AuditLogRepository();
 const error=(s:Response,code:string,status=400)=>s.status(status).json({code,error:code});
+const policyFailure=(e:unknown,s:Response)=>{if(e instanceof AdvanceRecoveryPolicyError){s.status(e.status).json({code:e.code,error:e.code,details:e.details});return true;}return false;};
+const canSelectRecovery=(q:Request)=>getAuthenticatedContext(q)!.capabilities.includes('payroll.employee_advance_recovery.select');
 const validMonth=(v:unknown):v is string=>typeof v==='string'&&month.test(v)&&!Number.isNaN(Date.parse(v));
 const summary=`SELECT d.id,d.period_month::text,d.currency_code,d.version,d.status,d.approved_at::text,
  u.email approved_by_email,d.created_at::text,d.updated_at::text,
@@ -89,6 +92,14 @@ payrollRouter.put('/payroll/drafts/:id/employees/:employeeId',...write,route(asy
     ON CONFLICT(company_id,draft_id,employee_id) DO UPDATE SET salary=$4,allowances=$5,legacy_allowances=$6,housing_allowance=$7,transportation_allowance=$8,other_allowance=$9,bonus=$10,overtime=$11,deductions=$12,employer_contributions=$13,version=payroll_draft_employees.version+1,updated_at=NOW()`,[company(q),q.params.id,q.params.employeeId,...storedFields.map(f=>stored[f])]);
   await c.query('UPDATE payroll_drafts SET version=version+1,updated_at=NOW() WHERE id=$1 AND company_id=$2',[q.params.id,company(q)]);
   await c.query('INSERT INTO payroll_draft_contributors(company_id,draft_id,user_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[company(q),q.params.id,getAuthenticatedContext(q)!.user.id]);
+  // ADVANCE-PLAN-01 PR-C: ensure this month's installments exist and, for users who may
+  // select recoveries, add unreviewed proposals. Existing selections are never replaced.
+  // A proposal failure never blocks saving the payroll line; it is audited instead.
+  await c.query('SAVEPOINT advance_installment_proposal');
+  try{const r=await proposeForEmployee(c,{company:company(q),draftId:q.params.id,month:draft.period_month,employeeId:q.params.employeeId,actor:getAuthenticatedContext(q)!.user.id,propose:canSelectRecovery(q),refresh:false});
+   await c.query('RELEASE SAVEPOINT advance_installment_proposal');
+   if(r.outcomes.some(x=>x.status==='proposed'))await audit.logEvent({company_id:company(q),actor_user_id:getAuthenticatedContext(q)!.user.id,action:'payroll.advance_recovery.propose',entity_type:'payroll_draft',entity_id:q.params.id,after_data:{employee_id:q.params.employeeId,trigger:'payroll_line_save',policy_id:r.policy_id,outcomes:r.outcomes,warnings:r.warnings}},c);
+  }catch(e){await c.query('ROLLBACK TO SAVEPOINT advance_installment_proposal');await audit.logEvent({company_id:company(q),actor_user_id:getAuthenticatedContext(q)!.user.id,action:'payroll.advance_recovery.propose_failed',entity_type:'payroll_draft',entity_id:q.params.id,after_data:{employee_id:q.params.employeeId,error_code:(e as {code?:string}).code??'UNKNOWN'}},c);}
   await audit.logEvent({company_id:company(q),actor_user_id:getAuthenticatedContext(q)!.user.id,action:prior?'payroll.draft_employee.update':'payroll.draft_employee.create',entity_type:'payroll_draft_employee',entity_id:q.params.employeeId,before_data:prior?Object.fromEntries(storedFields.map(f=>[f,prior[f]])):null,after_data:{draft_id:q.params.id,employee_id:q.params.employeeId,version:(prior?.version??0)+1,...Object.fromEntries(storedFields.map(f=>[f,stored[f]]))}},c);
   await c.query('COMMIT');await detail(q,s,draft.period_month);
  }catch(e){await c.query('ROLLBACK');if((e as {code?:string}).code==='23514')return void error(s,'PAYROLL_INVALID');throw e;}finally{c.release();}
@@ -97,15 +108,19 @@ payrollRouter.put('/payroll/drafts/:id/employees/:employeeId',...write,route(asy
 // Selection is provisional while a draft is editable. Capacity is reserved only
 // by the approval transaction below.
 payrollRouter.put('/payroll/drafts/:id/employees/:employeeId/advance-recoveries',...write,requireCapability('payroll.employee_advance_recovery.select'),route(async(q,s)=>{
- const b=q.body;if(!uuid.test(q.params.id)||!uuid.test(q.params.employeeId)||!b||Object.keys(b).sort().join(',')!=='recoveries,version'||!Number.isInteger(b.version)||!Array.isArray(b.recoveries)||b.recoveries.some((x: any)=>!x||Object.keys(x).sort().join(',')!=='advance_id,amount'||!uuid.test(x.advance_id)||typeof x.amount!=='string'||!money.test(x.amount)||cents(x.amount)<=0n))return void error(s,'PAYROLL_INVALID');
+ const b=q.body;if(!uuid.test(q.params.id)||!uuid.test(q.params.employeeId)||!b||!(Object.keys(b).sort().join(',')==='recoveries,version'||(Object.keys(b).sort().join(',')==='confirm_replace_proposals,recoveries,version'&&typeof b.confirm_replace_proposals==='boolean'))||!Number.isInteger(b.version)||!Array.isArray(b.recoveries)||b.recoveries.some((x: any)=>!x||Object.keys(x).sort().join(',')!=='advance_id,amount'||!uuid.test(x.advance_id)||typeof x.amount!=='string'||!money.test(x.amount)||cents(x.amount)<=0n))return void error(s,'PAYROLL_INVALID');
  const c=await pool!.connect();try{await c.query('BEGIN');const d=(await c.query<{period_month:string;status:string}>('SELECT period_month::text,status FROM payroll_drafts WHERE id=$1 AND company_id=$2 FOR UPDATE',[q.params.id,company(q)])).rows[0];if(!d){await c.query('ROLLBACK');return void error(s,'PAYROLL_NOT_FOUND',404);}if(d.status!=='draft'){await c.query('ROLLBACK');return void error(s,'PAYROLL_ALREADY_APPROVED',409);}
  const line=(await c.query<{version:number;salary:string;allowances:string;bonus:string;overtime:string;deductions:string}>('SELECT version,salary::text,allowances::text,bonus::text,overtime::text,deductions::text FROM payroll_draft_employees WHERE company_id=$1 AND draft_id=$2 AND employee_id=$3 FOR UPDATE',[company(q),q.params.id,q.params.employeeId])).rows[0];if(!line||line.version!==b.version){await c.query('ROLLBACK');return void error(s,'PAYROLL_CONFLICT',409);}
  const ids=b.recoveries.map((x:any)=>x.advance_id);if(new Set(ids).size!==ids.length){await c.query('ROLLBACK');return void error(s,'PAYROLL_INVALID');}
  for(const x of b.recoveries){const a=(await c.query<{amount:string;employee_id:string;status:string}>('SELECT amount::text,employee_id,status FROM employee_salary_advances WHERE company_id=$1 AND id=$2 FOR UPDATE',[company(q),x.advance_id])).rows[0];if(!a||a.employee_id!==q.params.employeeId||a.status!=='issued'){await c.query('ROLLBACK');return void error(s,'PAYROLL_ADVANCE_INELIGIBLE',409);}const sums=(await c.query<{used:string}>('SELECT COALESCE(sum(amount) FILTER(WHERE status=\'posted\'),0)-COALESCE((SELECT sum(c.amount) FROM payroll_recovery_corrections c JOIN payroll_employee_advance_recoveries r ON r.id=c.recovery_id WHERE r.company_id=$1 AND r.advance_id=$2 AND c.status=\'posted\'),0) + COALESCE(sum(amount) FILTER(WHERE status=\'reserved\' AND expires_at>clock_timestamp()),0) used FROM payroll_employee_advance_recoveries WHERE company_id=$1 AND advance_id=$2',[company(q),x.advance_id])).rows[0]!;if(cents(sums.used)+cents(x.amount)>cents(a.amount)){await c.query('ROLLBACK');return void error(s,'PAYROLL_ADVANCE_BALANCE_EXCEEDED',409);}}
+ // PR-C: automatic installment proposals are never replaced silently; the caller must confirm.
+ const proposals=(await c.query<{id:string;advance_id:string;amount:string;reviewed:boolean}>("SELECT id,advance_id,amount::text,reviewed_by IS NOT NULL reviewed FROM payroll_employee_advance_recoveries WHERE company_id=$1 AND draft_id=$2 AND employee_id=$3 AND status='selected' AND origin='installment' ORDER BY id FOR UPDATE",[company(q),q.params.id,q.params.employeeId])).rows;
+ if(proposals.length&&b.confirm_replace_proposals!==true){await c.query('ROLLBACK');return void s.status(409).json({code:'PAYROLL_RECOVERY_PROPOSAL_REPLACE_CONFIRM_REQUIRED',error:'PAYROLL_RECOVERY_PROPOSAL_REPLACE_CONFIRM_REQUIRED',details:{proposals}});}
+ try{await assertEmployeeRecoveriesWithinPolicy(c,{company:company(q),draftId:q.params.id,month:d.period_month,employeeId:q.params.employeeId,recoveries:b.recoveries});}catch(e){await c.query('ROLLBACK');if(policyFailure(e,s))return;throw e;}
  await c.query("UPDATE payroll_employee_advance_recoveries SET status='released',ended_at=clock_timestamp(),end_reason='selection_replaced' WHERE company_id=$1 AND draft_id=$2 AND employee_id=$3 AND status='selected'",[company(q),q.params.id,q.params.employeeId]);
  for(const x of b.recoveries)await c.query("INSERT INTO payroll_employee_advance_recoveries(company_id,draft_id,employee_id,advance_id,amount,status,created_by) VALUES($1,$2,$3,$4,$5,'selected',$6)",[company(q),q.params.id,q.params.employeeId,x.advance_id,x.amount,getAuthenticatedContext(q)!.user.id]);
  const total=b.recoveries.reduce((v:any,x:any)=>v+cents(x.amount),0n);const gross=cents(line.salary)+cents(line.allowances)+cents(line.bonus)+cents(line.overtime);if(total+ cents(line.deductions)>gross){await c.query('ROLLBACK');return void error(s,'PAYROLL_INVALID');}
- await c.query('UPDATE payroll_drafts SET version=version+1,updated_at=NOW() WHERE id=$1 AND company_id=$2',[q.params.id,company(q)]);await audit.logEvent({company_id:company(q),actor_user_id:getAuthenticatedContext(q)!.user.id,action:'payroll.advance_recovery.select',entity_type:'payroll_draft',entity_id:q.params.id,after_data:{employee_id:q.params.employeeId,recoveries:b.recoveries}},c);await c.query('COMMIT');s.json({recoveries:b.recoveries});
+ await c.query('UPDATE payroll_drafts SET version=version+1,updated_at=NOW() WHERE id=$1 AND company_id=$2',[q.params.id,company(q)]);await audit.logEvent({company_id:company(q),actor_user_id:getAuthenticatedContext(q)!.user.id,action:'payroll.advance_recovery.select',entity_type:'payroll_draft',entity_id:q.params.id,after_data:{employee_id:q.params.employeeId,recoveries:b.recoveries,released_proposals:proposals}},c);await c.query('COMMIT');s.json({recoveries:b.recoveries});
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }));
 payrollRouter.get('/payroll/drafts/:id/employees/:employeeId/advance-recoveries',...read,requireCapability('payroll.employee_advance_recovery.view'),route(async(q,s)=>{
@@ -126,6 +141,53 @@ payrollRouter.get('/payroll/drafts/:id/employees/:employeeId/advance-recoveries'
    LEFT JOIN LATERAL(SELECT x.id,x.amount,x.status,x.expires_at FROM payroll_employee_advance_recoveries x WHERE x.company_id=a.company_id AND x.advance_id=a.id AND x.draft_id=$2 AND x.employee_id=$3 AND x.status IN('selected','reserved','posted') ORDER BY x.created_at DESC LIMIT 1) current ON TRUE
    WHERE a.company_id=$1 AND a.employee_id=$3 AND a.status='issued' ORDER BY a.issue_date DESC,a.id`,[company(q),q.params.id,q.params.employeeId])).rows;
  s.json({advances});
+}));
+// ADVANCE-PLAN-01 PR-C: installment proposals and their explicit review. Both run under the
+// draft row lock and only create or annotate `selected` recoveries; reservation and posting
+// stay in payroll approval and payroll accounting.
+const lockEditableLine=async(c:import('pg').PoolClient,q:Request,s:Response,version:number)=>{
+ const d=(await c.query<{period_month:string;status:string}>('SELECT period_month::text,status FROM payroll_drafts WHERE id=$1 AND company_id=$2 FOR UPDATE',[q.params.id,company(q)])).rows[0];
+ if(!d){error(s,'PAYROLL_NOT_FOUND',404);return null;}if(d.status!=='draft'){error(s,'PAYROLL_ALREADY_APPROVED',409);return null;}
+ const line=(await c.query<{version:number}>('SELECT version FROM payroll_draft_employees WHERE company_id=$1 AND draft_id=$2 AND employee_id=$3 FOR UPDATE',[company(q),q.params.id,q.params.employeeId])).rows[0];
+ if(!line||line.version!==version){error(s,'PAYROLL_CONFLICT',409);return null;}
+ return d;
+};
+payrollRouter.post('/payroll/drafts/:id/employees/:employeeId/advance-installments/propose',...write,requireCapability('payroll.employee_advance_recovery.select'),route(async(q,s)=>{
+ const b=q.body;if(!uuid.test(q.params.id)||!uuid.test(q.params.employeeId)||!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).sort().join(',')!=='refresh,version'||!Number.isInteger(b.version)||b.version<1||typeof b.refresh!=='boolean')return void error(s,'PAYROLL_INVALID');
+ const actor=getAuthenticatedContext(q)!.user.id;const c=await pool!.connect();try{await c.query('BEGIN');
+  const d=await lockEditableLine(c,q,s,b.version);if(!d){await c.query('ROLLBACK');return;}
+  const r=await proposeForEmployee(c,{company:company(q),draftId:q.params.id,month:d.period_month,employeeId:q.params.employeeId,actor,propose:true,refresh:b.refresh});
+  if(r.released.length||r.outcomes.some(x=>x.status==='proposed'))await c.query('UPDATE payroll_drafts SET version=version+1,updated_at=NOW() WHERE id=$1 AND company_id=$2',[q.params.id,company(q)]);
+  await c.query('INSERT INTO payroll_draft_contributors(company_id,draft_id,user_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[company(q),q.params.id,actor]);
+  await audit.logEvent({company_id:company(q),actor_user_id:actor,action:'payroll.advance_recovery.propose',entity_type:'payroll_draft',entity_id:q.params.id,after_data:{employee_id:q.params.employeeId,trigger:'explicit',refresh:b.refresh,policy_id:r.policy_id,outcomes:r.outcomes,released:r.released,warnings:r.warnings}},c);
+  await c.query('COMMIT');s.json({period_month:d.period_month,...r});
+ }catch(e){await c.query('ROLLBACK');if(policyFailure(e,s))return;throw e;}finally{c.release();}
+}));
+payrollRouter.post('/payroll/drafts/:id/employees/:employeeId/advance-recoveries/confirm',...write,requireCapability('payroll.employee_advance_recovery.select'),route(async(q,s)=>{
+ const b=q.body;if(!uuid.test(q.params.id)||!uuid.test(q.params.employeeId)||!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).sort().join(',')!=='recovery_ids,version'||!Number.isInteger(b.version)||b.version<1||!Array.isArray(b.recovery_ids)||!b.recovery_ids.length||b.recovery_ids.length>50||b.recovery_ids.some((x:unknown)=>typeof x!=='string'||!uuid.test(x)))return void error(s,'PAYROLL_INVALID');
+ const actor=getAuthenticatedContext(q)!.user.id;const c=await pool!.connect();try{await c.query('BEGIN');
+  const d=await lockEditableLine(c,q,s,b.version);if(!d){await c.query('ROLLBACK');return;}
+  const reviewed=await confirmProposals(c,{company:company(q),draftId:q.params.id,employeeId:q.params.employeeId,actor,recoveryIds:b.recovery_ids});
+  // The reviewer becomes a draft contributor, so the existing self-approval rule applies.
+  await c.query('INSERT INTO payroll_draft_contributors(company_id,draft_id,user_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[company(q),q.params.id,actor]);
+  await c.query('UPDATE payroll_drafts SET version=version+1,updated_at=NOW() WHERE id=$1 AND company_id=$2',[q.params.id,company(q)]);
+  await audit.logEvent({company_id:company(q),actor_user_id:actor,action:'payroll.advance_recovery.confirm',entity_type:'payroll_draft',entity_id:q.params.id,after_data:{employee_id:q.params.employeeId,reviewed}},c);
+  await c.query('COMMIT');s.json({reviewed});
+ }catch(e){await c.query('ROLLBACK');if(policyFailure(e,s))return;throw e;}finally{c.release();}
+}));
+// Read model for the payroll month: installment snapshots, linked recovery and review state.
+payrollRouter.get('/payroll/drafts/:id/advance-installments',...read,requireCapability('payroll.employee_advance_recovery.view'),route(async(q,s)=>{
+ if(!uuid.test(q.params.id))return void error(s,'PAYROLL_INVALID');
+ const d=(await pool!.query<{period_month:string}>('SELECT period_month::text FROM payroll_drafts WHERE id=$1 AND company_id=$2',[q.params.id,company(q)])).rows[0];if(!d)return void error(s,'PAYROLL_NOT_FOUND',404);
+ const installments=(await pool!.query(`SELECT i.id installment_id,i.employee_id,i.advance_id,i.plan_id,p.method,p.status plan_status,i.due_month::text,i.status,i.reason,a.issue_date::text,
+   i.wage_base_amount::text,i.agreed_amount::text,i.policy_id,i.policy_cap_amount::text,i.net_available_amount::text,i.proposed_amount::text,i.limited_by,
+   (i.agreed_amount-i.proposed_amount)::text shortfall_amount,r.id recovery_id,r.origin recovery_origin,r.amount::text recovery_amount,r.status recovery_status,r.reviewed_by,r.reviewed_at::text,
+   (r.id IS NOT NULL AND r.origin='installment' AND r.status='selected' AND r.reviewed_by IS NULL) review_required
+  FROM employee_advance_installments i JOIN employee_advance_installment_plans p ON p.id=i.plan_id AND p.company_id=i.company_id
+  JOIN employee_salary_advances a ON a.id=i.advance_id AND a.company_id=i.company_id
+  LEFT JOIN LATERAL(SELECT x.* FROM payroll_employee_advance_recoveries x WHERE x.company_id=i.company_id AND x.installment_id=i.id AND x.draft_id=$2 AND x.status IN('selected','reserved','posted') LIMIT 1) r ON TRUE
+  WHERE i.company_id=$1 AND i.due_month=$3 ORDER BY i.employee_id,i.due_month,a.issue_date,a.id`,[company(q),q.params.id,d.period_month])).rows;
+ s.json({period_month:d.period_month,installments,review_required:installments.some(x=>x.review_required)});
 }));
 payrollRouter.post('/payroll/drafts/:id/approve',...approve,route(async(q,s)=>{
  const b=q.body;
@@ -153,6 +215,7 @@ payrollRouter.post('/payroll/drafts/:id/approve',...approve,route(async(q,s)=>{
     FROM payroll_draft_employees WHERE company_id=$1 AND draft_id=$2`,[company(q),q.params.id])).rows[0]!;
   if(totals.count==='0'){await c.query('ROLLBACK');return void error(s,'PAYROLL_EMPTY',400);}
   if(totals.invalid!=='0'){await c.query('ROLLBACK');return void error(s,'PAYROLL_INVALID',400);}
+  try{await assertDraftRecoveriesApprovable(c,company(q),q.params.id,draft.period_month);}catch(e){await c.query('ROLLBACK');if(policyFailure(e,s))return;throw e;}
   await c.query("UPDATE payroll_drafts SET status='approved',approved_by=$3,approved_at=NOW(),version=version+1,updated_at=NOW() WHERE id=$1 AND company_id=$2",[q.params.id,company(q),actor]);
   const selected=(await c.query<{advance_id:string;amount:string}>('SELECT advance_id,amount::text FROM payroll_employee_advance_recoveries WHERE company_id=$1 AND draft_id=$2 AND status=\'selected\' ORDER BY advance_id FOR UPDATE',[company(q),q.params.id])).rows;
   for(const x of selected){await c.query('SELECT id FROM employee_salary_advances WHERE id=$1 AND company_id=$2 FOR UPDATE',[x.advance_id,company(q)]);const sums=(await c.query<{used:string}>('SELECT (COALESCE(sum(amount) FILTER(WHERE status=\'posted\'),0)-COALESCE((SELECT sum(c.amount) FROM payroll_recovery_corrections c JOIN payroll_employee_advance_recoveries x ON x.id=c.recovery_id AND x.company_id=c.company_id WHERE c.company_id=$1 AND x.advance_id=$2 AND c.status=\'posted\'),0)+COALESCE(sum(amount) FILTER(WHERE status=\'reserved\' AND expires_at>clock_timestamp()),0))::text used FROM payroll_employee_advance_recoveries WHERE company_id=$1 AND advance_id=$2',[company(q),x.advance_id])).rows[0]!;const principal=(await c.query<{amount:string}>('SELECT amount::text FROM employee_salary_advances WHERE id=$1 AND company_id=$2 AND status=\'issued\'',[x.advance_id,company(q)] )).rows[0];if(!principal||cents(sums.used)+cents(x.amount)>cents(principal.amount)){await c.query('ROLLBACK');return void error(s,'PAYROLL_ADVANCE_BALANCE_EXCEEDED',409);}}
