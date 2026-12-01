@@ -307,17 +307,17 @@ it('shows posted advance balances and saves a linked recovery separately from ge
  expect(requests.find(r=>r.url==='/api/payroll/drafts/d1/employees/e1/advance-recoveries'&&r.method==='PUT')?.body).toEqual({version:2,recoveries:[{advance_id:'a1',amount:'10.00'}]});expect(requests.find(r=>r.url==='/api/payroll/drafts/d1/employees/e1'&&r.method==='PUT')?.body.deductions).toBe('5.00');
 });
 
-it('shows four payroll sections only for the permissions the user holds and keeps one active tab',async()=>{
+it('shows payroll sections (including PR-D deduction policies) only for the permissions the user holds and keeps one active tab',async()=>{
  const {fireEvent}=await import('@testing-library/react');
  const {default:i18n}=await import('../i18n');const original=i18n.language;await i18n.changeLanguage('en');
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.startsWith('/api/payroll/drafts?')?response({draft:null,employees:[],available_employees:[]}):response({liabilities:[],bank_transactions:[],settlements:[],exceptions:[],recoveries:[],corrections:[],lease_days:30,correction_approval_days:30})));
  try{
   const first=render(<MonthlyPayroll companyId="company-1" capabilities={['payroll.view']} onUnauthorized={()=>{}}/>);
-  expect(await screen.findAllByRole('tab')).toHaveLength(2);
+  expect(await screen.findAllByRole('tab')).toHaveLength(3);
   expect(screen.getByRole('tab',{name:'Payroll & employees'})).toHaveAttribute('aria-selected','true');
   first.unmount();
   render(<MonthlyPayroll companyId="company-1" capabilities={['payroll.view','payroll.settlement.view','payroll.employee_advance_recovery.view']} onUnauthorized={()=>{}}/>);
-  const tabs=await screen.findAllByRole('tab');expect(tabs).toHaveLength(4);
+  const tabs=await screen.findAllByRole('tab');expect(tabs).toHaveLength(5);
   expect(document.querySelectorAll('input[type="month"]')).toHaveLength(1);
   fireEvent.click(screen.getByRole('tab',{name:'Liability settlement'}));
   expect(document.querySelectorAll('input[type="month"]')).toHaveLength(1);
