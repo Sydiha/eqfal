@@ -68,6 +68,50 @@ db('payroll settlement API (PostgreSQL)',()=>{
   expect(duplicate.status).toBe(409);
   expect(await h.count("SELECT count(*) n FROM employee_bonus_balance_entries WHERE entitlement_id=$1 AND kind='bank'",[bonus!.id])).toBe(1);
  });
+ it('rejects a new-key re-allocation of a bank transaction already settled against the same bonus liability line',async()=>{
+  const x=await fixture('bonus-dup-bank');
+  const [employee]=await h.q<{id:string}>("INSERT INTO employees(company_id,employee_number,display_name,created_by) VALUES($1,'B2','Bonus employee',$2) RETURNING id",[x.co,x.owner.id]);
+  const [bonus]=await h.q<{id:string}>(`
+    INSERT INTO employee_bonus_entitlements(company_id,employee_id,request_key,frequency,period_start,period_end,
+      eligibility_condition,recognition_condition,calculation_method,calculation_value,basic_salary,
+      applicable_allowances,created_by,approved_by,approved_at)
+    VALUES($1,$2,$3,'monthly','2026-01-01','2026-01-31','Eligible','Verified','fixed',100,0,0,$4,$4,now()) RETURNING id
+  `,[x.co,employee!.id,randomUUID(),x.owner.id]);
+  const expense=await h.account(x.co,'BONUS2','expense','operating_expense');
+  const recognizer=await h.user('bonus-dup-recognizer');
+  await h.member(x.co,recognizer.id,['employee.view','employee_cost.salary.view','employee_cost.approve','accounting.journal.post']);
+  await recognizer.client.login();
+  const recognized=await recognizer.client.req('POST',`/employee-bonuses/${bonus!.id}/recognition`,{
+    fulfilled_on:'2026-02-01',accounting_date:'2026-02-01',evidence:'Signed evidence',
+    expense_account_id:expense,liability_account_id:x.liability,
+  });
+  expect(recognized.status,JSON.stringify(recognized.json)).toBe(201);
+  const [line]=await h.q<{id:string}>('SELECT id FROM journal_lines WHERE journal_entry_id=$1 AND credit>0',[recognized.json.journal_id]);
+  const bank=await x.tx('-100');
+  const bonusBody=(amount:string,key=randomUUID())=>({...x.body(bank,amount,key),liability_line_id:line!.id});
+  const first=await x.actor.client.req('POST','/payroll/settlements',bonusBody('60'));
+  expect(first.status,JSON.stringify(first.json)).toBe(201);
+  const counts=async()=>({
+    allocations:await h.count('SELECT count(*) n FROM payroll_settlement_allocations WHERE company_id=$1',[x.co]),
+    journals:await h.count('SELECT count(*) n FROM journal_entries WHERE company_id=$1',[x.co]),
+    lines:await h.count('SELECT count(*) n FROM journal_lines WHERE company_id=$1',[x.co]),
+    bonusBalance:await h.count('SELECT count(*) n FROM employee_bonus_balance_entries WHERE entitlement_id=$1',[bonus!.id]),
+    audit:await h.count('SELECT count(*) n FROM audit_log WHERE company_id=$1',[x.co]),
+  });
+  const amounts=async()=>({
+    allocated:(await h.q<{s:string}>('SELECT COALESCE(sum(amount),0)::text s FROM payroll_settlement_allocations WHERE liability_line_id=$1',[line!.id]))[0]!.s,
+    bankAllocated:(await h.q<{s:string}>('SELECT COALESCE(sum(amount),0)::text s FROM payroll_settlement_allocations WHERE bank_transaction_id=$1',[bank]))[0]!.s,
+  });
+  const before=await counts(),amountsBefore=await amounts();
+  expect(amountsBefore).toEqual({allocated:'60.00',bankAllocated:'60.00'});
+  // Remaining capacity is 100-60=40 on both the bank transaction and the bonus liability, so 20 fits in each.
+  // Same bank transaction + same bonus liability line, NEW idempotency key, amount 20, within the 40 remaining on both the bank row and the bonus liability line.
+  const dup=await x.actor.client.req('POST','/payroll/settlements',bonusBody('20'));
+  expect(dup.status,JSON.stringify(dup.json)).toBe(409);
+  expect(JSON.stringify(dup.json)).toContain('PAYROLL_SETTLEMENT_CONFLICT');
+  expect(await counts()).toEqual(before);
+  expect(await amounts()).toEqual(amountsBefore);
+ });
  it('posts partial and full settlement once with exact liability and bank lines',async()=>{
   const x=await fixture('api-post'),bank=await x.tx(),input=x.body(bank,'40');
   const a=await x.actor.client.req('POST','/payroll/settlements',input);expect(a.status,JSON.stringify(a.json)).toBe(201);
