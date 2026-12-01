@@ -213,7 +213,8 @@ export class AdvanceInstallmentPlanService {
 
   /**
    * Adds month rows (status 'due') from the plan's first month through `throughMonth`.
-   * Existing months are kept as they are; months whose payroll already left draft are skipped.
+   * Existing months of this plan are kept; unused months of a cancelled or superseded plan
+   * are adopted; months whose payroll already left draft are skipped.
    * Rows hold the agreed amount only; caps and proposals are computed in PR-C.
    */
   async schedule(company: string, actor: string, planId: string, throughMonth: string) {
@@ -226,9 +227,22 @@ export class AdvanceInstallmentPlanService {
       const span = monthsBetween(plan.first_month, throughMonth);
       if (span < 0 || span >= MAX_SCHEDULE_MONTHS) throw installmentError(400, 'ADVANCE_INSTALLMENT_SCHEDULE_RANGE_INVALID', `Schedule must end on or after the first month and cover at most ${MAX_SCHEDULE_MONTHS} months`);
       const months = Array.from({ length: span + 1 }, (_, i) => addMonths(plan.first_month, i));
+      // Months left on a cancelled or superseded plan of this advance are adopted by
+      // this approved plan when unused: not frozen (no reserved/posted recovery, payroll
+      // still draft) and no selected recovery. The row keeps its id, so the unique
+      // (company, advance, month) row and any released recovery history stay intact.
+      const adopted = (await c.query<{ due_month: string }>(`UPDATE employee_advance_installments i SET plan_id=$3,status='due',reason=NULL,agreed_amount=$5,wage_base_amount=NULL,
+          policy_id=NULL,policy_cap_amount=NULL,net_available_amount=NULL,proposed_amount=NULL,limited_by=NULL,updated_by=$6
+        FROM employee_advance_installment_plans p
+        WHERE p.id=i.plan_id AND p.company_id=i.company_id AND p.status IN('cancelled','superseded')
+          AND i.company_id=$1 AND i.advance_id=$2 AND i.due_month=ANY($4::date[]) AND ${NOT_FROZEN}
+          AND NOT EXISTS(SELECT 1 FROM payroll_employee_advance_recoveries r WHERE r.company_id=i.company_id AND r.installment_id=i.id AND r.status='selected')
+        RETURNING i.due_month::text`,
+      [company, plan.advance_id, planId, months, plan.method === 'fixed' ? plan.fixed_amount : null, actor])).rows.map(r => r.due_month).sort();
       const existing = new Set((await c.query<{ due_month: string }>('SELECT due_month::text FROM employee_advance_installments WHERE company_id=$1 AND advance_id=$2 AND due_month=ANY($3::date[])', [company, plan.advance_id, months])).rows.map(r => r.due_month));
       const locked = new Set((await c.query<{ period_month: string }>("SELECT period_month::text FROM payroll_drafts WHERE company_id=$1 AND period_month=ANY($2::date[]) AND status<>'draft'", [company, months])).rows.map(r => r.period_month));
       const toCreate = months.filter(m => !existing.has(m) && !locked.has(m));
+      const adoptedSet = new Set(adopted);
       const agreed = plan.method === 'fixed' ? plan.fixed_amount : null;
       if (toCreate.length) {
         await c.query(`INSERT INTO employee_advance_installments(company_id,plan_id,advance_id,employee_id,due_month,status,agreed_amount,created_by,updated_by)
@@ -237,9 +251,9 @@ export class AdvanceInstallmentPlanService {
       const balance = (await c.query<{ outstanding: string }>(`SELECT (${BALANCE})::text outstanding FROM employee_salary_advances a WHERE a.id=$1 AND a.company_id=$2`, [plan.advance_id, company])).rows[0]!.outstanding;
       const estimated = plan.method === 'fixed' && plan.fixed_amount && cents(plan.fixed_amount) > 0n
         ? Number((cents(balance) + cents(plan.fixed_amount) - 1n) / cents(plan.fixed_amount)) : null;
-      await this.audit.logEvent({ company_id: company, actor_user_id: actor, action: 'employee_salary_advance.installment.schedule', entity_type: 'employee_advance_installment_plan', entity_id: planId, after_data: { through_month: throughMonth, created_months: toCreate, skipped_locked_months: [...locked].sort() } }, c);
+      await this.audit.logEvent({ company_id: company, actor_user_id: actor, action: 'employee_salary_advance.installment.schedule', entity_type: 'employee_advance_installment_plan', entity_id: planId, after_data: { through_month: throughMonth, created_months: toCreate, adopted_months: adopted, skipped_locked_months: [...locked].sort() } }, c);
       const installments = (await c.query(`SELECT ${INSTALLMENT_COLUMNS} FROM employee_advance_installments i WHERE i.company_id=$1 AND i.plan_id=$2 ORDER BY i.due_month`, [company, planId])).rows;
-      return { created_months: toCreate, skipped_existing_months: months.filter(m => existing.has(m)), skipped_locked_months: [...locked].sort(), outstanding_amount: balance, estimated_due_months_for_fixed: estimated, installments };
+      return { created_months: toCreate, adopted_months: adopted, skipped_existing_months: months.filter(m => existing.has(m) && !adoptedSet.has(m)), skipped_locked_months: [...locked].sort(), outstanding_amount: balance, estimated_due_months_for_fixed: estimated, installments };
     });
   }
 

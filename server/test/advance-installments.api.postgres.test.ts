@@ -197,4 +197,54 @@ db('advance installment APIs (PostgreSQL)',()=>{
   const s=await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${plan.id}/schedule`,{through_month:'2026-05-01'});
   expect([s.json.created_months,s.json.skipped_locked_months]).toEqual([['2026-05-01'],['2026-04-01']]);
  });
+ it('lets a replacement plan adopt unused months of a cancelled or superseded plan, keeping frozen and recovered history',async()=>{
+  const x=await fixture('adopt-api');const advance=await issueAdvance(x);await approvedPolicy(x);
+  const marchDraft=await makeDraft(x,'2026-03-01');
+  const old=(await approvedPlan(x,advance)).plan;
+  expect((await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${old.id}/schedule`,{through_month:'2026-06-01'})).json.created_months).toHaveLength(4);
+  await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${old.id}/installments/defer`,{due_month:'2026-05-01',reason:'Employee requested a hardship deferral'});
+  // April: payroll month cancelled, so it is frozen and stays with the cancelled plan.
+  const id=async(m:string)=>(await h.q<{id:string}>('SELECT id FROM employee_advance_installments WHERE company_id=$1 AND due_month=$2',[x.co,m]))[0]!.id;
+  const aprilDraft=await makeDraft(x,'2026-04-01');
+  const canceller=await h.user('adopt-cancel');await h.member(x.co,canceller.id,['payroll.view','payroll.edit']);await canceller.client.login();
+  expect((await canceller.client.req('POST',`/payroll/drafts/${aprilDraft}/lifecycle`,{action:'cancel',reason:'Draft created for the wrong month'})).status).toBe(200);
+  const latest=(await x.viewer.client.req('GET',`/employee-salary-advance-installment-plans/${old.id}`)).json.plan;
+  expect((await x.approver.client.req('POST',`/employee-salary-advance-installment-plans/${old.id}/cancel`,{row_version:latest.row_version,reason:'Terms renegotiated with the employee'})).json.plan.status).toBe('cancelled');
+  // Replacement without supersedes_plan_id.
+  const repl=(await approvedPlan(x,advance,{fixed_amount:'45.00'})).plan;
+  const s=await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${repl.id}/schedule`,{through_month:'2026-07-01'});
+  expect(s.status,JSON.stringify(s.json)).toBe(200);
+  expect(s.json).toMatchObject({created_months:['2026-07-01'],adopted_months:['2026-03-01','2026-05-01','2026-06-01'],skipped_locked_months:['2026-04-01']});
+  const rows=await h.q<{m:string;p:string;s:string;a:string;r:string|null}>('SELECT due_month::text m,plan_id p,status s,agreed_amount::text a,reason r FROM employee_advance_installments WHERE company_id=$1 ORDER BY due_month',[x.co]);
+  expect(rows.map(r=>[r.m,r.p===repl.id?'new':'old',r.s,r.a,r.r])).toEqual([
+   ['2026-03-01','new','due','45.00',null],['2026-04-01','old','due','60.00',null],['2026-05-01','new','due','45.00',null],['2026-06-01','new','due','45.00',null],['2026-07-01','new','due','45.00',null]]);
+  // Adopted month is now eligible for recovery under the replacement plan; repeat schedule is a no-op.
+  await h.q("INSERT INTO payroll_employee_advance_recoveries(company_id,draft_id,employee_id,advance_id,amount,status,created_by,installment_id,origin) VALUES($1,$2,$3,$4,'5.00','selected',$5,$6,'manual')",[x.co,marchDraft,x.employee,advance,x.editor.id,await id('2026-03-01')]);
+  const again=await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${repl.id}/schedule`,{through_month:'2026-07-01'});
+  expect([again.json.created_months,again.json.adopted_months]).toEqual([[],[]]);
+  expect(await h.count('SELECT count(*)::text n FROM employee_advance_installments WHERE company_id=$1',[x.co])).toBe(5);
+ });
+
+ it('adopts a superseded plan month that payroll released back to editable, but not months before the new first month',async()=>{
+  const x=await fixture('adopt-sup');const advance=await issueAdvance(x);await approvedPolicy(x);
+  const old=(await approvedPlan(x,advance)).plan;
+  await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${old.id}/schedule`,{through_month:'2026-06-01'});
+  // May payroll approved through the real flow: May is frozen while the reschedule is approved.
+  const may=await makeDraft(x,'2026-05-01');
+  const payApprover=await h.user('adopt-sup-pay');await h.member(x.co,payApprover.id,['payroll.view','payroll.approve']);await payApprover.client.login();
+  const reopener=await h.user('adopt-sup-reopen');await h.member(x.co,reopener.id,['payroll.view','payroll.approve','payroll.edit']);await reopener.client.login();
+  const v=(await h.q<{version:number}>('SELECT version FROM payroll_drafts WHERE id=$1',[may]))[0]!.version;
+  const ap=await payApprover.client.req('POST',`/payroll/drafts/${may}/approve`,{version:v});expect(ap.status,JSON.stringify(ap.json)).toBe(200);
+  const next=(await approvedPlan(x,advance,{fixed_amount:'40.00',first_month:'2026-04-01',supersedes_plan_id:old.id})).plan;
+  expect((await h.q<{p:string}>("SELECT plan_id p FROM employee_advance_installments WHERE company_id=$1 AND due_month='2026-05-01'",[x.co]))[0]!.p).toBe(old.id);
+  const frozenSchedule=await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${next.id}/schedule`,{through_month:'2026-06-01'});
+  expect([frozenSchedule.json.adopted_months,frozenSchedule.json.skipped_locked_months]).toEqual([[],['2026-05-01']]);
+  // Payroll returned to draft: May is unused again and the approved plan adopts it.
+  expect((await reopener.client.req('POST',`/payroll/drafts/${may}/lifecycle`,{action:'return_to_draft',reason:'Correct the May payroll figures'})).status).toBe(200);
+  const s=await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${next.id}/schedule`,{through_month:'2026-06-01'});
+  expect(s.status,JSON.stringify(s.json)).toBe(200);expect(s.json.adopted_months).toEqual(['2026-05-01']);
+  const rows=await h.q<{m:string;p:string}>('SELECT due_month::text m,plan_id p FROM employee_advance_installments WHERE company_id=$1 ORDER BY due_month',[x.co]);
+  expect(rows.map(r=>[r.m,r.p===next.id?'new':'old'])).toEqual([['2026-03-01','old'],['2026-04-01','new'],['2026-05-01','new'],['2026-06-01','new']]);
+ });
 });
+
