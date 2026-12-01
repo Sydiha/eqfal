@@ -105,7 +105,7 @@ db('payroll settlement API (PostgreSQL)',()=>{
   const before=await counts(),amountsBefore=await amounts();
   expect(amountsBefore).toEqual({allocated:'60.00',bankAllocated:'60.00'});
   // Remaining capacity is 100-60=40 on both the bank transaction and the bonus liability, so 20 fits in each.
-  // Same bank transaction + same bonus liability line, NEW idempotency key, amount exceeding the 40 remaining on the bank row.
+  // Same bank transaction + same bonus liability line, NEW idempotency key, amount 20, within the 40 remaining on both the bank row and the bonus liability line.
   const dup=await x.actor.client.req('POST','/payroll/settlements',bonusBody('20'));
   expect(dup.status,JSON.stringify(dup.json)).toBe(409);
   expect(JSON.stringify(dup.json)).toContain('PAYROLL_SETTLEMENT_CONFLICT');
