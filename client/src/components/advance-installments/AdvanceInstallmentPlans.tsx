@@ -139,7 +139,7 @@ export function AdvanceInstallmentPlans({ advance, capabilities, onUnauthorized,
   };
   const schedule = async (plan: InstallmentPlan) => {
     const ok = await run(async () => {
-      const r = await apiRequest<{ warnings: string[]; reset_deferred_months: string[]; created_months: string[]; adopted_months: string[]; skipped_locked_months: string[]; estimated_due_months_for_fixed: number | null }>(`/api/employee-salary-advance-installment-plans/${plan.id}/schedule`, onUnauthorized, 'POST', { through_month: toMonthDate(through) });
+      const r = await apiRequest<{ warnings: string[]; reset_deferred_months: string[]; created_months: string[]; adopted_months: string[]; skipped_locked_months: string[]; estimated_due_months_for_fixed: number | null }>(`/api/employee-salary-advance-installment-plans/${plan.id}/schedule`, onUnauthorized, 'POST', { through_month: toMonthDate(through), acknowledge_deferred_reset_months: ackReset && preview ? preview.reset_deferred_months : [] });
       const messages = [l('scheduled', { created: r.created_months.length, adopted: r.adopted_months.length })];
       if (r.estimated_due_months_for_fixed !== null) messages.push(l('estimatedMonths', { count: r.estimated_due_months_for_fixed }));
       const warnings: string[] = [];
@@ -147,7 +147,7 @@ export function AdvanceInstallmentPlans({ advance, capabilities, onUnauthorized,
       if (r.skipped_locked_months.length) warnings.push(l('lockedSkipped', { months: months(r.skipped_locked_months) }));
       return { messages, warnings };
     });
-    if (ok) setDialog(null);
+    if (ok) setDialog(null); else { setPreview(null); setAckReset(false); }
   };
   const openDefer = (plan: InstallmentPlan, m?: string) => { setReason(''); setError(''); setDialog({ kind: 'defer', plan, month: m ?? currentMonth() }); };
   const defer = async (plan: InstallmentPlan, m: string) => {

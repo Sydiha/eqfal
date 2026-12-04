@@ -25,7 +25,7 @@ const policies = (res: Response) => pool ? new DeductionPolicyService(pool) : un
 const plans = (res: Response) => pool ? new AdvanceInstallmentPlanService(pool) : unavailable(res);
 const route = (fn: (q: Request, res: Response) => Promise<void>): RequestHandler => (q, res, next: NextFunction) => {
   void fn(q, res).catch(e => {
-    if (e instanceof AdvanceInstallmentError) { res.status(e.status).json({ error: e.message, code: e.code }); return; }
+    if (e instanceof AdvanceInstallmentError) { res.status(e.status).json({ error: e.message, code: e.code, ...(e.details ?? {}) }); return; }
     next(e);
   });
 };
@@ -141,9 +141,11 @@ advanceInstallmentRouter.get('/employee-salary-advance-installment-plans/:planId
   const s = plans(res); if (s) res.json(await s.schedulePreview(company(q), pid, through));
 }));
 advanceInstallmentRouter.post('/employee-salary-advance-installment-plans/:planId/schedule', ...write, ...planView, requireCapability('employee_salary_advance.installment.manage'), route(async (q, res) => {
-  const b = body(q.body, ['through_month']), pid = id(q.params['planId']), through = month(b?.['through_month']);
-  if (!pid || !through) return invalid(res, PLAN_INVALID, 'Invalid schedule request');
-  const s = plans(res); if (s) res.json(await s.schedule(company(q), actor(q), pid, through));
+  const b = body(q.body, ['through_month'], ['acknowledge_deferred_reset_months']), pid = id(q.params['planId']), through = month(b?.['through_month']);
+  const rawAck = b?.['acknowledge_deferred_reset_months'];
+  const ack = rawAck === undefined ? [] : Array.isArray(rawAck) ? rawAck.map(month) : null;
+  if (!pid || !through || !ack || ack.length > 60 || ack.some(m => !m)) return invalid(res, PLAN_INVALID, 'Invalid schedule request');
+  const s = plans(res); if (s) res.json(await s.schedule(company(q), actor(q), pid, through, ack as string[]));
 }));
 advanceInstallmentRouter.post('/employee-salary-advance-installment-plans/:planId/installments/defer', ...write, ...planView, requireCapability('employee_salary_advance.installment.manage'), route(async (q, res) => {
   const b = body(q.body, ['due_month', 'reason']), pid = id(q.params['planId']), due = month(b?.['due_month']), reason = text(b?.['reason'], 10, 1000);

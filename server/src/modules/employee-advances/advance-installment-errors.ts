@@ -5,10 +5,10 @@ import type { Pool, PoolClient } from 'pg';
  * clients can map it to Arabic or English text; `message` is an English fallback.
  */
 export class AdvanceInstallmentError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) { super(message); }
+  constructor(readonly status: number, readonly code: string, message: string, readonly details?: Record<string, unknown>) { super(message); }
 }
 
-export const installmentError = (status: number, code: string, message: string) => new AdvanceInstallmentError(status, code, message);
+export const installmentError = (status: number, code: string, message: string, details?: Record<string, unknown>) => new AdvanceInstallmentError(status, code, message, details);
 
 type PgError = { code?: string; constraint?: string; message?: string };
 

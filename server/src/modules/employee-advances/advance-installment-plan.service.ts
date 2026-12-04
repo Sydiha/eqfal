@@ -219,7 +219,7 @@ export class AdvanceInstallmentPlanService {
    * are adopted; months whose payroll already left draft are skipped.
    * Rows hold the agreed amount only; caps and proposals are computed in PR-C.
    */
-  async schedule(company: string, actor: string, planId: string, throughMonth: string) {
+  async schedule(company: string, actor: string, planId: string, throughMonth: string, acknowledgedResetMonths: string[] = []) {
     return withInstallmentTx(this.db, async c => {
       const peek = await this.plan(c, company, planId);
       await this.advance(c, company, peek.advance_id, true);
@@ -239,6 +239,13 @@ export class AdvanceInstallmentPlanService {
         WHERE p.status IN('cancelled','superseded') AND i.status='deferred' AND i.company_id=$1 AND i.advance_id=$2 AND i.due_month=ANY($3::date[]) AND ${NOT_FROZEN}
           AND NOT EXISTS(SELECT 1 FROM payroll_employee_advance_recoveries r WHERE r.company_id=i.company_id AND r.installment_id=i.id AND r.status='selected') ORDER BY i.due_month`,
       [company, plan.advance_id, months])).rows.map(r => r.due_month);
+      // Server-side gate, evaluated against the rows locked above (not the earlier preview): the
+      // caller must acknowledge every deferred month that is about to be reset. Nothing is written
+      // before this point, so a rejection leaves the database untouched.
+      const acknowledged = new Set(acknowledgedResetMonths);
+      if (resetDeferred.some(m => !acknowledged.has(m))) {
+        throw installmentError(409, 'ADVANCE_INSTALLMENT_DEFERRED_MONTHS_RESET', 'Scheduling would reset deferred months to due; acknowledge the listed months to continue', { reset_deferred_months: resetDeferred });
+      }
       const adopted = (await c.query<{ due_month: string }>(`UPDATE employee_advance_installments i SET plan_id=$3,status='due',reason=NULL,agreed_amount=$5,wage_base_amount=NULL,
           policy_id=NULL,policy_cap_amount=NULL,net_available_amount=NULL,proposed_amount=NULL,limited_by=NULL,updated_by=$6
         FROM employee_advance_installment_plans p

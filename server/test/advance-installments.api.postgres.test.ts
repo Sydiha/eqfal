@@ -212,7 +212,7 @@ db('advance installment APIs (PostgreSQL)',()=>{
   expect((await x.approver.client.req('POST',`/employee-salary-advance-installment-plans/${old.id}/cancel`,{row_version:latest.row_version,reason:'Terms renegotiated with the employee'})).json.plan.status).toBe('cancelled');
   // Replacement without supersedes_plan_id.
   const repl=(await approvedPlan(x,advance,{fixed_amount:'45.00'})).plan;
-  const s=await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${repl.id}/schedule`,{through_month:'2026-07-01'});
+  const s=await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${repl.id}/schedule`,{through_month:'2026-07-01',acknowledge_deferred_reset_months:['2026-05-01']});
   expect(s.status,JSON.stringify(s.json)).toBe(200);
   expect(s.json).toMatchObject({created_months:['2026-07-01'],adopted_months:['2026-03-01','2026-05-01','2026-06-01'],skipped_locked_months:['2026-04-01']});
   const rows=await h.q<{m:string;p:string;s:string;a:string;r:string|null}>('SELECT due_month::text m,plan_id p,status s,agreed_amount::text a,reason r FROM employee_advance_installments WHERE company_id=$1 ORDER BY due_month',[x.co]);
@@ -249,5 +249,121 @@ db('advance installment APIs (PostgreSQL)',()=>{
   const rows=await h.q<{m:string;p:string}>('SELECT due_month::text m,plan_id p FROM employee_advance_installments WHERE company_id=$1 ORDER BY due_month',[x.co]);
   expect(rows.map(r=>[r.m,r.p===next.id?'new':'old'])).toEqual([['2026-03-01','old'],['2026-04-01','new'],['2026-05-01','new'],['2026-06-01','new']]);
  });
-});
 
+ // ── Server-side acknowledgment of deferred-month resets ──
+ const SCHED=(id:string)=>`/employee-salary-advance-installment-plans/${id}/schedule`;
+ /** Old plan scheduled through June with May deferred, then cancelled; a fresh approved plan is returned. */
+ async function endedPlanWithDeferredMay(x:X,advance:string){
+  const old=(await approvedPlan(x,advance)).plan;
+  expect((await x.clerk.client.req('POST',SCHED(old.id),{through_month:'2026-06-01'})).status).toBe(200);
+  expect((await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${old.id}/installments/defer`,{due_month:'2026-05-01',reason:'Employee requested a hardship deferral'})).status).toBe(200);
+  const cur=(await x.viewer.client.req('GET',`/employee-salary-advance-installment-plans/${old.id}`)).json.plan;
+  expect((await x.approver.client.req('POST',`/employee-salary-advance-installment-plans/${old.id}/cancel`,{row_version:cur.row_version,reason:'Terms renegotiated with the employee'})).status).toBe(200);
+  return (await approvedPlan(x,advance,{fixed_amount:'45.00'})).plan;
+ }
+ const snapshot=(x:X)=>h.q<Record<string,unknown>>('SELECT id,plan_id,due_month::text m,status,reason,agreed_amount::text a,xmin::text v FROM employee_advance_installments WHERE company_id=$1 ORDER BY due_month',[x.co]);
+ const auditCount=(x:X)=>h.count("SELECT count(*)::text n FROM audit_log WHERE company_id=$1 AND action='employee_salary_advance.installment.schedule'",[x.co]);
+ const stateOf=async(x:X)=>JSON.stringify([await snapshot(x),await auditCount(x)]);
+
+ it('rejects a schedule that would reset a deferred month without acknowledgment (409, zero changes), then resets it with a separate acknowledged request',async()=>{
+  const x=await fixture('ack-reset');const advance=await issueAdvance(x);await approvedPolicy(x);
+  const repl=await endedPlanWithDeferredMay(x,advance);
+  const before=await stateOf(x);
+  const rejected=await x.clerk.client.req('POST',SCHED(repl.id),{through_month:'2026-07-01'});
+  expect(rejected.status,JSON.stringify(rejected.json)).toBe(409);
+  expect(rejected.json).toMatchObject({code:'ADVANCE_INSTALLMENT_DEFERRED_MONTHS_RESET',reset_deferred_months:['2026-05-01']});
+  // Empty, wrong-month and malformed acknowledgments are no acknowledgment at all.
+  expect((await x.clerk.client.req('POST',SCHED(repl.id),{through_month:'2026-07-01',acknowledge_deferred_reset_months:[]})).json.code).toBe('ADVANCE_INSTALLMENT_DEFERRED_MONTHS_RESET');
+  expect((await x.clerk.client.req('POST',SCHED(repl.id),{through_month:'2026-07-01',acknowledge_deferred_reset_months:['2026-06-01']})).json.code).toBe('ADVANCE_INSTALLMENT_DEFERRED_MONTHS_RESET');
+  expect((await x.clerk.client.req('POST',SCHED(repl.id),{through_month:'2026-07-01',acknowledge_deferred_reset_months:'2026-05-01'})).status).toBe(400);
+  expect((await x.clerk.client.req('POST',SCHED(repl.id),{through_month:'2026-07-01',acknowledge_deferred_reset_months:['2026-05-15']})).status).toBe(400);
+  expect(await stateOf(x)).toBe(before);
+  expect((await h.q<{status:string}>("SELECT status FROM employee_advance_installments WHERE company_id=$1 AND due_month='2026-05-01'",[x.co]))[0]!.status).toBe('deferred');
+  // A separate, acknowledged request (not a replay of the rejected one) performs the reset.
+  const ok=await x.clerk.client.req('POST',SCHED(repl.id),{through_month:'2026-07-01',acknowledge_deferred_reset_months:['2026-05-01']});
+  expect(ok.status,JSON.stringify(ok.json)).toBe(200);
+  expect(ok.json).toMatchObject({reset_deferred_months:['2026-05-01'],warnings:['ADVANCE_INSTALLMENT_DEFERRED_MONTHS_RESET']});
+  const may=(await snapshot(x)).find(r=>r.m==='2026-05-01')!;
+  expect([may['status'],may['plan_id'],may['a']]).toEqual(['due',repl.id,'45.00']);
+  expect(await auditCount(x)).toBe(2);
+ });
+
+ it('schedules without acknowledgment when no deferred month will be reset',async()=>{
+  const x=await fixture('ack-none');const advance=await issueAdvance(x);await approvedPolicy(x);
+  const plan=(await approvedPlan(x,advance)).plan;
+  const s=await x.clerk.client.req('POST',SCHED(plan.id),{through_month:'2026-05-01'});
+  expect(s.status,JSON.stringify(s.json)).toBe(200);expect(s.json).toMatchObject({created_months:['2026-03-01','2026-04-01','2026-05-01'],reset_deferred_months:[],warnings:[]});
+  // A deferred month of the CURRENT approved plan is kept, not reset, so it needs no acknowledgment either.
+  await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${plan.id}/installments/defer`,{due_month:'2026-04-01',reason:'Employee requested a hardship deferral'});
+  const again=await x.clerk.client.req('POST',SCHED(plan.id),{through_month:'2026-06-01'});
+  expect(again.status,JSON.stringify(again.json)).toBe(200);expect(again.json.created_months).toEqual(['2026-06-01']);
+  expect((await snapshot(x)).find(r=>r.m==='2026-04-01')!['status']).toBe('deferred');
+ });
+
+ it('enforces the acknowledgment against the locked state, not the earlier preview (concurrent change cannot bypass it)',async()=>{
+  const x=await fixture('ack-race');const advance=await issueAdvance(x);await approvedPolicy(x);
+  const old=(await approvedPlan(x,advance)).plan;
+  await x.clerk.client.req('POST',SCHED(old.id),{through_month:'2026-06-01'});
+  // May payroll approved through the real flow, so May is frozen; then May is deferred? No: defer May first, payroll freezes it afterwards.
+  await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${old.id}/installments/defer`,{due_month:'2026-05-01',reason:'Employee requested a hardship deferral'});
+  const may=await makeDraft(x,'2026-05-01');
+  const payApprover=await h.user('ack-race-pay');await h.member(x.co,payApprover.id,['payroll.view','payroll.approve']);await payApprover.client.login();
+  const reopener=await h.user('ack-race-reopen');await h.member(x.co,reopener.id,['payroll.view','payroll.approve','payroll.edit']);await reopener.client.login();
+  const v=(await h.q<{version:number}>('SELECT version FROM payroll_drafts WHERE id=$1',[may]))[0]!.version;
+  expect((await payApprover.client.req('POST',`/payroll/drafts/${may}/approve`,{version:v})).status).toBe(200);
+  const cur=(await x.viewer.client.req('GET',`/employee-salary-advance-installment-plans/${old.id}`)).json.plan;
+  expect((await x.approver.client.req('POST',`/employee-salary-advance-installment-plans/${old.id}/cancel`,{row_version:cur.row_version,reason:'Terms renegotiated with the employee'})).status).toBe(200);
+  const repl=(await approvedPlan(x,advance,{fixed_amount:'45.00'})).plan;
+  // Preview while May payroll is approved (frozen): nothing would be reset, so a UI would send no acknowledgment.
+  const preview=await x.clerk.client.req('GET',`${SCHED(repl.id).replace('/schedule','')}/schedule-preview?through_month=2026-07-01`);
+  expect(preview.json.reset_deferred_months).toEqual([]);
+  const before=await stateOf(x);
+  // A concurrent transaction holds the installment locks; the schedule request queues behind them.
+  const holder=await h.db.connect();
+  try{
+   await holder.query('BEGIN');
+   await holder.query('SELECT 1 FROM employee_advance_installments WHERE company_id=$1 AND advance_id=$2 FOR UPDATE',[x.co,advance]);
+   let settled=false;
+   const pending=x.clerk.client.req('POST',SCHED(repl.id),{through_month:'2026-07-01'}).then(r=>{settled=true;return r;});
+   await new Promise(r=>setTimeout(r,500));
+   expect(settled,'the schedule request must still be waiting on the lock').toBe(false);
+   // While it waits, payroll for May returns to draft, which makes the deferred May month resettable.
+   await holder.query("UPDATE payroll_drafts SET status='draft',approved_by=NULL,approved_at=NULL WHERE id=$1",[may]);
+   await holder.query('COMMIT');
+   const res=await pending;
+   expect(res.status,JSON.stringify(res.json)).toBe(409);
+   expect(res.json).toMatchObject({code:'ADVANCE_INSTALLMENT_DEFERRED_MONTHS_RESET',reset_deferred_months:['2026-05-01']});
+  }finally{await holder.query('ROLLBACK').catch(()=>undefined);holder.release();}
+  expect(await stateOf(x)).toBe(before);
+  expect((await snapshot(x)).find(r=>r.m==='2026-05-01')!['status']).toBe('deferred');
+  // Only an acknowledgment that names the month now at risk succeeds.
+  const ok=await x.clerk.client.req('POST',SCHED(repl.id),{through_month:'2026-07-01',acknowledge_deferred_reset_months:['2026-05-01']});
+  expect(ok.status,JSON.stringify(ok.json)).toBe(200);expect(ok.json.reset_deferred_months).toEqual(['2026-05-01']);
+ });
+
+ it('keeps frozen-month and company-isolation protections when an acknowledgment is supplied',async()=>{
+  const x=await fixture('ack-guard');const advance=await issueAdvance(x);await approvedPolicy(x);
+  const old=(await approvedPlan(x,advance)).plan;
+  expect((await x.clerk.client.req('POST',SCHED(old.id),{through_month:'2026-06-01'})).status).toBe(200);
+  for(const m of ['2026-05-01','2026-06-01']) expect((await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${old.id}/installments/defer`,{due_month:m,reason:'Employee requested a hardship deferral'})).status).toBe(200);
+  // June payroll is approved (frozen through the real flow): its deferred month must stay untouched even if acknowledged.
+  const june=await makeDraft(x,'2026-06-01');
+  const payApprover=await h.user('ack-guard-pay');await h.member(x.co,payApprover.id,['payroll.view','payroll.approve']);await payApprover.client.login();
+  const jv=(await h.q<{version:number}>('SELECT version FROM payroll_drafts WHERE id=$1',[june]))[0]!.version;
+  expect((await payApprover.client.req('POST',`/payroll/drafts/${june}/approve`,{version:jv})).status).toBe(200);
+  const cur=(await x.viewer.client.req('GET',`/employee-salary-advance-installment-plans/${old.id}`)).json.plan;
+  expect((await x.approver.client.req('POST',`/employee-salary-advance-installment-plans/${old.id}/cancel`,{row_version:cur.row_version,reason:'Terms renegotiated with the employee'})).status).toBe(200);
+  const repl=(await approvedPlan(x,advance,{fixed_amount:'45.00'})).plan;
+  const guarded=await x.clerk.client.req('POST',SCHED(repl.id),{through_month:'2026-07-01',acknowledge_deferred_reset_months:['2026-05-01','2026-06-01']});
+  expect(guarded.status,JSON.stringify(guarded.json)).toBe(200);
+  expect([guarded.json.reset_deferred_months,guarded.json.skipped_locked_months]).toEqual([['2026-05-01'],['2026-06-01']]);
+  const rows=await snapshot(x);
+  expect([rows.find(r=>r['m']==='2026-05-01')!['plan_id'],rows.find(r=>r['m']==='2026-05-01')!['status']]).toEqual([repl.id,'due']);
+  expect([rows.find(r=>r['m']==='2026-06-01')!['plan_id'],rows.find(r=>r['m']==='2026-06-01')!['status']]).toEqual([old.id,'deferred']);
+  // Another company cannot schedule (or acknowledge) this plan.
+  const other=await fixture('ack-guard-other');
+  const cross=await other.clerk.client.req('POST',SCHED(repl.id),{through_month:'2026-07-01',acknowledge_deferred_reset_months:['2026-05-01']});
+  expect(cross.status).toBe(404);
+  expect(cross.json.reset_deferred_months).toBeUndefined();
+ });
+});
