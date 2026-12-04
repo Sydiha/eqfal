@@ -157,6 +157,7 @@ describe('installment plans in the advance detail', () => {
     fireEvent.click(confirm);
     await waitFor(() => expect(writes(requests)).toHaveLength(1));
     expect(writes(requests)[0]!.url).toBe('/api/employee-salary-advance-installment-plans/pl1/schedule');
+    expect(writes(requests)[0]!.body).toMatchObject({ acknowledge_deferred_reset_months: ['2026-12-01'] });
     expect(await screen.findByText(/These deferred months were reset to due: December 2026/)).toBeInTheDocument();
   });
 

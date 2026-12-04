@@ -230,7 +230,7 @@ db('advance installment payroll integration (PostgreSQL)',()=>{
   const preview=await x.clerk.client.req('GET',`/employee-salary-advance-installment-plans/${fresh.id}/schedule-preview?through_month=2026-06-01`);
   expect(preview.status,JSON.stringify(preview.json)).toBe(200);
   expect(preview.json).toMatchObject({warnings:['ADVANCE_INSTALLMENT_DEFERRED_MONTHS_RESET'],reset_deferred_months:['2026-05-01'],would_adopt_months:['2026-04-01','2026-05-01','2026-06-01']});
-  const s=await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${fresh.id}/schedule`,{through_month:'2026-06-01'});
+  const s=await x.clerk.client.req('POST',`/employee-salary-advance-installment-plans/${fresh.id}/schedule`,{through_month:'2026-06-01',acknowledge_deferred_reset_months:['2026-05-01']});
   expect(s.json).toMatchObject({warnings:['ADVANCE_INSTALLMENT_DEFERRED_MONTHS_RESET'],reset_deferred_months:['2026-05-01']});
   expect((await propose(x,may)).json.outcomes[0]).toMatchObject({status:'proposed',proposed_amount:'150.00'});
  });
