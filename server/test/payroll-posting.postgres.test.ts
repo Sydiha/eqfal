@@ -789,4 +789,34 @@ db('payroll posting (PostgreSQL)',()=>{
   } finally {await lock.query('ROLLBACK');lock.release();}
  });
 
+ it('posts a draft with an advance recovery exactly once under concurrent and repeated accounting-post requests',async()=>{
+  const x=await fixture('recovery-idempotent',false),advance=await issueAdvance(x,'25.25');
+  expect((await selectRecovery(x,advance.advanceId,'10.25')).status).toBe(200);
+  expect((await approveDraft(x)).status).toBe(200);
+  const balance=async()=>(await h.q<{balance:string}>(`SELECT (a.amount-COALESCE(sum(r.amount) FILTER(WHERE r.status='posted'),0))::text balance FROM employee_salary_advances a LEFT JOIN payroll_employee_advance_recoveries r ON r.company_id=a.company_id AND r.advance_id=a.id WHERE a.id=$1 GROUP BY a.id`,[advance.advanceId]))[0]!.balance;
+  const counts=async()=>({
+   journals:await h.count("SELECT COUNT(*)::text n FROM journal_entries WHERE company_id=$1 AND source_type='payroll' AND source_id=$2 AND status='posted'",[x.co,x.draft.id]),
+   recoveries:await h.count("SELECT COUNT(*)::text n FROM payroll_employee_advance_recoveries WHERE company_id=$1 AND draft_id=$2",[x.co,x.draft.id]),
+   posted:await h.count("SELECT COUNT(*)::text n FROM payroll_employee_advance_recoveries WHERE company_id=$1 AND draft_id=$2 AND status='posted'",[x.co,x.draft.id]),
+   audit:await h.count("SELECT COUNT(*)::text n FROM audit_log WHERE company_id=$1 AND action='payroll.accounting.post' AND entity_id=$2",[x.co,x.draft.id]),
+  });
+  expect(await balance()).toBe('25.25');
+  const [a,b]=await Promise.all([x.post(),x.post()]);
+  expect([a.status,b.status].sort(),JSON.stringify([a.json,b.json])).toEqual([200,201]);
+  const journalId=a.json.journal.id as string;
+  expect(b.json.journal.id).toBe(journalId);
+  const after=await counts();
+  expect(after).toEqual({journals:1,recoveries:1,posted:1,audit:1});
+  expect(await balance()).toBe('15.00');
+  const recovery=(await h.q<{journal_entry_id:string;amount:string}>('SELECT journal_entry_id,amount::text FROM payroll_employee_advance_recoveries WHERE company_id=$1 AND draft_id=$2',[x.co,x.draft.id]))[0]!;
+  expect(recovery).toEqual({journal_entry_id:journalId,amount:'10.25'});
+  const retry=await x.post();
+  expect(retry.status).toBe(200);expect(retry.json).toMatchObject({existing:true,journal:{id:journalId}});
+  expect(await counts()).toEqual(after);
+  expect(await balance()).toBe('15.00');
+  expect(await h.count('SELECT COUNT(*)::text n FROM journal_entries WHERE company_id=$1',[x.co])).toBe(2);
+  const [totals]=await h.q<{balanced:boolean;debit:string;recv:string}>("SELECT sum(debit)=sum(credit) balanced,sum(debit)::text debit,sum(credit) FILTER(WHERE memo='employee_salary_advance_receivable')::text recv FROM journal_lines WHERE company_id=$1 AND journal_entry_id=$2",[x.co,journalId]);
+  expect(totals).toEqual({balanced:true,debit:'101.60',recv:'10.25'});
+ });
+
 });
