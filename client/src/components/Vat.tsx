@@ -14,7 +14,7 @@ type Blockers={unapproved_documents:number;missing_reviews:number;pending_review
 type Period={id:string;fiscal_year_id:string;period_start:string;period_end:string;status:'open'|'closed';ready:boolean;blockers:Blockers};
 type FiscalYear={id:string;name:string;start_date:string;end_date:string};
 type VatDocument={id:string;status:string;original_filename:string;document_type:'purchase'|'expense'|'sale';document_date:string|null;counterparty_name:string|null;total_amount:string|null;review_id:string|null;tax_date:string|null;treatment:'standard'|'zero_rated'|'exempt'|'out_of_scope'|null;taxable_amount:string|null;vat_amount:string|null;review_status:'pending'|'reviewed'|null;review_note:string|null;version:number|null;recoverability_status?:'not_applicable'|'fully_recoverable'|'non_recoverable'|'partially_recoverable'|'needs_review'|null;recoverable_vat_amount?:string|null;recoverability_reason?:string|null};
-interface Props{canView:boolean;canReview:boolean;canClose:boolean;canReopen:boolean;canViewDocuments?:boolean;canViewAccounting?:boolean;onNavigate?:(page:'documents'|'accounting',parameters:Record<string,string>)=>void;onUnauthorized:()=>void;selectedPeriodId?:string|null}
+interface Props{canView:boolean;canReview:boolean;canClose:boolean;canReopen:boolean;canViewDocuments?:boolean;canViewAccounting?:boolean;onNavigate?:(page:'documents'|'accounting',parameters:Record<string,string>)=>void;onUnauthorized:()=>void}
 // One contribution rule shared by the summary drill-down buttons and the drill-down register filter.
 const contributes=(d:VatDocument)=>d.review_status==='reviewed'&&Number(d.vat_amount??0)>0;
 const needsRecoverability=(d:VatDocument)=>(d.document_type==='purchase'||d.document_type==='expense')&&d.review_status==='reviewed'&&Number(d.vat_amount??0)>0&&(!d.recoverability_status||d.recoverability_status==='needs_review');
@@ -28,7 +28,7 @@ function RecoverabilityFields({doc,t}:{doc:VatDocument;t:(key:string)=>string}){
 }
 async function api(url:string,options:RequestInit,onUnauthorized:()=>void){const response=await fetch(url,{credentials:'same-origin',...options});if(response.status===401)onUnauthorized();if(!response.ok)throw await parseApiError(response);return response;}
 
-export function Vat({canView,canReview,canClose,canReopen,canViewDocuments=false,canViewAccounting=false,onNavigate=()=>undefined,onUnauthorized,selectedPeriodId: _unused}:Props){
+export function Vat({canView,canReview,canClose,canReopen,canViewDocuments=false,canViewAccounting=false,onNavigate=()=>undefined,onUnauthorized}:Props){
  const {t,i18n}=useTranslation();
  const { selectedPeriodId } = useDateContext();
  const [periods,setPeriods]=useState<Period[]>([]);const [years,setYears]=useState<FiscalYear[]>([]);const [selectedId,setSelectedId]=useState<string|null>(null);const [documents,setDocuments]=useState<VatDocument[]>([]);const [selectedDocument,setSelectedDocument]=useState<VatDocument|null>(null);const [search,setSearch]=useState('');const [reviewFilter,setReviewFilter]=useState('');const [typeFilter,setTypeFilter]=useState('');const [treatmentFilter,setTreatmentFilter]=useState('');const [loading,setLoading]=useState(canView);const [error,setError]=useState(false);const [creating,setCreating]=useState(false);const [editing,setEditing]=useState<VatDocument|null>(null);const [reopen,setReopen]=useState<Period|null>(null);const [saving,setSaving]=useState(false);const [actionError,setActionError]=useState<string|null>(null);

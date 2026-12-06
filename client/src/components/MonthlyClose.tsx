@@ -15,7 +15,7 @@ type Blockers={documents:number;obligations:number;bank_transactions:number;vat:
 type Period={id:string;fiscal_year_id:string;period_start:string;period_end:string;status:'open'|'closed';ready:boolean;external_period?:boolean;blockers:Partial<Blockers>;disclosed_total:number;has_hidden_blockers:boolean};
 type FiscalYear={id:string;name:string;start_date:string;end_date:string};
 type DestinationPage='documents'|'banks'|'obligations'|'vat'|'accounting'|'assets'|'openingBalances'|'periodicAdjustments';
-interface Props{canView:boolean;canViewFiscalYears:boolean;canCreate:boolean;canClose:boolean;canReopen:boolean;viewCapabilities:{documents:boolean;obligations:boolean;bank:boolean;vat:boolean;accounting:boolean;assets:boolean;openingBalances:boolean;periodicAdjustments:boolean};onNavigate?:(page:DestinationPage,parameters:Record<string,string>)=>void;onUnauthorized:()=>void;selectedPeriodId?:string|null}
+interface Props{canView:boolean;canViewFiscalYears:boolean;canCreate:boolean;canClose:boolean;canReopen:boolean;viewCapabilities:{documents:boolean;obligations:boolean;bank:boolean;vat:boolean;accounting:boolean;assets:boolean;openingBalances:boolean;periodicAdjustments:boolean};onNavigate?:(page:DestinationPage,parameters:Record<string,string>)=>void;onUnauthorized:()=>void}
 async function api(url:string,options:RequestInit,onUnauthorized:()=>void){const response=await fetch(url,{credentials:'same-origin',...options});if(response.status===401)onUnauthorized();if(!response.ok)throw await parseApiError(response);return response;}
 
 // Presentation-only icons (Lucide geometry, matching the Figma icon layers).
@@ -41,7 +41,7 @@ const gridState=(period:Period):GridState=>period.external_period?'historical':p
 const gridIcon={historical:<IcArchive/>,closed:<IcLockSmall/>,blocked:<IcAlert/>,open:<IcCircle/>};
 const IcBook=()=><Ic><path d="M12 7v14M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></Ic>;
 
-export function MonthlyClose({canView,canViewFiscalYears,canCreate,canClose,canReopen,viewCapabilities,onNavigate=()=>undefined,onUnauthorized,selectedPeriodId: _unused}:Props){
+export function MonthlyClose({canView,canViewFiscalYears,canCreate,canClose,canReopen,viewCapabilities,onNavigate=()=>undefined,onUnauthorized}:Props){
  const {t,i18n}=useTranslation();
  const { selectedPeriodId, periodMode } = useDateContext();
  const company=useActiveCompanyName()??'';
