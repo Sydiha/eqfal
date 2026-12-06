@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, vi } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
-import { DateContextProvider, useDateContext, pickDefaultPeriodId } from '../DateContext';
+import { DateContextProvider, useDateContext, pickDefaultPeriodId, isMonthOnlyPeriodId } from '../DateContext';
 
 // Pin 'today' (Date only, so waitFor timers keep working) for deterministic default-period tests.
 beforeAll(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-07-15T09:00:00Z')); });
@@ -477,5 +477,121 @@ describe('DateContext company switching and persistence', () => {
     expect(screen.getByTestId('years')).toHaveTextContent('c2-fy');
     expect(screen.getByTestId('year')).toHaveTextContent('c2-fy');
     expect(localStorage.getItem('eqfal_selectedPeriodId_c1')).toBeNull();
+  });
+});
+
+describe('DateContext concurrency edge sequences', () => {
+  const years = [fy('fy-2026', '2026-01-01', '2026-12-31'), fy('fy-2027', '2027-01-01', '2027-12-31')];
+  beforeEach(() => localStorage.clear());
+
+  const deferred = () => { let resolve!: (r: Response) => void; let reject!: (e: unknown) => void; const promise = new Promise<Response>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
+  const ErrProbe = () => { const c = useDateContext(); return <><StateProbe /><span data-testid="error">{c.error ?? 'none'}</span></>; };
+
+  it('a rejected fiscal-year request of the previous company cannot set an error, state or loading flag after a switch', async () => {
+    const c1 = deferred();
+    let calls = 0;
+    const c2Periods = deferred();
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url === '/api/fiscal-years') { calls++; return calls === 1 ? c1.promise : json([fy('c2-fy', '2026-01-01', '2026-12-31')]); }
+      return c2Periods.promise;
+    }));
+    const { rerender } = render(<DateContextProvider companyId="c1"><ErrProbe /></DateContextProvider>);
+    rerender(<DateContextProvider companyId="c2"><ErrProbe /></DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('year')).toHaveTextContent('c2-fy'));
+    expect(screen.getByTestId('loading')).toHaveTextContent('true'); // c2 periods still pending
+    c1.reject(new Error('c1 failed late'));
+    await new Promise(r => setTimeout(r, 30));
+    expect(screen.getByTestId('error')).toHaveTextContent('none');
+    expect(screen.getByTestId('loading')).toHaveTextContent('true'); // stale rejection did not flip loading off
+    expect(screen.getByTestId('year')).toHaveTextContent('c2-fy');
+    c2Periods.resolve(new Response(JSON.stringify([])));
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'));
+  });
+
+  it('a late periods response of the previous company is ignored after a company switch', async () => {
+    const oldPeriods = deferred();
+    const c2Years = deferred();
+    let fyCalls = 0;
+    let periodCalls = 0;
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url === '/api/fiscal-years') { fyCalls++; return fyCalls === 1 ? json(years) : c2Years.promise; }
+      periodCalls++;
+      return periodCalls === 1 ? oldPeriods.promise : new Promise<Response>(() => {});
+    }));
+    const Periods = () => { const c = useDateContext(); return <span data-testid="ids">{c.availablePeriodsForSelectedYear.map(p => p.id).join(',')}</span>; };
+    const { rerender } = render(<DateContextProvider companyId="c1"><StateProbe /><Periods /></DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('year')).toHaveTextContent('fy-2026'));
+    rerender(<DateContextProvider companyId="c2"><StateProbe /><Periods /></DateContextProvider>);
+    // c2 fiscal years still pending: the old company's periods arrive in the gap
+    oldPeriods.resolve(new Response(JSON.stringify([per('old-company-period', 'fy-2026', '2026-03-01', '2026-03-31')])));
+    await new Promise(r => setTimeout(r, 30));
+    expect(screen.getByTestId('ids').textContent).not.toContain('old-company-period');
+    expect(screen.getByTestId('year')).toHaveTextContent('none');
+    c2Years.resolve(new Response(JSON.stringify([fy('c2-fy', '2026-01-01', '2026-12-31')])));
+    await waitFor(() => expect(screen.getByTestId('year')).toHaveTextContent('c2-fy'));
+    expect(screen.getByTestId('ids').textContent).not.toContain('old-company-period');
+  });
+
+  const switchProbe = () => <><StateProbe /><span data-testid="ids"><IdList /></span></>;
+  const IdList = () => <>{useDateContext().availablePeriodsForSelectedYear.map(p => p.id).join(',')}</>;
+  const setup = () => {
+    const pending = deferred();
+    let periodCalls = 0;
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url === '/api/fiscal-years') return json(years);
+      periodCalls++;
+      return periodCalls === 1 ? json([]) : pending.promise;
+    }));
+    return pending;
+  };
+
+  it('switching fiscal year then choosing All periods before the periods arrive keeps year, mode and storage consistent', async () => {
+    const pending = setup();
+    render(<DateContextProvider companyId="c1">{switchProbe()}</DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('period')).toHaveTextContent('month:2026-07'));
+    fireEvent.click(screen.getByText('fy27'));
+    fireEvent.click(screen.getByText('all'));
+    pending.resolve(new Response(JSON.stringify([per('p-2027-03', 'fy-2027', '2027-03-01', '2027-03-31')])));
+    await waitFor(() => expect(screen.getByTestId('ids').textContent).toContain('p-2027-03'));
+    expect(screen.getByTestId('year')).toHaveTextContent('fy-2027');
+    expect(screen.getByTestId('period')).toHaveTextContent('all');
+    expect(localStorage.getItem('eqfal_periodMode_c1')).toBe('all');
+    expect(localStorage.getItem('eqfal_selectedPeriodId_c1')).toBeNull();
+    expect(localStorage.getItem('eqfal_selectedFiscalYearId_c1')).toBe('fy-2027');
+  });
+
+  it('switching fiscal year then choosing a period of the OLD year is replaced by the new year default once periods arrive', async () => {
+    const pending = setup();
+    render(<DateContextProvider companyId="c1">{switchProbe()}</DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('period')).toHaveTextContent('month:2026-07'));
+    fireEvent.click(screen.getByText('fy27'));
+    fireEvent.click(screen.getByText('mar')); // month:2026-03 belongs to FY 2026
+    pending.resolve(new Response(JSON.stringify([])));
+    await waitFor(() => expect(screen.getByTestId('period')).toHaveTextContent('month:2027-01'));
+    expect(screen.getByTestId('year')).toHaveTextContent('fy-2027');
+    expect(localStorage.getItem('eqfal_selectedPeriodId_c1')).toBe('month:2027-01');
+  });
+
+  it('keeps a period chosen for the new year while its periods were loading', async () => {
+    const pending = setup();
+    const Pick = () => { const c = useDateContext(); return <button onClick={() => c.onSelectPeriod('month:2027-05', 'specific')}>may27</button>; };
+    render(<DateContextProvider companyId="c1">{switchProbe()}<Pick /></DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('period')).toHaveTextContent('month:2026-07'));
+    fireEvent.click(screen.getByText('fy27'));
+    fireEvent.click(screen.getByText('may27'));
+    pending.resolve(new Response(JSON.stringify([])));
+    await waitFor(() => expect(screen.getByTestId('ids').textContent).toContain('month:2027-12'));
+    expect(screen.getByTestId('period')).toHaveTextContent('month:2027-05');
+    expect(localStorage.getItem('eqfal_selectedPeriodId_c1')).toBe('month:2027-05');
+  });
+
+  it('generated month entries are clearly marked as not real monthly-close records', async () => {
+    routedFetch({ '/api/fiscal-years': () => json(years), '/api/monthly-close-periods': () => json([per('real-1', 'fy-2026', '2026-02-01', '2026-02-28')]) });
+    const Rows = () => <>{useDateContext().availablePeriodsForSelectedYear.map(p => <span key={p.id} data-testid={`row-${p.id}`}>{p.status}</span>)}</>;
+    render(<DateContextProvider companyId="c1"><Rows /></DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('row-real-1')).toHaveTextContent('open'));
+    expect(screen.getByTestId('row-month:2026-01')).toHaveTextContent('not_created');
+    expect(isMonthOnlyPeriodId('month:2026-01')).toBe(true);
+    expect(isMonthOnlyPeriodId('real-1')).toBe(false);
   });
 });
