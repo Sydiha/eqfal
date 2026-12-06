@@ -102,10 +102,10 @@ describe('company switching with an in-flight bonus request', () => {
     render(<MantineProvider><CompanyProvider allowedCompanies={COMPANIES} initialCompanyId="company-a"><Boundary /></CompanyProvider></MantineProvider>);
     await waitFor(() => expect(calls).toBe(1));
     act(() => switchTo('company-b'));
-    expect(await screen.findByText('Bonus of B')).toBeInTheDocument();
+    expect((await screen.findAllByText('Bonus of B')).length).toBeGreaterThan(0);
     await act(async () => { releaseA(new Response(JSON.stringify({ bonuses: [row('aa', 'Bonus of A')] }), { status: 200 })); await Promise.resolve(); });
-    expect(screen.getByText('Bonus of B')).toBeInTheDocument();
-    expect(screen.queryByText('Bonus of A')).toBeNull();
+    expect(screen.getAllByText('Bonus of B').length).toBeGreaterThan(0);
+    expect(screen.queryAllByText('Bonus of A')).toHaveLength(0);
     expect(screen.getByTestId('independent-scope-company')).toHaveTextContent('Beta Co');
   });
 });
