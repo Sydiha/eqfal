@@ -203,3 +203,33 @@ describe('B6 scope notes', () => {
     expect(await screen.findAllByTestId('independent-scope-annualClosing')).toHaveLength(1);
   });
 });
+
+describe('Vat details are bound to the selected period', () => {
+  it('does not show period A documents or totals under period B while B is loading, then shows B', async () => {
+    await i18n.changeLanguage('en'); window.history.replaceState(null, '', '/');
+    const list = [full(vp('pa', '2026-01-01', '2026-03-31')), full(vp('pb', '2026-04-01', '2026-06-30'))];
+    const mk = (id: string, vat: string) => ({ ...doc(id), vat_amount: vat });
+    let releaseB: () => void = () => undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/vat-periods') return new Response(JSON.stringify({ periods: list }), { status: 200 });
+      if (url === '/api/fiscal-years') return new Response(JSON.stringify({ fiscalYears: [] }), { status: 200 });
+      const id = /^\/api\/vat-periods\/(.+)$/.exec(url)![1]!;
+      if (id === 'pb') await new Promise<void>(r => { releaseB = r; });
+      return new Response(JSON.stringify({ period: list.find(p => p.id === id), documents: [mk(id, id === 'pa' ? '111.00' : '222.00')] }), { status: 200 });
+    }));
+    render(<MantineProvider><DateContext.Provider value={ctx('month:2026-02')}><Vat canView canReview canClose canReopen onUnauthorized={vi.fn()} /></DateContext.Provider></MantineProvider>);
+    expect(await screen.findByRole('cell', { name: 'pa.pdf' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Output VAT/ })).toHaveTextContent('111.00');
+    const sel = document.querySelector('.vat-periods__select select') as HTMLSelectElement;
+    fireEvent.change(sel, { target: { value: 'pb' } });
+    await waitFor(() => expect(sel.value).toBe('pb'));
+    expect(screen.queryByRole('cell', { name: 'pa.pdf' })).not.toBeInTheDocument();
+    expect(screen.queryByText('111.00')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Output VAT/ })).not.toBeInTheDocument();
+    expect(screen.getByText('Loading details of the selected VAT period…')).toBeInTheDocument();
+    await act(async () => { releaseB(); });
+    expect(await screen.findByRole('cell', { name: 'pb.pdf' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Output VAT/ })).toHaveTextContent('222.00');
+    expect(screen.queryByRole('cell', { name: 'pa.pdf' })).not.toBeInTheDocument();
+  });
+});
