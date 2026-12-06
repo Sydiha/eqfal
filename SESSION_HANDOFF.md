@@ -1,35 +1,34 @@
 # EQFAL Session Handoff
 
 **Date:** 2026-12-06
-**Session:** UI/UX Wave 01 - system-wide localization integrity (PR open, not merged)
+**Session:** Wave 02 final acceptance (B1–B6) + acceptance fixes #3/#4 (PR open, not merged)
 
 ## Current Objective
-L-01 migrate inline bilingual pairs to i18n; L-02 verify the bank-settlement label in English; L-03 Gregorian dates; G-01 state files.
+Close Wave 02: acceptance review on main `9a741b1`, then fix acceptance items #3 and #4 in one PR.
 
 ## Completed This Session
-- Baseline verified: origin/main `de111e4` (PR #631).
-- 14 components moved from `label/tx(ar,en)` to `t()` keys (locales/localizationWave01.ts); the `arabic` prop was removed from the bonus components.
-- L-02: not reproduced in jsdom (English shows no Arabic, switching has no stale labels). Real-browser rendering not performed.
-- L-03: MonthlyPayroll, PayrollRecoveryCorrections, DeductionPolicies, AdvanceInstallmentPlans use shared date-format; ZakatWorksheet digits Latin.
-- Tests: src/test/localizationWave01.test.tsx (key parity, interpolation, fallback, guard). Client 1337/1337 passed, typecheck and build passed.
+- Wave 02 B1 #633, B2 #634, B3 #635, B4 #636, B5 #638, B6 #639 and #637 (flaky-test fixes) are MERGED (main `9a741b1`; #639 merged by ChatGPT with explicit Owner authorization). Not deployed.
+- Acceptance review on `9a741b1` (report: project files audits/wave02-final-acceptance-2026-12-06/):
+  - PASS: Accounting.chart-edit-mode 10/10 isolated runs + 2 full runs; client 1433/1433; server 2136 passed, 935 PG skipped, 0 failed; typecheck passed.
+  - FAIL → fixed in this PR: #3 monthly report before cutover showed a generic error; #4 reversed journal date range showed a silent empty table.
+  - BLOCKED: visual UAT 1440/390 AR/EN; PostgreSQL verification (no DATABASE_URL in the cloud session).
+- Fix #3 (client only): AccountingCore handles 409 `EXTERNAL_PERIOD_REPORT_UNAVAILABLE` and `CASH_FLOW_EXTERNAL_PERIOD` (ApiError now keeps top-level `cutover_date`); AR/EN message with the cutover date; YTD recommended only when the YTD range is accepted, otherwise the first accepted month (components/report-external-period.ts).
+- Fix #4 (client only): reversed effective journal range (manual, header, or mixed) shows an AR/EN validation message, aria-invalid on the manual field, no results and no request.
+- Tests: src/test/Wave02AcceptanceFixes.test.tsx (12). Client 1445/1445, typecheck and build passed.
 
 ## Current Decisions
-- UAT-30 closed by Owner confirmation; not independently verified by repo evidence.
-- No framework, dependency, schema, accounting or permission change.
+- No server, API, guard, schema, accounting or permission change. Suggestions mirror the existing server guards (cut-over start = fiscal-year start, enforced at activation).
 
 ## Open Items
-- Remaining `{ar,en}` dictionaries and ternaries (Home, historicalLabels, Cutover/Zakat code tables, Obligations, PersonalPayments, BankingWorkspace).
-- Visual check at 1440/390 px with synthetic data not performed.
-- Owner review and merge decision on the Wave 01 PR.
-
-- Wave 02 status (main e26ee24): B1 #633, B2 #634, B3 #635, B4 #636, B5 #638 and #637 (flaky-test fixes) are MERGED. Not deployed. B6 = PR open (VAT date-based period match; scope notes on Fixed Assets/Annual Closing), not merged.
-- Outstanding verification (none done yet): visual UAT 1440/390 AR/EN for B1-B6; PostgreSQL verification; monthly P&L cutover-date error shown as generic error; no message for reversed manual journal date range; Accounting.chart-edit-mode stability under load (fix in #637).
+- Visual UAT 1440/390 AR/EN for B1–B6 and the two fixes (Owner, synthetic data).
+- PostgreSQL verification via Replit Shell (commands in the acceptance report; dev database only).
+- Owner review and merge decision on the acceptance-fix PR.
 
 ## Next Exact Step
-Owner reviews the B6 PR. No merge by Claude.
+Owner reviews the acceptance-fix PR and runs the Replit PG commands. No merge by Claude.
 
 ## Do Not Repeat
-- Do not redo the 14 migrated components.
+- Do not redo the Wave 02 acceptance review or the B1–B6 implementation.
 - Do not treat Owner-confirmed UAT as test evidence.
 
 **Last updated:** 2026-12-06
