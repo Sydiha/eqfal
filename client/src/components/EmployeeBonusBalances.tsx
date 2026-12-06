@@ -6,6 +6,7 @@ import { Select } from '@mantine/core';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useOptionalCompany } from '../context/CompanyContext';
 import { useTranslation } from 'react-i18next';
+import { IndependentScopeNote } from './IndependentScopeNote';
 
 type Bonus = {
   id: string;
@@ -175,6 +176,7 @@ export function EmployeeBonusBalances({ onUnauthorized, capabilities = [], emplo
       <h3 id="employee-bonus-title">{t('employeeBonusBalances.bonusBalances')}</h3>
       <button type="button" disabled={loading} onClick={() => void load()}>{t('employeeBonusBalances.refreshBalances')}</button>
     </div>
+    <IndependentScopeNote page="bonuses" />
     {createOpen && can('employee_cost.create') && <EmployeeBonusDraft employees={employees}
       onSaved={() => { setNotice(t('employeeBonusBalances.draftsSavedReviewTheAmounts')); void load(); }} onClose={onCreateClose} onUnauthorized={onUnauthorized} />}
     {notice && <p role="status">{notice}</p>}
@@ -185,6 +187,7 @@ export function EmployeeBonusBalances({ onUnauthorized, capabilities = [], emplo
     {!!bonuses?.length && <div className="ecc-table-wrap"><table>
       <thead><tr>
         <th scope="col">{t('employeeBonusBalances.employee')}</th>
+        <th scope="col">{t('employeeBonusBalances.entitlementPeriod')}</th>
         <th scope="col">{t('employeeBonusBalances.bonusSar')}</th>
         <th scope="col">{t('employeeBonusBalances.status')}</th>
         <th scope="col">{t('employeeBonusBalances.accounting')}</th>
@@ -192,6 +195,7 @@ export function EmployeeBonusBalances({ onUnauthorized, capabilities = [], emplo
       </tr></thead>
       <tbody>{bonuses.map(bonus => <tr key={bonus.id} className={bonus.id === selected?.id ? 'ecc-row-selected' : undefined} aria-selected={bonus.id === selected?.id}>
         <td>{bonus.display_name}{bonus.award_code && <> · <bdi dir="ltr">{bonus.award_code}</bdi></>}</td>
+        <td data-testid="bonus-entitlement-period">{bonus.period_start && bonus.period_end ? <bdi dir="ltr">{bonus.period_start} – {bonus.period_end}</bdi> : '—'}</td>
         <td><bdi dir="ltr">{bonus.approved_at ? bonus.amount : '—'}</bdi></td>
         <td>{statusChip(bonus)}</td>
         <td>{bonus.accounting_date ? <>{t('employeeBonusBalances.posted')} · <bdi dir="ltr">{bonus.accounting_date}</bdi></> : t('employeeBonusBalances.notPosted')}</td>

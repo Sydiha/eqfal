@@ -5,6 +5,7 @@ import { PeriodForm, PeriodStatusForm, ReasonConfirmForm, VersionForm, VersionRo
 import { HistoricalVersion, Provenance } from './HistoricalVersion';
 import { COMPLETENESS, RECONSTRUCTION, STATE, STATEMENT_TYPES, createCall, errorMessage, lookup } from './historicalLabels';
 import './HistoricalRecords.css';
+import { IndependentScopeNote } from './IndependentScopeNote';
 
 interface Period { id: string; label: string; period_start: string; period_end: string; completeness: string; reconstruction_status: string; status_reason: string; version_count?: number }
 type Dialog = null | 'create' | 'status' | 'reopen' | 'official' | 'internal';
@@ -57,6 +58,7 @@ export function HistoricalRecords({ canManage, canApprove, onUnauthorized }: { c
   return <section className="panel historical-records" aria-labelledby="hr-title" dir={ar ? 'rtl' : 'ltr'}>
     <header className="hr-header"><h2 id="hr-title">{t('historicalRecords.historicalFinancialRecords')}</h2>
       <p>{t('historicalRecords.recordsOfStatementsForEarlier')}</p></header>
+    <IndependentScopeNote page="historicalRecords" />
     {error && <div className="hr-error" role="alert">{error}</div>}
 
     {versionId && period ? <HistoricalVersion key={versionId} versionId={versionId} siblings={versions} reconstructionCompleted={completed} call={call} ar={ar} tx={tx} language={i18n.language}

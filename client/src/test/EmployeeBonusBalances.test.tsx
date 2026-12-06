@@ -196,7 +196,7 @@ it('loads the register automatically and keeps the creation dialog closed until 
   vi.stubGlobal('fetch', fetch);
   const { rerender } = render(<EmployeeBonusBalances onUnauthorized={vi.fn()} capabilities={['employee_cost.create']} employees={[{ id: 'e1', display_name: 'سارة' }]} />);
   const table = (await screen.findAllByRole('table'))[0]!;
-  expect(within(table).getAllByRole('columnheader')).toHaveLength(5);
+  expect(within(table).getAllByRole('columnheader')).toHaveLength(6);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('رمز المكافأة')).not.toBeInTheDocument();
   rerender(<EmployeeBonusBalances onUnauthorized={vi.fn()} capabilities={['employee_cost.create']} employees={[{ id: 'e1', display_name: 'سارة' }]} createOpen onCreateClose={vi.fn()} />);
