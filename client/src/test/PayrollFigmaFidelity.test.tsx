@@ -53,16 +53,19 @@ describe('Figma fidelity: payroll accounting and fiscal context', () => {
     expect(row.querySelector('.payroll-account-unavailable')).not.toBeNull();
   });
 
-  it('shows a non-blocking note when the header fiscal year differs from the payroll month, without changing the stored month', async () => {
+  it('B2: never shows a payroll month outside the header fiscal year; all-periods mode asks for an explicit month', async () => {
     const fy = (id: string, name: string, s: string, e: string) => ({ id, company_id: 'c1', name, start_date: s, end_date: e, status: 'open' });
     const years = [fy('fy25', 'FY 2025', '2025-01-01', '2025-12-31'), fy('fy26', 'FY 2026', '2026-01-01', '2026-12-31')];
     mock(preview(true), years);
-    const ctx = { availableFiscalYears: years, selectedFiscalYearId: 'fy25' } as unknown as DateContextState;
+    const ctx = { companyId: 'c1', availableFiscalYears: years, selectedFiscalYearId: 'fy25', periodMode: 'all', selectedPeriodId: null, availablePeriodsForSelectedYear: [] } as unknown as DateContextState;
     render(<DateContext.Provider value={ctx}><MonthlyPayroll companyId="c1" capabilities={caps} onUnauthorized={() => {}} /></DateContext.Provider>);
-    expect(await screen.findByTestId('fiscal-year-differs')).toBeInTheDocument();
-    expect(screen.getByText('FY 2025')).toBeInTheDocument();
+    expect(await screen.findByTestId('payroll-scope')).toBeInTheDocument();
+    expect(screen.queryByTestId('fiscal-year-differs')).toBeNull();
     expect(sessionStorage.getItem('eqfal.payroll.selectedMonth.c1')).toBe('2026-11');
-    expect((document.querySelector('input[type="month"]') as HTMLInputElement).value).toBe('2026-11');
+    const input = document.querySelector('input[type="month"]') as HTMLInputElement;
+    expect(input.value).toBe('');
+    expect(input.min).toBe('2025-01');
+    expect(input.max).toBe('2025-12');
   });
 
   it('localizes the month name in both languages', async () => {
