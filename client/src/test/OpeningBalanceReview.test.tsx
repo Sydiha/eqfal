@@ -122,7 +122,9 @@ describe('OpeningBalanceReview',()=>{
   vi.stubGlobal('fetch',fetchMock);
   render(<OpeningBalanceReview canView canCreate canEdit canDelete canSubmit canReview canApprove onUnauthorized={vi.fn()}/>);await reviewTab();
   const yearGets=()=>fetchMock.mock.calls.filter(([u,i])=>u===`/api/opening-balances/${year.id}`&&i?.method!=='POST').length;
-  fireEvent.click(await screen.findByRole('button',{name:'Approve opening balance'}));
+  const approve=await screen.findByRole('button',{name:'Approve opening balance'});
+  await waitFor(()=>expect(approve).toBeEnabled());
+  fireEvent.click(approve);
   expect((await screen.findAllByText('Unable to load or update opening balances.')).length).toBeGreaterThan(0);
   await waitFor(()=>expect(yearGets()).toBe(2));
   expect(screen.getAllByText('Unable to load or update opening balances.').length).toBeGreaterThan(0);
