@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { render as renderWithDate } from './test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MantineProvider } from '@mantine/core';
@@ -20,6 +20,7 @@ const ctx = (periodId: string | null, companyId = 'company-a'): DateContextState
 const scopeOf = (id: string | null) => deriveFinancialScope(ctx(id));
 const vp = (id: string, s: string, e: string) => ({ id, period_start: s, period_end: e });
 const blockers = { unapproved_documents: 0, missing_reviews: 0, pending_reviews: 0, vat_recoverability_pending: 0, vat_ledger_mismatches: 0, vat_adjustments_pending: 0, total: 0 };
+const doc = (id: string) => ({ id: `${id}-doc`, status: 'approved', original_filename: `${id}.pdf`, document_type: 'sale', document_date: '2026-02-01', counterparty_name: 'X', total_amount: '10.00', review_id: 'r', tax_date: '2026-02-01', treatment: 'standard', taxable_amount: '10.00', vat_amount: '1.00', review_status: 'reviewed', review_note: null, version: 1 });
 const full = (p: ReturnType<typeof vp>) => ({ ...p, fiscal_year_id: 'fy1', status: 'open', ready: true, blockers });
 
 describe('matchVatPeriod', () => {
@@ -73,19 +74,68 @@ describe('Vat page follows the header month', () => {
     rerender(ui(ctx('month:2026-05')));
     await waitFor(() => expect(select().value).toBe('q2'));
   });
-  it('keeps a manual choice and says so; does not auto-select when nothing contains the month', async () => {
+  it('clears an earlier AUTOMATIC selection when the new header month has no unique match (no implicit first period)', async () => {
     stub([full(vp('q1', '2026-01-01', '2026-03-31')), full(vp('q2', '2026-04-01', '2026-06-30'))]);
     const { rerender } = render(ui(ctx('month:2026-02')));
     await waitFor(() => expect(select().value).toBe('q1'));
     rerender(ui(ctx('month:2026-09')));
-    await waitFor(() => expect(screen.getByTestId('vat-scope-note')).toHaveTextContent('No VAT period fully contains 2026-09'));
-    expect(select().value).toBe('q1'); // previous selection is kept, clearly labelled as the user's own
+    await waitFor(() => expect(select().value).toBe(''));
+    expect(screen.getByTestId('vat-scope-note')).toHaveTextContent('none is selected');
+    expect(screen.queryByText('Readiness')).not.toBeInTheDocument();
   });
-  it('does not auto-select on ambiguous matches and explains it', async () => {
+  it('never defaults to the first period on load when the header month has no match or is ambiguous', async () => {
     stub([full(vp('a', '2026-01-01', '2026-03-31')), full(vp('b', '2026-02-01', '2026-02-28'))]);
     render(ui(ctx('month:2026-02')));
     await waitFor(() => expect(screen.getByTestId('vat-scope-note')).toHaveTextContent('More than one VAT period contains 2026-02'));
-    expect(select().value).toBe('a'); // default first period, not a header match
+    expect(select().value).toBe('');
+    expect(screen.getByTestId('vat-scope-note')).toHaveTextContent('none is selected');
+  });
+  it('keeps a MANUAL choice across refreshes in the same header scope and across later unmatched scopes, labelled as manual', async () => {
+    const list = [full(vp('q1', '2026-01-01', '2026-03-31')), full(vp('q2', '2026-04-01', '2026-06-30'))];
+    const f = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/vat-periods') return new Response(JSON.stringify({ periods: list }), { status: 200 });
+      if (url === '/api/fiscal-years') return new Response(JSON.stringify({ fiscalYears: [] }), { status: 200 });
+      if (init?.method === 'POST') return new Response('{}', { status: 200 });
+      const m = /^\/api\/vat-periods\/(.+)$/.exec(url);
+      return new Response(JSON.stringify({ period: list.find(p => p.id === m![1]), documents: [] }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', f);
+    const { rerender } = render(ui(ctx('month:2026-02')));
+    await waitFor(() => expect(select().value).toBe('q1'));
+    fireEvent.change(select(), { target: { value: 'q2' } });
+    await waitFor(() => expect(f).toHaveBeenCalledWith('/api/vat-periods/q2', expect.anything()));
+    expect(select().value).toBe('q2');
+    expect(screen.getByTestId('vat-scope-note')).toHaveTextContent('different from the header month 2026-02');
+    // refresh inside the same header scope: a new context object with the same scope, then a real data refresh (close period)
+    rerender(ui(ctx('month:2026-02')));
+    fireEvent.click(screen.getByRole('button', { name: 'Close VAT period' }));
+    await waitFor(() => expect(f.mock.calls.filter(([u]) => u === '/api/vat-periods').length).toBeGreaterThan(1));
+    expect(select().value).toBe('q2');
+    // header month with no match: the manual choice stays and is described truthfully
+    rerender(ui(ctx('month:2026-09')));
+    await waitFor(() => expect(screen.getByTestId('vat-scope-note')).toHaveTextContent('No VAT period fully contains 2026-09'));
+    expect(select().value).toBe('q2');
+    // header month with a unique match: the header wins again
+    rerender(ui(ctx('month:2026-05')));
+    await waitFor(() => expect(screen.getByTestId('vat-scope-note')).toHaveTextContent('matched to the header month 2026-05'));
+  });
+  it('ignores a late response for a previously selected VAT period', async () => {
+    const list = [full(vp('q1', '2026-01-01', '2026-03-31')), full(vp('q2', '2026-04-01', '2026-06-30'))];
+    const resolvers: Record<string, () => void> = {};
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/vat-periods') return new Response(JSON.stringify({ periods: list }), { status: 200 });
+      if (url === '/api/fiscal-years') return new Response(JSON.stringify({ fiscalYears: [] }), { status: 200 });
+      const id = /^\/api\/vat-periods\/(.+)$/.exec(url)![1]!;
+      if (id === 'q1') await new Promise<void>(r => { resolvers.q1 = r; });
+      return new Response(JSON.stringify({ period: list.find(p => p.id === id), documents: [{ ...doc(id) }] }), { status: 200 });
+    }));
+    render(ui(ctx('month:2026-02')));
+    await waitFor(() => expect(resolvers.q1).toBeDefined());
+    fireEvent.change(select(), { target: { value: 'q2' } });
+    expect(await screen.findByRole('cell', { name: 'q2.pdf' })).toBeInTheDocument();
+    await act(async () => { resolvers.q1!(); });
+    expect(screen.queryByRole('cell', { name: 'q1.pdf' })).not.toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: 'q2.pdf' })).toBeInTheDocument();
   });
   it('shows an all-periods note and no automatic selection, in Arabic too', async () => {
     stub([full(vp('q1', '2026-01-01', '2026-03-31'))]);
@@ -93,12 +143,46 @@ describe('Vat page follows the header month', () => {
     render(ui(ctx(null)));
     await waitFor(() => expect(screen.getByTestId('vat-scope-note')).toHaveTextContent('كل فترات السنة المالية'));
   });
-  it('re-applies the match after a company change', async () => {
-    stub([full(vp('q1', '2026-01-01', '2026-03-31')), full(vp('q2', '2026-04-01', '2026-06-30'))]);
-    const { rerender } = render(ui(ctx('month:2026-02', 'company-a')));
-    await waitFor(() => expect(select().value).toBe('q1'));
-    rerender(ui(ctx('month:2026-05', 'company-b')));
-    await waitFor(() => expect(select().value).toBe('q2'));
+  it('company switch (remount, as App does) shows only that company\'s VAT periods and documents; late old-company responses are discarded', async () => {
+    const byCompany: Record<string, { list: ReturnType<typeof full>[]; hold?: boolean }> = {
+      'company-a': { list: [full(vp('a-q1', '2026-01-01', '2026-03-31'))], hold: true },
+      'company-b': { list: [full(vp('b-q1', '2026-01-01', '2026-03-31')), full(vp('b-q2', '2026-04-01', '2026-06-30'))] },
+    };
+    let current = 'company-a'; const release: Array<() => void> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const who = current, data = byCompany[who]!;
+      if (url === '/api/fiscal-years') return new Response(JSON.stringify({ fiscalYears: [] }), { status: 200 });
+      if (url === '/api/vat-periods') return new Response(JSON.stringify({ periods: data.list }), { status: 200 });
+      const id = /^\/api\/vat-periods\/(.+)$/.exec(url)![1]!;
+      if (data.hold) await new Promise<void>(r => release.push(r));
+      return new Response(JSON.stringify({ period: data.list.find(p => p.id === id), documents: [doc(id)] }), { status: 200 });
+    }));
+    const tree = (c: string) => <MantineProvider><DateContext.Provider value={ctx(c === 'company-a' ? 'month:2026-02' : 'month:2026-05', c)}><Vat key={c} canView canReview canClose canReopen onUnauthorized={vi.fn()} /></DateContext.Provider></MantineProvider>;
+    const { rerender } = render(tree('company-a'));
+    await waitFor(() => expect(release.length).toBe(1)); // company A's detail response is still pending
+    current = 'company-b';
+    rerender(tree('company-b'));
+    expect(await screen.findByRole('cell', { name: 'b-q2.pdf' })).toBeInTheDocument();
+    expect(select().value).toBe('b-q2');
+    await act(async () => { release.forEach(r => r()); });
+    expect(screen.queryByRole('cell', { name: 'a-q1.pdf' })).not.toBeInTheDocument();
+    expect(Array.from(select().options).map(o => o.value)).toEqual(['b-q1', 'b-q2']);
+  });
+  it('fiscal-year change re-evaluates: new year matches its own period, an unmatched year clears the automatic selection', async () => {
+    const FY2 = { ...FY, id: 'fy2', name: 'FY 2027', start_date: '2027-01-01', end_date: '2027-12-31' };
+    const yearCtx = (id: 'fy1' | 'fy2', periodId: string | null): DateContextState => ({ ...ctx(periodId), selectedFiscalYearId: id, availableFiscalYears: [FY, FY2], availablePeriodsForSelectedYear: buildYearMonths(id === 'fy1' ? FY : FY2, []) });
+    const ui2 = (v: DateContextState) => <MantineProvider><DateContext.Provider value={v}><Vat canView canReview canClose canReopen onUnauthorized={vi.fn()} /></DateContext.Provider></MantineProvider>;
+    stub([full(vp('p26', '2026-01-01', '2026-03-31')), full(vp('p27', '2027-01-01', '2027-03-31'))]);
+    const { rerender } = render(ui2(yearCtx('fy1', 'month:2026-02')));
+    await waitFor(() => expect(select().value).toBe('p26'));
+    rerender(ui2(yearCtx('fy2', 'month:2027-02')));
+    await waitFor(() => expect(select().value).toBe('p27'));
+    rerender(ui2(yearCtx('fy2', 'month:2027-08')));
+    await waitFor(() => expect(select().value).toBe(''));
+    expect(screen.getByTestId('vat-scope-note')).toHaveTextContent('No VAT period fully contains 2027-08');
+    rerender(ui2(yearCtx('fy1', null))); // all periods of FY 2026: nothing is selected automatically
+    await waitFor(() => expect(screen.getByTestId('vat-scope-note')).toHaveTextContent('all periods of the fiscal year'));
+    expect(select().value).toBe('');
   });
 });
 
