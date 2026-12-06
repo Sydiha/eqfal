@@ -268,3 +268,73 @@ describe('Monthly Payroll follows the global context', () => {
     expect(screen.getByTestId('payroll-scope')).toHaveTextContent('اختر شهر الرواتب صراحةً');
   });
 });
+
+describe('review hardening: loading state, generated month validation and scope identity', () => {
+  it('is never ready while periods load, or for a generated id the year does not offer', () => {
+    const ctx = makeCtx({ fy: 'fy26', mode: 'specific', period: 'month:2026-04' });
+    expect(deriveFinancialScope({ ...ctx, isLoading: true }).ready).toBe(false);
+    expect(deriveFinancialScope({ ...ctx, availablePeriodsForSelectedYear: [] }).ready).toBe(false); // list not rebuilt yet
+    expect(deriveFinancialScope(makeCtx({ fy: 'fy26', mode: 'specific', period: 'month:2027-03' })).ready).toBe(false); // outside FY bounds
+    expect(deriveFinancialScope(makeCtx({ fy: 'fy26', mode: 'specific', period: 'month:2025-12' })).ready).toBe(false); // another year's month
+    expect(deriveFinancialScope({ ...ctx, isLoading: true, periodMode: 'all', selectedPeriodId: null }).ready).toBe(true); // year scope needs no periods
+    const clipped = deriveFinancialScope(makeCtx({ fy: 'fy26', mode: 'specific', period: 'month:2026-12' }));
+    expect(clipped).toMatchObject({ ready: true, month: '2026-12-01', generated: true });
+  });
+
+  function mockQueued() {
+    const pending: Array<{ url: string; resolve: (r: Response) => void }> = [];
+    const writes: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST' || init?.method === 'PUT') { writes.push(`${init.method} ${url}`); return ok({ draft: draftFor('2026-03', 'late'), employees: [], available_employees: [] }); }
+      if (url.startsWith('/api/payroll/drafts?month=')) return new Promise<Response>(resolve => { pending.push({ url, resolve }); });
+      if (url === '/api/fiscal-years') return ok({ fiscalYears: YEARS });
+      return ok({});
+    }));
+    return { pending, writes };
+  }
+  const person = (name: string) => ({ id: `l-${name}`, employee_id: `e-${name}`, employee_number: 'E', display_name: name, version: 1, salary: '1.00', allowances: '0.00', legacy_allowances: '0.00', housing_allowance: '0.00', transportation_allowance: '0.00', other_allowance: '0.00', bonus: '0.00', overtime: '0.00', deductions: '0.00', employer_contributions: '0.00', gross_earnings: '1.00', net_payable: '1.00' });
+  const body = (name: string, id: string, status = 'draft') => ok({ draft: draftFor('2026-03', id, status), employees: [person(name)], available_employees: [], period_eligibility: { eligible: true } });
+
+  it('refetches and ignores the delayed response when the company changes but the month string is identical', async () => {
+    const { pending } = mockQueued();
+    render(<Harness initial={{ company: 'c1', fy: 'fy26', mode: 'specific', period: 'p-2026-03' }}><MonthlyPayroll companyId="c1" capabilities={payrollCaps} onUnauthorized={() => {}} /></Harness>);
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await change({ company: 'c2', fy: 'fy26', mode: 'specific', period: 'p-2026-03' });
+    await waitFor(() => expect(pending).toHaveLength(2)); // a new request for the same month URL
+    await act(async () => { pending[1]!.resolve(await body('Company Two Person', 'd-c2')); });
+    expect((await screen.findAllByText(/Company Two Person/)).length).toBeGreaterThan(0);
+    await act(async () => { pending[0]!.resolve(await body('Company One Person', 'd-c1')); });
+    expect(screen.queryByText(/Company One Person/)).toBeNull();
+  });
+
+  it('refetches when only the fiscal year changes (all-periods explicit month kept per fiscal year)', async () => {
+    const { pending } = mockQueued();
+    sessionStorage.setItem('eqfal.payroll.allModeMonth.c1.fy26', '2026-03');
+    render(<Harness initial={{ fy: 'fy26', mode: 'all', period: null }}><MonthlyPayroll companyId="c1" capabilities={payrollCaps} onUnauthorized={() => {}} /></Harness>);
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await change({ fy: 'fy25', mode: 'all', period: null });
+    await act(async () => { pending[0]!.resolve(await body('FY26 Person', 'd-26')); });
+    expect(screen.queryByText(/FY26 Person/)).toBeNull();
+    expect(screen.getByText('Select a payroll month within the selected fiscal year to continue.')).toBeInTheDocument();
+  });
+
+  it('closes the approval dialog and blocks writes with an outdated draft after a same-month scope change', async () => {
+    const { pending, writes } = mockQueued();
+    render(<Harness initial={{ company: 'c1', fy: 'fy26', mode: 'specific', period: 'p-2026-03' }}><MonthlyPayroll companyId="c1" capabilities={payrollCaps} onUnauthorized={() => {}} /></Harness>);
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => { pending[0]!.resolve(await body('Company One Person', 'd-c1')); });
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve payroll' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(dialog.querySelector('button.primary')!); // submit in flight under company one
+    await change({ company: 'c2', fy: 'fy26', mode: 'specific', period: 'p-2026-03' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Approve payroll' })).toBeNull(); // old draft is gone, nothing to write against
+    await waitFor(() => expect(pending).toHaveLength(2));
+    await act(async () => { pending[1]!.resolve(await body('Company Two Person', 'd-c2')); });
+    expect((await screen.findAllByText(/Company Two Person/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Company One Person/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Approve payroll' })).toBeInTheDocument();
+    expect(writes.every(w => w.includes('/d-c1/'))).toBe(true); // any write targeted only the old draft's own id
+  });
+});

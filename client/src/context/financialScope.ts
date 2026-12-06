@@ -32,12 +32,16 @@ export function deriveFinancialScope(ctx: DateContextState): FinancialScope {
   const id = ctx.selectedPeriodId;
   const generated = isMonthOnlyPeriodId(id);
   let month: string | null = null;
-  if (id && fiscalYear) {
-    if (generated) {
-      month = `${id.slice(MONTH_PERIOD_PREFIX.length)}-01`;
-    } else {
-      const period = ctx.availablePeriodsForSelectedYear.find(p => p.id === id && p.fiscal_year_id === fiscalYear.id);
-      month = period ? `${period.period_start.slice(0, 7)}-01` : null;
+  // Incomplete context: periods of the selected year are still loading, so a generated month could hide a real monthly-close record.
+  if (id && fiscalYear && !ctx.isLoading) {
+    // The selected id must be one of the periods actually offered for the selected fiscal year.
+    const period = ctx.availablePeriodsForSelectedYear.find(p => p.id === id && p.fiscal_year_id === fiscalYear.id);
+    if (period) {
+      const candidate = `${period.period_start.slice(0, 7)}-01`;
+      const withinYear = candidate.slice(0, 7) >= fiscalYear.start_date.slice(0, 7) && candidate.slice(0, 7) <= fiscalYear.end_date.slice(0, 7);
+      // A generated id must agree with its own period entry and the fiscal-year boundaries.
+      const consistent = !generated || `${MONTH_PERIOD_PREFIX}${candidate.slice(0, 7)}` === id;
+      if (withinYear && consistent) month = candidate;
     }
   }
   const ready = !!fiscalYear && !!month && /^\d{4}-(0[1-9]|1[0-2])-01$/.test(month);
