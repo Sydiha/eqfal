@@ -115,6 +115,7 @@ export const wave01Ar = {
     "sendForReview": "إرسال للمراجعة"
   },
   "assetPolicyOperations": {
+    "enums": {"fixed": "ثابت", "asset_specific": "حسب الأصل", "zero": "صفر", "placed_in_service": "تاريخ بدء التشغيل", "explicit_date": "تاريخ محدد", "legacy": "مُرحَّل من النظام القديم", "approved": "معتمد", "draft": "مسودة", "superseded": "مستبدلة", "reviewed": "تمت المراجعة"},
     "operationFailed": "تعذر تنفيذ العملية",
     "assetDepreciationPolicyGovernance": "حوكمة سياسة إهلاك الأصول",
     "manageEffectivePoliciesHistoryAnd": "إدارة السياسة الفعالة وتاريخها وتغييرات التقديرات المستقبلية دون تعديل الإهلاك المنشور.",
@@ -749,6 +750,7 @@ export const wave01En = {
     "sendForReview": "Send for review"
   },
   "assetPolicyOperations": {
+    "enums": {"fixed": "Fixed", "asset_specific": "Asset-specific", "zero": "Zero", "placed_in_service": "Placed in service", "explicit_date": "Explicit date", "legacy": "Legacy", "approved": "Approved", "draft": "Draft", "superseded": "Superseded", "reviewed": "Reviewed"},
     "operationFailed": "Operation failed",
     "assetDepreciationPolicyGovernance": "Asset depreciation policy governance",
     "manageEffectivePoliciesHistoryAnd": "Manage effective policies, history, and prospective estimate changes without altering posted depreciation.",

@@ -51,8 +51,8 @@ describe('L-02 bank settlement label follows the selected language', () => {
 
 const names = (s: string) => [...s.matchAll(/\{\{(\w+)\}\}/g)].map(m => m[1]).sort().join(',');
 describe('Wave 01 migrated keys', () => {
-  const flat = (o: Record<string, Record<string, string>>) => Object.entries(o).flatMap(([ns, m]) => Object.entries(m).map(([k, v]) => [`${ns}.${k}`, v] as const));
-  const arEntries = new Map(flat(wave01Ar as never)), enEntries = new Map(flat(wave01En as never));
+  const flat = (o: Record<string, unknown>, pre = ''): (readonly [string, string])[] => Object.entries(o).flatMap(([k, v]) => typeof v === 'string' ? [[`${pre}${k}`, v] as const] : flat(v as Record<string, unknown>, `${pre}${k}.`));
+  const arEntries = new Map(flat(wave01Ar)), enEntries = new Map(flat(wave01En));
   it('has identical key sets in Arabic and English', () => {
     expect([...arEntries.keys()].sort()).toEqual([...enEntries.keys()].sort());
     expect(arEntries.size).toBeGreaterThan(400);
@@ -99,5 +99,25 @@ describe('regression guard: no new inline label(ar,en) / tx(ar,en) pairs', () =>
       if (/(?<![\w.$])(label|tx)\(\s*['"`][^'"`]*[؀-ۿ]/.test(src)) offenders.push(f);
     }
     expect(offenders).toEqual([]);
+  });
+});
+
+describe('asset policy enum display values', () => {
+  const enums = ['fixed', 'asset_specific', 'zero', 'placed_in_service', 'explicit_date', 'legacy', 'approved', 'draft', 'superseded', 'reviewed'];
+  it('translates every internal enum value in both languages and never shows the raw token', async () => {
+    for (const lng of ['ar', 'en']) {
+      await act(async () => { await i18n.changeLanguage(lng); });
+      for (const v of enums) {
+        const text = i18n.t(`assetPolicyOperations.enums.${v}`);
+        expect(text, `${lng}:${v}`).not.toBe(`assetPolicyOperations.enums.${v}`);
+        expect(text, `${lng}:${v}`).not.toBe(v);
+        expect(text).not.toMatch(/_/);
+      }
+    }
+  });
+  it('renders dates unambiguously as dd/mm/yyyy with Gregorian Latin digits in both languages', () => {
+    const clean = (v: string) => v.replace(/[\u200e\u200f]/g, '');
+    expect(clean(formatDisplayDateTime('2026-12-06T10:00:00Z', 'en'))).toMatch(/^06\/12\/2026/);
+    expect(clean(formatDisplayDateTime('2026-12-06T10:00:00Z', 'ar'))).toMatch(/^06\/12\/2026/);
   });
 });
