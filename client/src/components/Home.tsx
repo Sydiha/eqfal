@@ -105,10 +105,6 @@ type Props = {
     parameters: Record<string, string>,
   ) => void;
   onUnauthorized: () => void;
-  periods?: Period[];
-  selectedPeriodId?: string | null;
-  onSelectedPeriodChange?: (periodId: string) => void;
-  onPeriodsLoad?: (p: Period[]) => void;
 };
 
 
@@ -183,10 +179,6 @@ export function Home({
   navigate,
   navigateToDiscovery,
   onUnauthorized,
-  periods: externalPeriods = [],
-  selectedPeriodId: _unusedSelectedPeriodId = null,
-  onSelectedPeriodChange: _unusedOnSelectedPeriodChange,
-  onPeriodsLoad,
 }: Props) {
   const { i18n } = useTranslation();
   const isArabic = i18n.language.startsWith("ar");
@@ -194,7 +186,7 @@ export function Home({
 
   const company = useActiveCompanyName() ?? "";
   const canViewClose = capabilities.includes("monthly_close.view");
-  const [periods, setPeriods] = useState<Period[]>(externalPeriods);
+  const [periods, setPeriods] = useState<Period[]>([]);
   const [loading, setLoading] = useState(canViewClose);
   const [error, setError] = useState(false);
   const canViewSnapshot = capabilities.some((capability) =>
@@ -261,7 +253,6 @@ export function Home({
       const payload = (await response.json()) as { periods?: Period[] };
       const fetchedPeriods = Array.isArray(payload.periods) ? payload.periods : [];
       setPeriods(fetchedPeriods);
-      if (onPeriodsLoad) onPeriodsLoad(fetchedPeriods);
     } catch {
       setError(true);
     } finally {

@@ -12,26 +12,6 @@ import type { TFunction } from 'i18next';
 import { DateContextProvider } from './context/DateContext';
 import { HomeAlertsProvider } from './components/homeAlerts';
 
-type Period = {
-  id: string;
-  fiscal_year_id: string;
-  period_start: string;
-  period_end: string;
-  status: "open" | "closed";
-  ready: boolean;
-  disclosed_total: number;
-  has_hidden_blockers: boolean;
-  blockers: {
-    documents: number;
-    obligations: number;
-    bank_transactions: number;
-    vat: number;
-    ledger: number;
-    assets: number;
-    opening_balances: number;
-    periodic_adjustments: number;
-  };
-};
 import { FiscalYears } from './components/FiscalYears';
 import { Documents } from './components/Documents';
 import { BankingWorkspace } from './components/BankingWorkspace';
@@ -155,28 +135,12 @@ function AuthenticatedShell() {
   const { t } = useTranslation();
   const [page, setPageState] = useState<Page>(pageFromUrl);
   const [documentEntry, setDocumentEntry] = useState<DocumentEntryContext | null>(null);
-  const [periods, setPeriods] = useState<Period[]>([]);
-  const [selectedPeriodId, setSelectedPeriodId] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem('selectedPeriodId');
-    } catch {
-      return null;
-    }
-  });
   useEffect(() => {
     const handleHistoryNavigation = () => { setDocumentEntry(null); setPageState(pageFromUrl()); };
     window.addEventListener('popstate', handleHistoryNavigation);
     return () => window.removeEventListener('popstate', handleHistoryNavigation);
   }, []);
-  useEffect(() => {
-    try {
-      if (selectedPeriodId) {
-        localStorage.setItem('selectedPeriodId', selectedPeriodId);
-      }
-    } catch {
-      // localStorage unavailable, continue without persistence
-    }
-  }, [selectedPeriodId]);
+  useEffect(() => { try { localStorage.removeItem('selectedPeriodId'); } catch { /* ignore */ } }, []);
   const navigate = (next: Page) => {
     setDocumentEntry(null);
     setPageState(next);
@@ -197,11 +161,10 @@ function AuthenticatedShell() {
     window.history.replaceState(null, '', `${window.location.pathname}${search}`);
   };
   const handleSwitch = async (id: string) => { setDocumentEntry(null); clearContextualQueryState(); return switchCompany(id); };
-  const handlePeriodChange = (id: string) => { setSelectedPeriodId(id); };
-  return <HomeAlertsProvider capabilities={session!.capabilities} companyId={session!.activeCompanyId || ''} onUnauthorized={handleUnauthorized}><AppShell page={page} setPage={navigate} navigateToDestination={navigateToDiscovery} capabilities={session!.capabilities} isSystemAdmin={session!.user.isSystemAdmin === true} email={session!.user.email} displayName={session!.user.displayName ?? null} roleLabel={headerRoleLabel(session!, t)} onSwitch={handleSwitch} onLogout={logout}><CompanyContentForPage page={page} setPage={navigate} navigateToDiscovery={navigateToDiscovery} documentEntry={documentEntry} returnFromDocumentEntry={returnFromDocumentEntry} periods={periods} selectedPeriodId={selectedPeriodId} onSelectedPeriodChange={handlePeriodChange} onPeriodsLoad={setPeriods}/></AppShell></HomeAlertsProvider>;
+  return <HomeAlertsProvider capabilities={session!.capabilities} companyId={session!.activeCompanyId || ''} onUnauthorized={handleUnauthorized}><AppShell page={page} setPage={navigate} navigateToDestination={navigateToDiscovery} capabilities={session!.capabilities} isSystemAdmin={session!.user.isSystemAdmin === true} email={session!.user.email} displayName={session!.user.displayName ?? null} roleLabel={headerRoleLabel(session!, t)} onSwitch={handleSwitch} onLogout={logout}><CompanyContentForPage page={page} setPage={navigate} navigateToDiscovery={navigateToDiscovery} documentEntry={documentEntry} returnFromDocumentEntry={returnFromDocumentEntry}/></AppShell></HomeAlertsProvider>;
 }
 
-function CompanyContentForPage({ page, setPage, navigateToDiscovery, documentEntry, returnFromDocumentEntry, periods, selectedPeriodId, onSelectedPeriodChange, onPeriodsLoad }: { page: Page; setPage: (page: Page) => void; navigateToDiscovery: (page: Page, parameters: Record<string, string>) => void; documentEntry: DocumentEntryContext | null; returnFromDocumentEntry: (entry: DocumentEntryContext) => void; periods: Period[]; selectedPeriodId: string | null; onSelectedPeriodChange: (id: string) => void; onPeriodsLoad: (p: Period[]) => void }) {
+function CompanyContentForPage({ page, setPage, navigateToDiscovery, documentEntry, returnFromDocumentEntry }: { page: Page; setPage: (page: Page) => void; navigateToDiscovery: (page: Page, parameters: Record<string, string>) => void; documentEntry: DocumentEntryContext | null; returnFromDocumentEntry: (entry: DocumentEntryContext) => void }) {
   const { t } = useTranslation(); const { companyKey, activeCompanyId, activeCompany } = useCompany(); const { session, handleUnauthorized, refreshSession } = useAuth();
   if (page === 'account') return <AccountSettings/>;
   if (!activeCompanyId) return <section className="panel"><p role="status" className="shared-state">{t('company.none')}</p></section>;
@@ -210,7 +173,7 @@ function CompanyContentForPage({ page, setPage, navigateToDiscovery, documentEnt
   // Contextual links from the invoice workspace; only pages the workspace itself links to are accepted.
   const navigateFromInvoice = (target: string, parameters: Record<string, string>) => { if (target === 'invoiceMappings' || target === 'obligations' || target === 'accounting' || target === 'vat') navigateToDiscovery(target, parameters); };
   return <div key={companyKey}>
-    {page === 'home' && <Home capabilities={c} navigate={setPage} navigateToDiscovery={navigateToDiscovery} onUnauthorized={handleUnauthorized} periods={periods} selectedPeriodId={selectedPeriodId} onSelectedPeriodChange={onSelectedPeriodChange} onPeriodsLoad={onPeriodsLoad}/>}
+    {page === 'home' && <Home capabilities={c} navigate={setPage} navigateToDiscovery={navigateToDiscovery} onUnauthorized={handleUnauthorized}/>}
     {page === 'fiscalYears' && <FiscalYears canView={c.includes('fiscal_year.view')} canCreate={c.includes('fiscal_year.create')} canEdit={c.includes('fiscal_year.edit')} canClose={c.includes('fiscal_year.close')} canCarryforward={c.includes('fiscal_year.carryforward.prepare')&&c.includes('accounting.view')&&c.includes('opening_balance.view')} onUnauthorized={handleUnauthorized}/>}
     {page === 'documents' && <Documents canCapitalise={c.includes('asset.create')} onCapitalise={(id)=>navigateToDiscovery('assets',{assetDocument:id})} canView={c.includes('document.view')} canUpload={c.includes('document.upload')} canEdit={c.includes('document.edit')} canSubmit={c.includes('document.submit')} canReview={c.includes('document.review')} canApprove={c.includes('document.approve')} canDelete={c.includes('document.delete')} canManageCounterparties={Boolean(documentEntry)&&c.includes('counterparty.create')} entryDocumentType={documentEntry?.documentType} entryDocumentId={documentEntry?.documentId} entryReturnPage={documentEntry?.returnPage} entryCounterpartyType={documentEntry?.counterpartyType} onEntryComplete={documentEntry?()=>returnFromDocumentEntry(documentEntry):undefined} onEntryCancel={documentEntry?()=>returnFromDocumentEntry(documentEntry):undefined} onUnauthorized={handleUnauthorized}/>}
     {page === 'banks' && <BankingWorkspace
@@ -240,12 +203,12 @@ function CompanyContentForPage({ page, setPage, navigateToDiscovery, documentEnt
     {page === 'companies' && <CompaniesManagement capabilities={c} onUnauthorized={handleUnauthorized} onChanged={refreshSession}/>}
     {page === 'auditLog' && <AuditLog canView={c.includes('audit.view')} onUnauthorized={handleUnauthorized}/>}
     {page === 'companyProfile' && <CompanyAccountingProfile canView={c.includes('company_accounting_profile.view')} canCreate={c.includes('company_accounting_profile.create')} canEdit={c.includes('company_accounting_profile.edit')} canSubmit={c.includes('company_accounting_profile.submit')} canReview={c.includes('company_accounting_profile.review')} canApprove={c.includes('company_accounting_profile.approve')} canCorrect={c.includes('company_accounting_profile.correct')} onUnauthorized={handleUnauthorized}/>}
-    {page === 'obligations' && <Obligations canView={c.includes('obligation.view')} canCreateObligation={c.includes('obligation.create')} canEditObligation={c.includes('obligation.edit')} canConfirm={c.includes('obligation.confirm')} canCancelObligation={c.includes('obligation.cancel')} canCreateSettlement={c.includes('obligation.settlement.create')} canRemoveSettlement={c.includes('obligation.settlement.remove')} canCreateCounterparty={c.includes('counterparty.create')} canEditCounterparty={c.includes('counterparty.edit')} canDisableCounterparty={c.includes('counterparty.disable')} canDeleteCounterparty={c.includes('counterparty.delete')} onUnauthorized={handleUnauthorized} periods={periods} selectedPeriodId={selectedPeriodId} onSelectedPeriodChange={onSelectedPeriodChange} canViewPeriods={c.includes('monthly_close.view')} capabilities={c} onPeriodsLoad={list => onPeriodsLoad(list as Period[])} onReturnToInvoice={(target, parameters) => navigateToDiscovery(target as Page, parameters)}/>}
+    {page === 'obligations' && <Obligations canView={c.includes('obligation.view')} canCreateObligation={c.includes('obligation.create')} canEditObligation={c.includes('obligation.edit')} canConfirm={c.includes('obligation.confirm')} canCancelObligation={c.includes('obligation.cancel')} canCreateSettlement={c.includes('obligation.settlement.create')} canRemoveSettlement={c.includes('obligation.settlement.remove')} canCreateCounterparty={c.includes('counterparty.create')} canEditCounterparty={c.includes('counterparty.edit')} canDisableCounterparty={c.includes('counterparty.disable')} canDeleteCounterparty={c.includes('counterparty.delete')} onUnauthorized={handleUnauthorized} capabilities={c} onReturnToInvoice={(target, parameters) => navigateToDiscovery(target as Page, parameters)}/>}
     {page === 'sales' && <Sales invoices={{canView:c.includes('invoice.view'),canCreate:c.includes('invoice.create'),canEdit:c.includes('invoice.edit'),canSubmit:c.includes('invoice.submit'),canCancel:c.includes('invoice.cancel'),canDelete:c.includes('invoice.delete'),canAdjust:c.includes('invoice.adjust'),canRecurring:c.includes('invoice.recurring'),canAdjustApprove:c.includes('invoice.adjust_approve'),canAdjustVoid:c.includes('invoice.adjust_void'),canApprove:c.includes('invoice.approve'),canPostJournal:c.includes('accounting.journal.post'),canViewMappings:c.includes('invoice.mapping.view'),canViewAccounting:c.includes('accounting.view'),canViewObligations:c.includes('obligation.view'),canCreateSettlement:c.includes('obligation.settlement.create'),canViewVat:c.includes('vat.view'),canViewDocuments:c.includes('document.view'),currentUserId:session.user.id}} onNavigate={navigateFromInvoice} onUnauthorized={handleUnauthorized}/>}
     {page === 'invoiceMappings' && <InvoiceAccountMappings canView={c.includes('invoice.mapping.view')} canManage={c.includes('invoice.mapping.view') && c.includes('invoice.mapping.manage')} onUnauthorized={handleUnauthorized}/>}
     {page === 'purchases' && <Purchases invoices={{canView:c.includes('invoice.view'),canCreate:c.includes('invoice.create'),canEdit:c.includes('invoice.edit'),canSubmit:c.includes('invoice.submit'),canCancel:c.includes('invoice.cancel'),canDelete:c.includes('invoice.delete'),canAdjust:c.includes('invoice.adjust'),canRecurring:c.includes('invoice.recurring'),canAdjustApprove:c.includes('invoice.adjust_approve'),canAdjustVoid:c.includes('invoice.adjust_void'),canApprove:c.includes('invoice.approve'),canPostJournal:c.includes('accounting.journal.post'),canViewMappings:c.includes('invoice.mapping.view'),canViewAccounting:c.includes('accounting.view'),canViewObligations:c.includes('obligation.view'),canCreateSettlement:c.includes('obligation.settlement.create'),canViewVat:c.includes('vat.view'),canViewDocuments:c.includes('document.view'),currentUserId:session.user.id}} onNavigate={navigateFromInvoice} onUnauthorized={handleUnauthorized}/>}
-    {page === 'monthlyClose' && <MonthlyClose canView={c.includes('monthly_close.view')} canViewFiscalYears={c.includes('fiscal_year.view')} canCreate={c.includes('monthly_close.create')} canClose={c.includes('monthly_close.close')} canReopen={c.includes('monthly_close.reopen')} viewCapabilities={{documents:c.includes('document.view'),obligations:c.includes('obligation.view'),bank:c.includes('bank.view'),vat:c.includes('vat.view'),accounting:c.includes('accounting.view'),assets:c.includes('asset.view'),openingBalances:c.includes('opening_balance.view'),periodicAdjustments:c.includes('periodic_adjustment.view')}} onNavigate={navigateToDiscovery} onUnauthorized={handleUnauthorized} selectedPeriodId={selectedPeriodId}/>}
-    {page === 'vat' && <Vat canView={c.includes('vat.view')} canReview={c.includes('vat.review')} canClose={c.includes('vat.close')} canReopen={c.includes('vat.reopen')} canViewDocuments={c.includes('document.view')} canViewAccounting={c.includes('accounting.view')} onNavigate={navigateToDiscovery} onUnauthorized={handleUnauthorized} selectedPeriodId={selectedPeriodId}/>}
+    {page === 'monthlyClose' && <MonthlyClose canView={c.includes('monthly_close.view')} canViewFiscalYears={c.includes('fiscal_year.view')} canCreate={c.includes('monthly_close.create')} canClose={c.includes('monthly_close.close')} canReopen={c.includes('monthly_close.reopen')} viewCapabilities={{documents:c.includes('document.view'),obligations:c.includes('obligation.view'),bank:c.includes('bank.view'),vat:c.includes('vat.view'),accounting:c.includes('accounting.view'),assets:c.includes('asset.view'),openingBalances:c.includes('opening_balance.view'),periodicAdjustments:c.includes('periodic_adjustment.view')}} onNavigate={navigateToDiscovery} onUnauthorized={handleUnauthorized}/>}
+    {page === 'vat' && <Vat canView={c.includes('vat.view')} canReview={c.includes('vat.review')} canClose={c.includes('vat.close')} canReopen={c.includes('vat.reopen')} canViewDocuments={c.includes('document.view')} canViewAccounting={c.includes('accounting.view')} onNavigate={navigateToDiscovery} onUnauthorized={handleUnauthorized}/>}
     {page === 'accounting' && <Accounting canView={c.includes('accounting.view')} canCreateChart={c.includes('accounting.chart.create')} canEditChart={c.includes('accounting.chart.edit')} canCreateJournal={c.includes('accounting.journal.create')} canEditJournal={c.includes('accounting.journal.edit')} canPost={c.includes('accounting.journal.post')} {...{canDeleteJournal:c.includes('accounting.journal.delete'),canReverseJournal:c.includes('accounting.journal.reverse')}} onUnauthorized={handleUnauthorized}/>}
     {page === 'openingBalances' && <OpeningBalanceReview canView={c.includes('opening_balance.view')} canCreate={c.includes('opening_balance.item.create')} canEdit={c.includes('opening_balance.item.edit')} canDelete={c.includes('opening_balance.item.delete')} canSubmit={c.includes('opening_balance.submit')} canReview={c.includes('opening_balance.review')} canApprove={c.includes('opening_balance.approve')} canAcceptException={c.includes('opening_balance.exception.accept')} canVerifyCash={c.includes('opening_balance.evidence.verify')} canViewDocument={c.includes('document.view')} isSystemAdmin={session?.user.isSystemAdmin===true} userId={session?.user.id??null} onUnauthorized={handleUnauthorized}/>}
     {page === 'periodicAdjustments' && <PeriodicAdjustments canView={c.includes('periodic_adjustment.view')} canCreate={c.includes('periodic_adjustment.create')} canEdit={c.includes('periodic_adjustment.edit')} canSubmit={c.includes('periodic_adjustment.submit')} canReview={c.includes('periodic_adjustment.review')} canApprove={c.includes('periodic_adjustment.approve')} canPost={c.includes('periodic_adjustment.post')} canDelete={c.includes('periodic_adjustment.delete')} onUnauthorized={handleUnauthorized}/>}

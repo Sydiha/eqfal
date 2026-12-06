@@ -71,6 +71,24 @@ export function buildYearMonths(year: FiscalYear | undefined, realPeriods: Perio
   return months;
 }
 
+/**
+ * Default period for a fiscal year (saved selections are validated by the caller):
+ * current year -> period containing today (else the closest earlier one, else the first);
+ * past year -> latest period; future year -> earliest period. Empty list -> null.
+ */
+export function pickDefaultPeriodId(year: FiscalYear | undefined, periods: Period[], today: string = isoDay(new Date())): string | null {
+  if (periods.length === 0) return null;
+  const sorted = [...periods].sort((a, b) => a.period_start.localeCompare(b.period_start));
+  const start = year?.start_date?.slice(0, 10);
+  const end = year?.end_date?.slice(0, 10);
+  if (start && today < start) return sorted[0].id;
+  if (end && today > end) return sorted[sorted.length - 1].id;
+  const containing = sorted.find(p => p.period_start.slice(0, 10) <= today && today <= p.period_end.slice(0, 10));
+  if (containing) return containing.id;
+  const earlier = sorted.filter(p => p.period_start.slice(0, 10) <= today);
+  return (earlier.length > 0 ? earlier[earlier.length - 1] : sorted[0]).id;
+}
+
 export const DateContext = createContext<DateContextState | undefined>(undefined);
 
 export const useDateContext = () => {
@@ -97,27 +115,35 @@ export const DateContextProvider: React.FC<DateContextProviderProps> = ({ childr
   const [error, setError] = useState<string | null>(null);
   const periodsRequest = useRef(0);
   const yearSelection = useRef(0);
+  const yearsRequest = useRef(0);
+  // Company whose state is currently held; lags companyId for one render after a switch so the old company's context is never exposed.
+  const [scopeCompanyId, setScopeCompanyId] = useState(companyId);
   const periodModeRef = useRef<'all' | 'specific'>('specific');
+  const availableFiscalYearsRef = useRef<FiscalYear[]>([]);
+  availableFiscalYearsRef.current = availableFiscalYears;
 
   // localStorage key helpers
   const getStorageKey = (suffix: string) => `eqfal_${suffix}_${companyId}`;
 
   // Load fiscal years
   const loadFiscalYears = useCallback(async () => {
+    const requestId = ++yearsRequest.current;
     try {
       setIsLoading(true);
       const response = await fetch('/api/fiscal-years');
       if (!response.ok) throw new Error('Failed to load fiscal years');
       const data = await response.json();
       const years = Array.isArray(data) ? data : data.fiscalYears || [];
-      setAvailableFiscalYears(years);
+      if (requestId === yearsRequest.current) setAvailableFiscalYears(years);
       return years;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unknown error';
-      setError(message);
+      if (requestId === yearsRequest.current) {
+        const message = err instanceof Error ? err.message : 'Unknown error';
+        setError(message);
+      }
       throw err;
     } finally {
-      setIsLoading(false);
+      if (requestId === yearsRequest.current) setIsLoading(false);
     }
   }, []);
 
@@ -189,6 +215,10 @@ export const DateContextProvider: React.FC<DateContextProviderProps> = ({ childr
     setSelectedFiscalYearId(null);
     setRealPeriodsForSelectedYear([]);
     setSelectedPeriodId(null);
+    setPeriodMode('specific');
+    periodModeRef.current = 'specific';
+    setError(null);
+    setScopeCompanyId(companyId);
     const initialize = async () => {
       try {
         const years = await loadFiscalYears();
@@ -199,24 +229,20 @@ export const DateContextProvider: React.FC<DateContextProviderProps> = ({ childr
           const periods = await loadPeriodsForYear(defaultYear.id);
           if (selectionId !== yearSelection.current) return;
 
-          // Set default period
-          const persistedPeriodId = localStorage.getItem(getStorageKey('selectedPeriodId'));
-          const periodMode = (localStorage.getItem(getStorageKey('periodMode')) || 'specific') as 'all' | 'specific';
+          // Restore only a valid saved selection; otherwise use the standard default
+          const persistedPeriodId = localStorage.getItem(getStorageKey('periodMode')) === 'all' ? null : localStorage.getItem(getStorageKey('selectedPeriodId'));
+          const periodMode = (localStorage.getItem(getStorageKey('periodMode')) === 'all' ? 'all' : 'specific') as 'all' | 'specific';
           periodModeRef.current = periodMode;
           setPeriodMode(periodMode);
 
-          if (persistedPeriodId && periodMode === 'specific' && periods.some(period => period.id === persistedPeriodId)) {
-            setSelectedPeriodId(persistedPeriodId);
-          } else if (periodMode === 'specific') {
-            // Select most recent period
-            if (periods.length > 0) {
-              const defaultPeriodId = periods[periods.length - 1].id;
-              setSelectedPeriodId(defaultPeriodId);
-              localStorage.setItem(getStorageKey('selectedPeriodId'), defaultPeriodId);
-            } else {
-              setSelectedPeriodId(null);
-              localStorage.removeItem(getStorageKey('selectedPeriodId'));
-            }
+          if (periodMode === 'specific') {
+            const candidates = buildYearMonths(defaultYear, periods);
+            const defaultPeriodId = persistedPeriodId && candidates.some(period => period.id === persistedPeriodId)
+              ? persistedPeriodId
+              : pickDefaultPeriodId(defaultYear, candidates);
+            setSelectedPeriodId(defaultPeriodId);
+            if (defaultPeriodId) localStorage.setItem(getStorageKey('selectedPeriodId'), defaultPeriodId);
+            else localStorage.removeItem(getStorageKey('selectedPeriodId'));
           }
         }
       } catch (err) {
@@ -239,9 +265,13 @@ export const DateContextProvider: React.FC<DateContextProviderProps> = ({ childr
     localStorage.setItem(getStorageKey('selectedFiscalYearId'), id);
 
     const periods = await loadPeriodsForYear(id);
-    if (selectionId === yearSelection.current && periods.length > 0 && periodModeRef.current === 'specific') {
-      setSelectedPeriodId(periods[0].id);
-      localStorage.setItem(getStorageKey('selectedPeriodId'), periods[0].id);
+    if (selectionId === yearSelection.current && periodModeRef.current === 'specific') {
+      const year = availableFiscalYearsRef.current.find(y => y.id === id);
+      const candidates = year && typeof year.start_date === 'string' && typeof year.end_date === 'string' ? buildYearMonths(year, periods) : periods;
+      const nextId = pickDefaultPeriodId(year, candidates);
+      setSelectedPeriodId(nextId);
+      if (nextId) localStorage.setItem(getStorageKey('selectedPeriodId'), nextId);
+      else localStorage.removeItem(getStorageKey('selectedPeriodId'));
     }
   }, [loadPeriodsForYear, companyId]);
 
@@ -263,14 +293,16 @@ export const DateContextProvider: React.FC<DateContextProviderProps> = ({ childr
     }
   }, [companyId]);
 
+  // During the render right after a company switch the previous company's state is hidden.
+  const staleScope = scopeCompanyId !== companyId;
   const value: DateContextState = {
     companyId,
-    selectedFiscalYearId,
-    availableFiscalYears,
-    selectedPeriodId,
-    availablePeriodsForSelectedYear,
-    periodMode,
-    isLoading,
+    selectedFiscalYearId: staleScope ? null : selectedFiscalYearId,
+    availableFiscalYears: staleScope ? [] : availableFiscalYears,
+    selectedPeriodId: staleScope ? null : selectedPeriodId,
+    availablePeriodsForSelectedYear: staleScope ? [] : availablePeriodsForSelectedYear,
+    periodMode: staleScope ? 'specific' : periodMode,
+    isLoading: staleScope ? true : isLoading,
     error,
     onSelectFiscalYear,
     onSelectPeriod,

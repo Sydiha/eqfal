@@ -1,6 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, vi } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
-import { DateContextProvider, useDateContext } from '../DateContext';
+import { DateContextProvider, useDateContext, pickDefaultPeriodId } from '../DateContext';
+
+// Pin 'today' (Date only, so waitFor timers keep working) for deterministic default-period tests.
+beforeAll(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-07-15T09:00:00Z')); });
+afterAll(() => { vi.useRealTimers(); });
 
 // Mock fetch
 global.fetch = vi.fn();
@@ -286,7 +290,7 @@ describe('DateContext fiscal-year request ordering', () => {
     render(<DateContextProvider companyId="company-1"><Probe /></DateContextProvider>);
     await waitFor(() => expect(screen.getByTestId('year')).toHaveTextContent('fy-2026'));
     fireEvent.click(screen.getByRole('button', { name: 'Switch to FY 2027' }));
-    await waitFor(() => expect(screen.getByTestId('period')).toHaveTextContent('period-2027'));
+    await waitFor(() => expect(screen.getByTestId('period')).toHaveTextContent('month:2027-01'));
     expect(screen.getByTestId('year')).toHaveTextContent('fy-2027');
   });
 
@@ -320,10 +324,158 @@ describe('DateContext fiscal-year request ordering', () => {
     fireEvent.click(screen.getByRole('button', { name: 'FY 2027' }));
     fireEvent.click(screen.getByRole('button', { name: 'FY 2026' }));
     resolveLatest(new Response(JSON.stringify([{ id: 'period-2026-new', fiscal_year_id: 'fy-2026', period_start: '2026-11-01', period_end: '2026-11-30', status: 'open' }])));
-    await waitFor(() => expect(screen.getByTestId('period')).toHaveTextContent('period-2026-new'));
+    await waitFor(() => expect(screen.getByTestId('period')).toHaveTextContent('month:2026-07'));
     resolveOld(new Response(JSON.stringify([{ id: 'period-2027-old', fiscal_year_id: 'fy-2027', period_start: '2027-11-01', period_end: '2027-11-30', status: 'open' }])));
 
     await waitFor(() => expect(screen.getByTestId('year')).toHaveTextContent('fy-2026'));
-    expect(screen.getByTestId('period')).toHaveTextContent('period-2026-new');
+    expect(screen.getByTestId('period')).toHaveTextContent('month:2026-07');
+  });
+});
+
+const fy = (id: string, start: string, end: string) => ({ ...mockFiscalYears[0], id, name: id, start_date: start, end_date: end });
+const per = (id: string, fyId: string, start: string, end: string) => ({ id, fiscal_year_id: fyId, period_start: start, period_end: end, status: 'open' });
+const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body)));
+
+function routedFetch(routes: Record<string, () => Promise<Response>>) {
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    const handler = routes[url];
+    if (!handler) throw new Error(`Unexpected request ${url}`);
+    return handler();
+  }));
+}
+
+const StateProbe = () => {
+  const c = useDateContext();
+  return <>
+    <span data-testid="company">{c.companyId}</span>
+    <span data-testid="year">{c.selectedFiscalYearId ?? 'none'}</span>
+    <span data-testid="period">{c.periodMode === 'all' ? 'all' : (c.selectedPeriodId ?? 'none')}</span>
+    <span data-testid="years">{c.availableFiscalYears.map(y => y.id).join(',')}</span>
+    <span data-testid="loading">{String(c.isLoading)}</span>
+    <button onClick={() => void c.onSelectFiscalYear('fy-2027')}>fy27</button>
+    <button onClick={() => void c.onSelectFiscalYear('fy-2025')}>fy25</button>
+    <button onClick={() => void c.onSelectFiscalYear('fy-2026')}>fy26</button>
+    <button onClick={() => c.onSelectPeriod('', 'all')}>all</button>
+    <button onClick={() => c.onSelectPeriod('month:2026-03', 'specific')}>mar</button>
+  </>;
+};
+
+describe('pickDefaultPeriodId', () => {
+  const y = fy('fy', '2026-01-01', '2026-12-31');
+  const months = ['01', '02', '03'].map(m => per(`p${m}`, 'fy', `2026-${m}-01`, `2026-${m}-28`));
+  it('current year picks the period containing today', () => {
+    expect(pickDefaultPeriodId(y, months, '2026-02-10')).toBe('p02');
+  });
+  it('current year without a containing period falls back to the closest earlier one, then the first', () => {
+    expect(pickDefaultPeriodId(y, months, '2026-06-01')).toBe('p03');
+    expect(pickDefaultPeriodId(y, months.slice(1), '2026-01-01')).toBe('p02');
+  });
+  it('historical year picks the latest period, future year the earliest', () => {
+    expect(pickDefaultPeriodId(y, months, '2027-03-01')).toBe('p03');
+    expect(pickDefaultPeriodId(y, months, '2025-03-01')).toBe('p01');
+  });
+  it('returns null for missing periods', () => {
+    expect(pickDefaultPeriodId(y, [], '2026-02-10')).toBeNull();
+    expect(pickDefaultPeriodId(undefined, [], '2026-02-10')).toBeNull();
+  });
+});
+
+describe('DateContext company switching and persistence', () => {
+  const years = [fy('fy-2025', '2025-01-01', '2025-12-31'), fy('fy-2026', '2026-01-01', '2026-12-31'), fy('fy-2027', '2027-01-01', '2027-12-31')];
+  const allPeriods = [per('p-2025-12', 'fy-2025', '2025-12-01', '2025-12-31'), per('p-2026-05', 'fy-2026', '2026-05-01', '2026-05-31')];
+  beforeEach(() => localStorage.clear());
+
+  it('selects period containing today for the current year, latest for past years and earliest for future years', async () => {
+    routedFetch({ '/api/fiscal-years': () => json(years), '/api/monthly-close-periods': () => json(allPeriods) });
+    render(<DateContextProvider companyId="c1"><StateProbe /></DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('period')).toHaveTextContent('month:2026-07'));
+    fireEvent.click(screen.getByText('fy25'));
+    await waitFor(() => expect(screen.getByTestId('period')).toHaveTextContent('p-2025-12'));
+    fireEvent.click(screen.getByText('fy27'));
+    await waitFor(() => expect(screen.getByTestId('period')).toHaveTextContent('month:2027-01'));
+  });
+
+  it('handles a fiscal year without any periods and a company without fiscal years', async () => {
+    routedFetch({ '/api/fiscal-years': () => json([]), '/api/monthly-close-periods': () => json([]) });
+    render(<DateContextProvider companyId="c1"><StateProbe /></DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'));
+    expect(screen.getByTestId('year')).toHaveTextContent('none');
+    expect(screen.getByTestId('period')).toHaveTextContent('none');
+  });
+
+  it('restores a valid saved period and ignores an invalid one', async () => {
+    routedFetch({ '/api/fiscal-years': () => json(years), '/api/monthly-close-periods': () => json(allPeriods) });
+    localStorage.setItem('eqfal_selectedPeriodId_c1', 'month:2026-03');
+    const first = render(<DateContextProvider companyId="c1"><StateProbe /></DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('period')).toHaveTextContent('month:2026-03'));
+    first.unmount();
+    localStorage.setItem('eqfal_selectedPeriodId_c1', 'period-from-another-company');
+    render(<DateContextProvider companyId="c1"><StateProbe /></DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('period')).toHaveTextContent('month:2026-07'));
+    expect(localStorage.getItem('eqfal_selectedPeriodId_c1')).toBe('month:2026-07');
+  });
+
+  it('ignores a saved fiscal year that no longer exists', async () => {
+    routedFetch({ '/api/fiscal-years': () => json(years), '/api/monthly-close-periods': () => json(allPeriods) });
+    localStorage.setItem('eqfal_selectedFiscalYearId_c1', 'fy-deleted');
+    render(<DateContextProvider companyId="c1"><StateProbe /></DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('year')).toHaveTextContent('fy-2026'));
+  });
+
+  it('keeps all-period mode and selections isolated per company, and survives a remount (refresh)', async () => {
+    routedFetch({ '/api/fiscal-years': () => json(years), '/api/monthly-close-periods': () => json(allPeriods) });
+    const first = render(<DateContextProvider companyId="c1"><StateProbe /></DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('period')).toHaveTextContent('month:2026-07'));
+    fireEvent.click(screen.getByText('all'));
+    first.unmount();
+    // refresh: same company keeps all-period mode
+    const second = render(<DateContextProvider companyId="c1"><StateProbe /></DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('period')).toHaveTextContent('all'));
+    second.unmount();
+    // another company never inherits it
+    render(<DateContextProvider companyId="c2"><StateProbe /></DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('period')).toHaveTextContent('month:2026-07'));
+  });
+
+  it('does not expose the previous company context while the new company loads, and resets period mode', async () => {
+    let resolveC2!: (r: Response) => void;
+    let phase = 1;
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url === '/api/fiscal-years') return phase === 1 ? json(years) : new Promise<Response>(r => { resolveC2 = r; });
+      return json(allPeriods);
+    }));
+    const { rerender } = render(<DateContextProvider companyId="c1"><StateProbe /></DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('year')).toHaveTextContent('fy-2026'));
+    fireEvent.click(screen.getByText('all'));
+    phase = 2;
+    rerender(<DateContextProvider companyId="c2"><StateProbe /></DateContextProvider>);
+    expect(screen.getByTestId('company')).toHaveTextContent('c2');
+    expect(screen.getByTestId('year')).toHaveTextContent('none');
+    expect(screen.getByTestId('years')).toHaveTextContent('');
+    expect(screen.getByTestId('period')).toHaveTextContent('none');
+    expect(screen.getByTestId('loading')).toHaveTextContent('true');
+    resolveC2(new Response(JSON.stringify([fy('c2-fy', '2026-01-01', '2026-12-31')])));
+    await waitFor(() => expect(screen.getByTestId('year')).toHaveTextContent('c2-fy'));
+    expect(screen.getByTestId('period')).toHaveTextContent('month:2026-07');
+  });
+
+  it('ignores an out-of-order fiscal-year response from the previous company', async () => {
+    let resolveC1!: (r: Response) => void;
+    let calls = 0;
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url === '/api/fiscal-years') {
+        calls++;
+        return calls === 1 ? new Promise<Response>(r => { resolveC1 = r; }) : json([fy('c2-fy', '2026-01-01', '2026-12-31')]);
+      }
+      return json([]);
+    }));
+    const { rerender } = render(<DateContextProvider companyId="c1"><StateProbe /></DateContextProvider>);
+    rerender(<DateContextProvider companyId="c2"><StateProbe /></DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('year')).toHaveTextContent('c2-fy'));
+    resolveC1(new Response(JSON.stringify([fy('c1-fy', '2026-01-01', '2026-12-31')])));
+    await new Promise(r => setTimeout(r, 30));
+    expect(screen.getByTestId('years')).toHaveTextContent('c2-fy');
+    expect(screen.getByTestId('year')).toHaveTextContent('c2-fy');
+    expect(localStorage.getItem('eqfal_selectedPeriodId_c1')).toBeNull();
   });
 });
