@@ -84,3 +84,28 @@ describe('independent page scope notes', () => {
     }
   });
 });
+
+describe('company switching with an in-flight bonus request', () => {
+  it('never shows company A bonuses after switching to B, even when A resolves late', async () => {
+    const row = (id: string, name: string) => ({ ...bonuses[0]!, id, display_name: name });
+    let releaseA: (r: Response) => void = () => {};
+    let calls = 0;
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url === '/api/accounts') return Promise.resolve(new Response(JSON.stringify({ accounts: [] }), { status: 200 }));
+      calls += 1;
+      if (calls === 1) return new Promise<Response>(resolve => { releaseA = resolve; }); // company A, delayed
+      return Promise.resolve(new Response(JSON.stringify({ bonuses: [row('bb', 'Bonus of B')] }), { status: 200 }));
+    }));
+    let switchTo: (id: string) => void = () => {};
+    // Same boundary as App.tsx: the page subtree is keyed by companyKey.
+    const Boundary = () => { const { companyKey, setActiveCompany } = useCompany(); switchTo = setActiveCompany; return <div key={companyKey}><EmployeeBonusBalances onUnauthorized={vi.fn()} /></div>; };
+    render(<MantineProvider><CompanyProvider allowedCompanies={COMPANIES} initialCompanyId="company-a"><Boundary /></CompanyProvider></MantineProvider>);
+    await waitFor(() => expect(calls).toBe(1));
+    act(() => switchTo('company-b'));
+    expect(await screen.findByText('Bonus of B')).toBeInTheDocument();
+    await act(async () => { releaseA(new Response(JSON.stringify({ bonuses: [row('aa', 'Bonus of A')] }), { status: 200 })); await Promise.resolve(); });
+    expect(screen.getByText('Bonus of B')).toBeInTheDocument();
+    expect(screen.queryByText('Bonus of A')).toBeNull();
+    expect(screen.getByTestId('independent-scope-company')).toHaveTextContent('Beta Co');
+  });
+});
