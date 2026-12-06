@@ -2,7 +2,8 @@ import { useTranslation } from 'react-i18next';
 import { useOptionalCompany } from '../context/CompanyContext';
 import './IndependentScopeNote.css';
 
-export type IndependentScopePage = 'documents' | 'auditLog' | 'historicalRecords' | 'partners' | 'bonuses';
+export type IndependentScopePage = 'documents' | 'auditLog' | 'historicalRecords' | 'partners' | 'bonuses'
+  | 'sales' | 'purchases' | 'bankTransactions' | 'bankImport' | 'bankAccounts' | 'bankSettlements' | 'bankCustody' | 'bankReconciliation';
 
 /**
  * Wave 02 / B4: states the real data scope of pages that are independent of the global period filter.

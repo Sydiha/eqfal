@@ -8,6 +8,7 @@ import {clearQueryParameters,readQueryParameter,writeQueryParameters} from '../n
 import {INVOICE_STATUSES,InvoiceCaps,PAGE_SIZE,deleteAction,nextAction,settlementAction,sumDecimalStrings} from './invoiceWorkspaceLogic';
 import {InvoiceNotes} from './InvoiceNotes';
 import {RecurringInvoices} from './RecurringInvoices';
+import {IndependentScopeNote} from './IndependentScopeNote';
 import {UUID_PATTERN} from './obligationSettlementLogic';
 import './SalesInvoices.css';
 import { formatMoney, normalizeMoneyInput, parseMoneyInput } from '../money-format';
@@ -282,6 +283,7 @@ export function InvoiceWorkspace({direction='sales',onNavigate,onUnauthorized,..
 
  return <section className="sales-invoices" aria-labelledby={`${prefix}-title`}>
   <div className="sales-invoices__head"><div><h2 id={`${prefix}-title`}>{d('title')}</h2><p>{d('intro')}</p></div>{canCreate&&<button type="button" className="primary" onClick={startNew}>{d('add')}</button>}</div>
+  <IndependentScopeNote page={direction==='sales'?'sales':'purchases'}/>
   {loadError&&<p role="alert" className="sales-invoices__error">{d('loadError')}</p>}
   {canView&&<div className="sales-invoices__filters" role="search" aria-label={t('invoiceWorkspace.filters.label')}>
    <label>{t('invoiceWorkspace.filters.search')}<input type="search" value={searchText} maxLength={100} placeholder={t('invoiceWorkspace.filters.searchPlaceholder')} onChange={e=>setSearchText(e.target.value)}/></label>

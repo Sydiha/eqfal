@@ -6,6 +6,7 @@ import { BankTransactionsView } from './BankTransactionsView';
 import { SettlementPanel } from './SettlementPanel';
 import { CustodyPanel } from './CustodyPanel';
 import { BankStatementReconciliation } from './BankStatementReconciliation';
+import { IndependentScopeNote, type IndependentScopePage } from './IndependentScopeNote';
 import './banking-workspace.css';
 import './BankingApproved.css';
 import { readQueryParameter, writeQueryParameters } from '../navigation/queryState';
@@ -42,6 +43,8 @@ const readSection = (capabilities: readonly string[]): BankingSection => {
     ? requested
     : (available[0]?.query?.section as BankingSection | undefined) ?? 'transactions';
 };
+
+const scopeNotePage: Record<BankingSection, IndependentScopePage> = { transactions: 'bankTransactions', import: 'bankImport', accounts: 'bankAccounts', settlements: 'bankSettlements', custody: 'bankCustody', reconciliation: 'bankReconciliation' };
 
 const copy = {
   ar: {
@@ -131,6 +134,8 @@ export function BankingWorkspace(props: Props) {
       <h1>{s.titles[section]}</h1>
       <div><p>{s.descriptions[section]}</p><time>{today}</time></div>
     </header>
+
+    <IndependentScopeNote page={scopeNotePage[section]}/>
 
     {section === 'transactions' && <BankTransactionsView canView={props.canView} canMatch={props.canMatch} canReconcile={props.canReconcile} canCreateManual={props.canCreateManual} onUnauthorized={props.onUnauthorized}/>} 
 
