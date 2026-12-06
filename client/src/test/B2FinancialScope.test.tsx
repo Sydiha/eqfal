@@ -337,4 +337,36 @@ describe('review hardening: loading state, generated month validation and scope 
     expect(screen.getByRole('button', { name: 'Approve payroll' })).toBeInTheDocument();
     expect(writes.every(w => w.includes('/d-c1/'))).toBe(true); // any write targeted only the old draft's own id
   });
+  it('ignores a delayed lifecycle response (success or error) after the scope changed, without a stale reload', async () => {
+    for (const outcome of ['success', 'error'] as const) {
+      const pending: Array<{ url: string; resolve: (r: Response) => void }> = [];
+      const lifecycle: Array<(r: Response) => void> = [];
+      vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === 'POST' && url.endsWith('/lifecycle')) return new Promise<Response>(resolve => { lifecycle.push(resolve); });
+        if (url.startsWith('/api/payroll/drafts?month=')) return new Promise<Response>(resolve => { pending.push({ url, resolve }); });
+        if (url === '/api/fiscal-years') return ok({ fiscalYears: YEARS });
+        return ok({});
+      }));
+      const ui = render(<Harness initial={{ company: 'c1', fy: 'fy26', mode: 'specific', period: 'p-2026-03' }}><MonthlyPayroll companyId="c1" capabilities={payrollCaps} onUnauthorized={() => {}} /></Harness>);
+      await waitFor(() => expect(pending).toHaveLength(1));
+      const draftBody = (name: string, id: string) => ok({ draft: draftFor('2026-03', id), employees: [{ ...{ id: 'l', employee_id: 'e', employee_number: 'E', version: 1, salary: '1.00', allowances: '0.00', legacy_allowances: '0.00', housing_allowance: '0.00', transportation_allowance: '0.00', other_allowance: '0.00', bonus: '0.00', overtime: '0.00', deductions: '0.00', employer_contributions: '0.00', gross_earnings: '1.00', net_payable: '1.00' }, display_name: name }], available_employees: [], period_eligibility: { eligible: true } });
+      await act(async () => { pending[0]!.resolve(await draftBody('Company One Person', 'd-c1')); });
+      fireEvent.click(await screen.findByRole('button', { name: 'Cancel draft' }));
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.change(dialog.querySelector('textarea, input[type="text"]')!, { target: { value: 'Reason that is long enough' } });
+      fireEvent.click(dialog.querySelector('button.primary')!);
+      await waitFor(() => expect(lifecycle).toHaveLength(1));
+      await change({ company: 'c2', fy: 'fy26', mode: 'specific', period: 'p-2026-03' });
+      await waitFor(() => expect(pending).toHaveLength(2));
+      await act(async () => { pending[1]!.resolve(await draftBody('Company Two Person', 'd-c2')); });
+      expect((await screen.findAllByText(/Company Two Person/)).length).toBeGreaterThan(0);
+      await act(async () => { lifecycle[0]!(outcome === 'success' ? ok({}) : new Response('{"code":"PAYROLL_LIFECYCLE_SEPARATION_OF_DUTIES"}', { status: 403 })); });
+      expect(pending).toHaveLength(2); // no stale load() was issued
+      expect(screen.getAllByText(/Company Two Person/).length).toBeGreaterThan(0);
+      expect(screen.queryByText(/payroll participant cannot perform|lifecycle action failed/i)).toBeNull();
+      ui.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
 });
