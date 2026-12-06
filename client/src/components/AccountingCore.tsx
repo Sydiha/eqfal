@@ -7,6 +7,8 @@ import { useTranslation } from "react-i18next";
 import { ExportButtons } from "./ExportButtons";
 import { AccountImportDialog } from "./AccountImportDialog";
 import { useActiveCompanyName } from "../context/CompanyContext";
+import { useFinancialScope } from "../context/financialScope";
+import { reportRequest, resolveReportScope, type ProfitBasis, type ReportKind } from "./accounting-report-scope";
 import { generalLedgerExport, generatedStamp, preCutoverLines, statementExport, trialBalanceExport, type PreCutover, type StatementKind } from "../export/reportExport";
 import "./AccountingApproved.css";
 import "./AccountEdit.css";
@@ -234,6 +236,23 @@ export function Accounting({
   // What each loaded report was run for; export files and print headers read from this, never re-query.
   const [exportMeta, setExportMeta] = useState<{ trial?: { yearName: string }; ledger?: { yearName: string; accountLabel: string; accountCode: string }; statement?: { kind: StatementKind; yearName: string; start?: string; end?: string; asOf?: string } }>({});
   const [changesInEquityYearId, setChangesInEquityYearId] = useState("");
+  // B3: DateContext (via financialScope) is the default authority for every report; a custom range is an explicit, resettable override.
+  const financialScope = useFinancialScope();
+  const [reportOverride, setReportOverride] = useState(false);
+  const [profitBasis, setProfitBasis] = useState<ProfitBasis>("period");
+  const reportSeq = useRef(0);
+  const scopeIdentity = financialScope?.key ?? "";
+  useEffect(() => {
+    // Never keep (or accept) results of a previous company / fiscal year / period: drop them and invalidate in-flight requests.
+    reportSeq.current++;
+    setTrial([]);
+    setLedger([]);
+    setStatement(null);
+    setStatementBlocked(false);
+    setCashFlowBlockers([]);
+    setReportScope({});
+    setExportMeta({});
+  }, [scopeIdentity, reportOverride, profitBasis]);
   const [sources, setSources] = useState<OperationalSource[]>([]);
   const [loading, setLoading] = useState(canView);
   const [error, setError] = useState(false);
@@ -367,7 +386,14 @@ export function Accounting({
     };
   }, [lines]);
   const balanced = totals.valid && totals.debit === totals.credit && totals.debit !== "0.00";
+  // B3: journals default to the selected financial period (dates of the entries themselves are never changed); explicit From/To win.
+  const journalScope = financialScope ? resolveReportScope(financialScope, years) : null;
+  const journalScopeRange = journalScope?.status === "ready" ? { from: journalScope.periodStart, to: journalScope.periodEnd } : null;
+  const journalScopeBlocked = !!financialScope && journalScope?.status !== "ready" && !journalFilters.from && !journalFilters.to;
+  const journalFrom = journalFilters.from || journalScopeRange?.from || "";
+  const journalTo = journalFilters.to || journalScopeRange?.to || "";
   const visibleJournals = useMemo(() => {
+    if (journalScopeBlocked) return [];
     const search = journalFilters.search.trim().toLocaleLowerCase();
     return journals.filter(
       (j) =>
@@ -380,10 +406,10 @@ export function Accounting({
         (!journalFilters.status || j.status === journalFilters.status) &&
         (!journalFilters.entryType ||
           j.entry_type === journalFilters.entryType) &&
-        (!journalFilters.from || j.accounting_date >= journalFilters.from) &&
-        (!journalFilters.to || j.accounting_date <= journalFilters.to),
+        (!journalFrom || j.accounting_date >= journalFrom) &&
+        (!journalTo || j.accounting_date <= journalTo),
     );
-  }, [journals, journalFilters]);
+  }, [journals, journalFilters, journalFrom, journalTo, journalScopeBlocked]);
   const visibleAccounts = useMemo(() => {
     const search = accountSearch.trim().toLocaleLowerCase();
     return accounts.filter(
@@ -462,6 +488,8 @@ export function Accounting({
     );
   }, [sources, sourceFilters, sourceTypes]);
   const changesInEquityYear = years.find((year) => year.id === changesInEquityYearId) ?? years[0];
+  const resolvedScope = financialScope ? resolveReportScope(financialScope, years) : null;
+  const globalReports = !!financialScope && !reportOverride;
   const journalDescription = (journal: Journal) => journal.reversal_of_journal_id
     ? t("journalReversal.description", { description: journal.description.replace(/^Reversal of journal:\s*/i, "") })
     : journal.description;
@@ -723,50 +751,106 @@ export function Accounting({
       setSaving(false);
     }
   };
+  type ReadyScope = Extract<NonNullable<typeof resolvedScope>, { status: "ready" }>;
+  const scopeLabel = (scoped: ReadyScope, kind: ReportKind) => {
+    const request = reportRequest(kind, scoped, profitBasis);
+    const base = scoped.mode === "year"
+      ? t("accounting.scope.allPeriods", { year: scoped.year.name })
+      : t("accounting.scope.period", { year: scoped.year.name, start: scoped.periodStart, end: scoped.periodEnd });
+    const detail = request.asOf
+      ? t("accounting.scope.asOf", { date: request.asOf })
+      : kind === "trial" || kind === "ledger" ? (scoped.mode === "year" ? t("accounting.scope.range", { start: request.start, end: request.end }) : t("accounting.scope.yearToDate", { start: request.start, end: request.end }))
+      : kind === "profitOrLoss" && profitBasis === "ytd" ? t("accounting.scope.cumulative", { start: request.start, end: request.end })
+      : t("accounting.scope.range", { start: request.start, end: request.end });
+    return `${base} · ${detail}`;
+  };
+  const reportScopePanel = (kind: ReportKind) => {
+    if (!financialScope) return null;
+    if (reportOverride) return (
+      <div className="ac-tab__context ac-scope ac-scope--override" role="status" data-testid="ac-report-override">
+        <strong>{t("accounting.scope.overrideActive")}</strong>
+        <button type="button" className="ac-tab__ghost" onClick={() => setReportOverride(false)}>{t("accounting.scope.reset")}</button>
+      </div>
+    );
+    const text = resolvedScope?.status === "ready" ? scopeLabel(resolvedScope, kind) : t(resolvedScope?.status === "unavailable" ? "accounting.scope.unavailable" : "accounting.scope.pending");
+    return (
+      <div className="ac-tab__context ac-scope" role="status" data-testid="ac-report-scope">
+        <strong>{t("accounting.scope.label")}</strong> <bdi dir="auto">{text}</bdi>
+        {resolvedScope?.status === "ready" && resolvedScope.generated && <span className="ac-tab__muted"> {t("accounting.scope.generated")}</span>}
+        {kind === "profitOrLoss" && resolvedScope?.status === "ready" && resolvedScope.mode === "month" && (
+          <label className="ac-tab__field"><span>{t("accounting.scope.basis")}</span>
+            <select value={profitBasis} onChange={(e) => setProfitBasis(e.target.value as ProfitBasis)}>
+              <option value="period">{t("accounting.scope.basisPeriod")}</option>
+              <option value="ytd">{t("accounting.scope.basisYtd")}</option>
+            </select>
+          </label>
+        )}
+        <button type="button" className="ac-tab__ghost" onClick={() => setReportOverride(true)}>{t("accounting.scope.customRange")}</button>
+      </div>
+    );
+  };
+  const scopeNotReady = globalReports && resolvedScope?.status !== "ready";
   const report = async (
     kind: "trial" | "ledger" | "financialPosition" | "profitOrLoss" | "changesInEquity" | "cashFlow",
     e: FormEvent<HTMLFormElement>,
   ) => {
     e.preventDefault();
     const d = new FormData(e.currentTarget);
-    const year = String(d.get("fiscal_year_id"));
+    // B3: in global mode the fiscal year and dates come only from DateContext; the form supplies just the ledger account.
+    const scoped = globalReports ? (resolvedScope?.status === "ready" ? resolvedScope : null) : undefined;
+    if (scoped === null) return; // context pending/unavailable: never request data for an unknown scope
+    const scopedRequest = scoped ? reportRequest(kind as ReportKind, scoped, profitBasis) : null;
+    const year = scoped ? scoped.year.id : String(d.get("fiscal_year_id"));
+    const field = (name: "start_date" | "end_date" | "as_of_date") =>
+      scopedRequest ? String((name === "start_date" ? scopedRequest.start : name === "end_date" ? scopedRequest.end : scopedRequest.asOf) ?? "") : String(d.get(name));
     const yearName = years.find((y) => y.id === year)?.name ?? "";
-    const yearLabel = `${t("accounting.fiscalYear")}: ${yearName}`;
+    const yearLabel = scoped ? scopeLabel(scoped, kind) : `${t("accounting.fiscalYear")}: ${yearName}`;
+    const seq = ++reportSeq.current;
+    const current = () => seq === reportSeq.current;
     setStatementBlocked(false);
     setCashFlowBlockers([]);
     try {
       if (kind === "trial") {
         const r = await api(
-          `/api/trial-balance?fiscal_year_id=${encodeURIComponent(year)}`,
+          scopedRequest ? `/api/trial-balance${scopedRequest.query}` : `/api/trial-balance?fiscal_year_id=${encodeURIComponent(year)}`,
           {},
           onUnauthorized,
         );
-        setTrial(((await r.json()) as { accounts: TrialRow[] }).accounts);
+        const rows = ((await r.json()) as { accounts: TrialRow[] }).accounts;
+        if (!current()) return;
+        setTrial(rows);
         setReportScope((p) => ({ ...p, trial: yearLabel }));
         setExportMeta((m) => ({ ...m, trial: { yearName } }));
       } else if (kind === "ledger") {
         const account = String(d.get("account_id"));
         const r = await api(
-          `/api/general-ledger?fiscal_year_id=${encodeURIComponent(year)}&account_id=${encodeURIComponent(account)}`,
+          scopedRequest
+            ? `/api/general-ledger${scopedRequest.query}&account_id=${encodeURIComponent(account)}`
+            : `/api/general-ledger?fiscal_year_id=${encodeURIComponent(year)}&account_id=${encodeURIComponent(account)}`,
           {},
           onUnauthorized,
         );
-        setLedger(((await r.json()) as { activity: LedgerRow[] }).activity);
+        const rows = ((await r.json()) as { activity: LedgerRow[] }).activity;
+        if (!current()) return;
+        setLedger(rows);
         const acc = accounts.find((a) => a.id === account);
         setReportScope((p) => ({ ...p, ledger: `${yearLabel} · ${acc ? `${acc.code} — ${accountName(acc)}` : ""}` }));
         setExportMeta((m) => ({ ...m, ledger: { yearName, accountLabel: acc ? `${acc.code} — ${accountName(acc)}` : "", accountCode: acc?.code ?? "" } }));
       } else {
         const endpoint = kind === "financialPosition" ? "financial-position" : kind === "profitOrLoss" ? "profit-or-loss" : kind === "changesInEquity" ? "changes-in-equity" : "cash-flow";
         const dates = kind === "financialPosition"
-          ? `&as_of_date=${encodeURIComponent(String(d.get("as_of_date")))}`
-          : `&start_date=${encodeURIComponent(String(d.get("start_date")))}&end_date=${encodeURIComponent(String(d.get("end_date")))}`;
+          ? `&as_of_date=${encodeURIComponent(field("as_of_date"))}`
+          : `&start_date=${encodeURIComponent(field("start_date"))}&end_date=${encodeURIComponent(field("end_date"))}`;
         setStatement(null);
-        const r = await api(`/api/financial-statements/${endpoint}?fiscal_year_id=${encodeURIComponent(year)}${dates}`, {}, onUnauthorized);
-        setStatement((await r.json()) as StatementReport);
-        setExportMeta((m) => ({ ...m, statement: { kind, yearName, ...(kind === "financialPosition" ? { asOf: String(d.get("as_of_date")) } : { start: String(d.get("start_date")), end: String(d.get("end_date")) }) } }));
-        setReportScope((p) => ({ ...p, [kind]: kind === "financialPosition" ? `${yearLabel} · ${t("accounting.statements.asOf")} ${String(d.get("as_of_date"))}` : `${yearLabel} · ${String(d.get("start_date"))} — ${String(d.get("end_date"))}` }));
+        const r = await api(scopedRequest ? `/api/financial-statements/${endpoint}${scopedRequest.query}` : `/api/financial-statements/${endpoint}?fiscal_year_id=${encodeURIComponent(year)}${dates}`, {}, onUnauthorized);
+        const body = (await r.json()) as StatementReport;
+        if (!current()) return;
+        setStatement(body);
+        setExportMeta((m) => ({ ...m, statement: { kind, yearName, ...(kind === "financialPosition" ? { asOf: field("as_of_date") } : { start: field("start_date"), end: field("end_date") }) } }));
+        setReportScope((p) => ({ ...p, [kind]: scoped ? yearLabel : kind === "financialPosition" ? `${yearLabel} · ${t("accounting.statements.asOf")} ${field("as_of_date")}` : `${yearLabel} · ${field("start_date")} — ${field("end_date")}` }));
       }
     } catch (reportError) {
+      if (!current()) return;
       if (reportError instanceof ApiError && (reportError.code === "FINANCIAL_STATEMENT_UNMAPPED_ACCOUNTS" || reportError.code === "CASH_FLOW_CLASSIFICATION_BLOCKED")) {
         setStatementBlocked(true);
         if (reportError.code === "CASH_FLOW_CLASSIFICATION_BLOCKED" && Array.isArray(reportError.details)) setCashFlowBlockers(reportError.details as CashFlowBlockerView[]);
@@ -1247,7 +1331,7 @@ export function Accounting({
               <form className="ac-tab__row ac-tab__row--create" onSubmit={createJournal}>
                 <label className="ac-tab__field">
                   <span>{t("accounting.fiscalYear")}</span>
-                  <select name="fiscal_year_id" required>
+                  <select key={journalScope?.status === "ready" ? journalScope.year.id : "none"} name="fiscal_year_id" required defaultValue={journalScope?.status === "ready" ? journalScope.year.id : undefined}>
                     {years.map((y) => (
                       <option key={y.id} value={y.id}>
                         {y.name}
@@ -1365,6 +1449,13 @@ export function Accounting({
             <section className="ac-tab__card" aria-labelledby="accounting-register-title">
               <div className="ac-tab__head">
                 <h2 id="accounting-register-title">{t("accounting.journalRegister")}</h2>
+                {financialScope && !journalFilters.from && !journalFilters.to && (
+                  <p className="ac-tab__context" role="status" data-testid="ac-journal-scope" dir="auto">
+                    {journalScope?.status === "ready"
+                      ? t("accounting.scope.journals", { start: journalScope.periodStart, end: journalScope.periodEnd })
+                      : t(journalScope?.status === "unavailable" ? "accounting.scope.unavailable" : "accounting.scope.pending")}
+                  </p>
+                )}
                 <span className="ac-tab__muted" role="status" aria-live="polite">
                   {t("accounting.discovery.journalCount", { count: visibleJournals.length })}
                 </span>
@@ -1571,6 +1662,8 @@ export function Accounting({
             className="ac-tab__card ac-tab__report-form"
             onSubmit={(e) => void report("trial", e)}
           >
+            {reportScopePanel("trial")}
+            {!globalReports && (
             <label className="ac-tab__field ac-tab__field--year">
               <span>{t("accounting.fiscalYear")}</span>
               <select name="fiscal_year_id" required>
@@ -1581,7 +1674,8 @@ export function Accounting({
                 ))}
               </select>
             </label>
-            <button className="primary ac-tab__primary">{t("accounting.run")}</button>
+            )}
+            <button className="primary ac-tab__primary" disabled={scopeNotReady}>{t("accounting.run")}</button>
           </form>
           <section className="ac-tab__card" aria-labelledby="accounting-trial-title">
             <div className="ac-tab__head">
@@ -1668,6 +1762,8 @@ export function Accounting({
             className="ac-tab__card ac-tab__report-form"
             onSubmit={(e) => void report("ledger", e)}
           >
+            {reportScopePanel("ledger")}
+            {!globalReports && (
             <label className="ac-tab__field ac-tab__field--year">
               <span>{t("accounting.fiscalYear")}</span>
               <select name="fiscal_year_id" required>
@@ -1678,6 +1774,7 @@ export function Accounting({
                 ))}
               </select>
             </label>
+            )}
             <label className="ac-tab__field ac-tab__field--account">
               <span>{t("accounting.account")}</span>
               <select name="account_id" required>
@@ -1688,7 +1785,7 @@ export function Accounting({
                 ))}
               </select>
             </label>
-            <button className="primary ac-tab__primary">{t("accounting.run")}</button>
+            <button className="primary ac-tab__primary" disabled={scopeNotReady}>{t("accounting.run")}</button>
           </form>
           <section className="ac-tab__card" aria-labelledby="accounting-ledger-title">
             <div className="ac-tab__head">
@@ -1743,12 +1840,15 @@ export function Accounting({
       {!loading && (tab === "financialPosition" || tab === "profitOrLoss" || tab === "changesInEquity" || tab === "cashFlow") && (
         <div className="ac-tabview">
           <form className="ac-tab__card ac-tab__report-form" onSubmit={(e) => void report(tab, e)}>
+            {reportScopePanel(tab)}
+            {!globalReports && <>
             <label className="ac-tab__field ac-tab__field--year"><span>{t("accounting.fiscalYear")}</span><select name="fiscal_year_id" required {...(tab === "changesInEquity" || tab === "cashFlow" ? { value: changesInEquityYear?.id ?? "", onChange: (event) => setChangesInEquityYearId(event.target.value) } : {})}>{years.map((y) => <option key={y.id} value={y.id}>{y.name}</option>)}</select></label>
             {tab === "financialPosition" ? <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.statements.asOf")}</span><input name="as_of_date" type="date" defaultValue={years[0]?.end_date} required /></label> : <>
               <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.discovery.from")}</span><input key={`${tab}-${changesInEquityYear?.id}-start`} name="start_date" type="date" defaultValue={tab === "changesInEquity" ? changesInEquityYear?.start_date : years[0]?.start_date} required /></label>
               <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.discovery.to")}</span><input key={`${tab}-${changesInEquityYear?.id}-end`} name="end_date" type="date" defaultValue={tab === "changesInEquity" ? changesInEquityYear?.end_date : years[0]?.end_date} required /></label>
             </>}
-            <button className="primary ac-tab__primary">{t("accounting.run")}</button>
+            </>}
+            <button className="primary ac-tab__primary" disabled={scopeNotReady}>{t("accounting.run")}</button>
           </form>
           {statementBlocked && <WorkspaceState tone="error">{t(tab === "cashFlow" ? "accounting.statements.cashFlowBlocked" : "accounting.statements.unmapped")}</WorkspaceState>}
           {tab === "cashFlow" && cashFlowBlockers.length > 0 && <ul className="ac-cash-flow-blockers" role="list">
