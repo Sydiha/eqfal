@@ -1,6 +1,7 @@
 import { FormEvent, ReactNode, useEffect, useState } from 'react';
 import { Dialog } from './Dialog';
 import { CONFIDENCE, Call, PROVENANCE, SOURCE_TYPES, STATEMENT_TYPES, errorMessage, isValidAmount, isValidCurrency, isValidLineCode, jsonInit, normalizeAmount, pick } from './historicalLabels';
+import { useTranslation } from 'react-i18next';
 
 export type Tx = (a: string, e: string) => string;
 export interface DocOption { id: string; original_filename: string }
@@ -26,25 +27,27 @@ export function useDocuments(call: Call) {
   return { docs, failed };
 }
 
-function DocSelect({ label, value, onChange, docs, failed, required, tx }: { label: string; value: string; onChange: (id: string) => void; docs: DocOption[]; failed: boolean; required?: boolean; tx: Tx }) {
+function DocSelect({ label, value, onChange, docs, failed, required }: { label: string; value: string; onChange: (id: string) => void; docs: DocOption[]; failed: boolean; required?: boolean; tx: Tx }) {
+  const { t } = useTranslation();
   return <label>{label}
     <select value={value} required={required} onChange={(e) => onChange(e.target.value)}>
-      <option value="">{required ? tx('اختر مستنداً', 'Choose a document') : tx('بدون مستند', 'No document')}</option>
+      <option value="">{required ? t('historicalForms.chooseADocument') : t('historicalForms.noDocument')}</option>
       {docs.map((d) => <option key={d.id} value={d.id}>{d.original_filename}</option>)}
     </select>
-    {failed && <span className="hr-hint">{tx('تعذر تحميل المستندات (قد لا تملك صلاحية عرضها).', 'Documents could not be loaded (you may lack permission to view them).')}</span>}
-    {!failed && docs.length === 0 && <span className="hr-hint">{tx('لا توجد مستندات مرفوعة. ارفع المستند من شاشة المستندات أولاً.', 'No uploaded documents. Upload the document from the Documents screen first.')}</span>}
+    {failed && <span className="hr-hint">{t('historicalForms.documentsCouldNotBeLoaded')}</span>}
+    {!failed && docs.length === 0 && <span className="hr-hint">{t('historicalForms.noUploadedDocumentsUploadThe')}</span>}
   </label>;
 }
 
-function FormShell({ title, busy, error, onClose, onSubmit, submitLabel, canSubmit, tx, children, danger }: { title: string; busy: boolean; error: string | null; onClose: () => void; onSubmit: (e: FormEvent) => void;
+function FormShell({ title, busy, error, onClose, onSubmit, submitLabel, canSubmit, children, danger }: { title: string; busy: boolean; error: string | null; onClose: () => void; onSubmit: (e: FormEvent) => void;
   submitLabel: string; canSubmit: boolean; tx: Tx; children: ReactNode; danger?: boolean }) {
+  const { t } = useTranslation();
   return <Dialog title={title} busy={busy} onClose={onClose} size="wide" className="hr-dialog">
     {error && <div className="hr-error" role="alert">{error}</div>}
     <form onSubmit={onSubmit} className="hr-form">
       {children}
-      <div className="modal-actions"><button type="button" onClick={onClose} disabled={busy}>{tx('رجوع', 'Back')}</button>
-        <button type="submit" className={danger ? 'danger' : 'primary'} disabled={busy || !canSubmit}>{busy ? tx('جارٍ التنفيذ…', 'Working…') : submitLabel}</button></div>
+      <div className="modal-actions"><button type="button" onClick={onClose} disabled={busy}>{t('historicalForms.back')}</button>
+        <button type="submit" className={danger ? 'danger' : 'primary'} disabled={busy || !canSubmit}>{busy ? t('historicalForms.working') : submitLabel}</button></div>
     </form>
   </Dialog>;
 }
@@ -66,29 +69,31 @@ const ConfirmCheck = ({ checked, onChange, text }: { checked: boolean; onChange:
 // ------------------------------------------------------------------ period
 
 export function PeriodForm({ call, ar, tx, onClose, onDone }: { call: Call; ar: boolean; tx: Tx; onClose: () => void; onDone: () => void }) {
+  const { t } = useTranslation();
   const [label, setLabel] = useState(''); const [start, setStart] = useState(''); const [end, setEnd] = useState('');
   const [completeness, setCompleteness] = useState('incomplete'); const [reason, setReason] = useState('');
   const { busy, error, submit } = useSubmit(ar, async () => {
     await call('/api/historical/periods', jsonInit('POST', { label: label.trim(), period_start: start, period_end: end, completeness, reason: reason.trim() })); onDone();
   });
   const rangeBad = !!start && !!end && start >= end;
-  return <FormShell title={tx('فترة تاريخية جديدة', 'New historical period')} busy={busy} error={error} onClose={onClose} onSubmit={submit} tx={tx} submitLabel={tx('إنشاء الفترة', 'Create period')}
+  return <FormShell title={t('historicalForms.newHistoricalPeriod')} busy={busy} error={error} onClose={onClose} onSubmit={submit} tx={tx} submitLabel={t('historicalForms.createPeriod')}
     canSubmit={!!label.trim() && !!start && !!end && !rangeBad && !!reason.trim()}>
-    <label>{tx('اسم الفترة', 'Period label')}<input value={label} maxLength={200} onChange={(e) => setLabel(e.target.value)} required /></label>
+    <label>{t('historicalForms.periodLabel')}<input value={label} maxLength={200} onChange={(e) => setLabel(e.target.value)} required /></label>
     <div className="hr-grid">
-      <label>{tx('من تاريخ', 'From')}<input type="date" value={start} onChange={(e) => setStart(e.target.value)} required /></label>
-      <label>{tx('إلى تاريخ', 'To')}<input type="date" value={end} aria-invalid={rangeBad || undefined} onChange={(e) => setEnd(e.target.value)} required /></label>
+      <label>{t('historicalForms.from')}<input type="date" value={start} onChange={(e) => setStart(e.target.value)} required /></label>
+      <label>{t('historicalForms.to')}<input type="date" value={end} aria-invalid={rangeBad || undefined} onChange={(e) => setEnd(e.target.value)} required /></label>
     </div>
-    {rangeBad && <p className="hr-error" role="alert">{tx('تاريخ البداية يجب أن يسبق تاريخ النهاية.', 'The start date must be before the end date.')}</p>}
-    <label>{tx('اكتمال السجلات', 'Record completeness')}
+    {rangeBad && <p className="hr-error" role="alert">{t('historicalForms.theStartDateMustBe')}</p>}
+    <label>{t('historicalForms.recordCompleteness')}
       <select value={completeness} onChange={(e) => setCompleteness(e.target.value)}>
-        <option value="incomplete">{tx('غير مكتملة', 'Incomplete')}</option><option value="complete">{tx('مكتملة', 'Complete')}</option></select></label>
-    <label>{tx('السبب (إلزامي)', 'Reason (required)')}<textarea value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} required /></label>
-    <p className="hr-hint">{tx('قد تتزامن الفترة التاريخية مع سنة مالية. لا يغيّر هذا السجل أي قيد أو تقرير أو إقفال.', 'A historical period may coexist with a fiscal year. This record changes no journal, report or close.')}</p>
+        <option value="incomplete">{t('historicalForms.incomplete')}</option><option value="complete">{t('historicalForms.complete')}</option></select></label>
+    <label>{t('historicalForms.reasonRequired')}<textarea value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} required /></label>
+    <p className="hr-hint">{t('historicalForms.aHistoricalPeriodMayCoexist')}</p>
   </FormShell>;
 }
 
 export function PeriodStatusForm({ call, ar, tx, period, onClose, onDone }: { call: Call; ar: boolean; tx: Tx; period: { id: string; completeness: string; reconstruction_status: string }; onClose: () => void; onDone: () => void }) {
+  const { t } = useTranslation();
   const next = period.reconstruction_status === 'not_started' ? 'in_progress' : period.reconstruction_status === 'in_progress' ? 'completed' : null;
   const [completeness, setCompleteness] = useState(period.completeness); const [advance, setAdvance] = useState(false); const [reason, setReason] = useState('');
   const changed = completeness !== period.completeness || advance;
@@ -98,13 +103,13 @@ export function PeriodStatusForm({ call, ar, tx, period, onClose, onDone }: { ca
     if (advance && next) body['reconstruction_status'] = next;
     await call(`/api/historical/periods/${period.id}/status`, jsonInit('PATCH', body)); onDone();
   });
-  return <FormShell title={tx('تحديث حالة الفترة', 'Update period status')} busy={busy} error={error} onClose={onClose} onSubmit={submit} tx={tx} submitLabel={tx('حفظ الحالة', 'Save status')} canSubmit={changed && !!reason.trim()}>
-    <label>{tx('اكتمال السجلات', 'Record completeness')}
+  return <FormShell title={t('historicalForms.updatePeriodStatus')} busy={busy} error={error} onClose={onClose} onSubmit={submit} tx={tx} submitLabel={t('historicalForms.saveStatus')} canSubmit={changed && !!reason.trim()}>
+    <label>{t('historicalForms.recordCompleteness')}
       <select value={completeness} onChange={(e) => setCompleteness(e.target.value)}>
-        <option value="incomplete">{tx('غير مكتملة', 'Incomplete')}</option><option value="complete">{tx('مكتملة', 'Complete')}</option></select></label>
-    {next ? <ConfirmCheck checked={advance} onChange={setAdvance} text={next === 'in_progress' ? tx('بدء إعادة البناء (الانتقال إلى «قيد الإعداد»).', 'Start reconstruction (move to "In progress").') : tx('إكمال إعادة البناء. بعد ذلك لا تُنشأ نسخ داخلية جديدة قبل إعادة الفتح بسبب وصلاحية اعتماد.', 'Complete reconstruction. After this no new internal versions can be made until it is reopened with a reason and approval permission.')} />
-      : <p className="hr-hint">{tx('إعادة البناء مكتملة. لإعادة فتحها استخدم «إعادة فتح» (يتطلب صلاحية الاعتماد).', 'Reconstruction is completed. Use "Reopen" to reopen it (needs approval permission).')}</p>}
-    <label>{tx('السبب (إلزامي)', 'Reason (required)')}<textarea value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} required /></label>
+        <option value="incomplete">{t('historicalForms.incomplete')}</option><option value="complete">{t('historicalForms.complete')}</option></select></label>
+    {next ? <ConfirmCheck checked={advance} onChange={setAdvance} text={next === 'in_progress' ? t('historicalForms.startReconstructionMoveToIn') : t('historicalForms.completeReconstructionAfterThisNo')} />
+      : <p className="hr-hint">{t('historicalForms.reconstructionIsCompletedUseReopen')}</p>}
+    <label>{t('historicalForms.reasonRequired')}<textarea value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} required /></label>
   </FormShell>;
 }
 
@@ -136,6 +141,7 @@ const emptyToNull = (v: string): string | null => (v.trim() ? v.trim() : null);
 /** Creates an official or an internal-reconstruction draft, or edits the metadata of an existing draft. */
 export function VersionForm({ mode, periodId, version, basisChoices, call, ar, tx, onClose, onDone }: { mode: 'official' | 'internal'; periodId: string; version?: VersionRow;
   basisChoices: VersionRow[]; call: Call; ar: boolean; tx: Tx; onClose: () => void; onDone: (id: string) => void }) {
+  const { t } = useTranslation();
   const editing = !!version;
   const { docs, failed } = useDocuments(call);
   const [statement, setStatement] = useState(version?.statement_type ?? 'financial_position');
@@ -164,44 +170,45 @@ export function VersionForm({ mode, periodId, version, basisChoices, call, ar, t
     }
   });
   const valid = isValidCurrency(currency) && (!official || (!!to.trim() && !!date && (proof === 'declared_unverified' ? ackUnverified : !!proofDoc)));
-  const title = editing ? tx('تعديل بيانات المسودة', 'Edit draft details') : official ? tx('سجل تقديم رسمي', 'Official submission record') : tx('مسودة إعادة بناء داخلية', 'Internal reconstruction draft');
-  return <FormShell title={title} busy={busy} error={error} onClose={onClose} onSubmit={submit} tx={tx} canSubmit={valid} submitLabel={editing ? tx('حفظ', 'Save') : tx('إنشاء المسودة', 'Create draft')}>
+  const title = editing ? t('historicalForms.editDraftDetails') : official ? t('historicalForms.officialSubmissionRecord') : t('historicalForms.internalReconstructionDraft');
+  return <FormShell title={title} busy={busy} error={error} onClose={onClose} onSubmit={submit} tx={tx} canSubmit={valid} submitLabel={editing ? t('historicalForms.save') : t('historicalForms.createDraft')}>
     <div className="hr-grid">
-      <label>{tx('نوع القائمة', 'Statement type')}
+      <label>{t('historicalForms.statementType')}
         <select value={statement} disabled={editing} onChange={(e) => setStatement(e.target.value)}>{Object.entries(STATEMENT_TYPES).map(([k, v]) => <option key={k} value={k}>{pick(v, ar)}</option>)}</select></label>
-      <label>{tx('عملة القوائم (رمز من 3 أحرف)', 'Statement currency (3-letter code)')}
+      <label>{t('historicalForms.statementCurrency3LetterCode')}
         <input value={currency} maxLength={3} dir="ltr" placeholder="SAR" aria-invalid={(!!currency && !isValidCurrency(currency)) || undefined} onChange={(e) => setCurrency(e.target.value.toUpperCase())} required /></label>
     </div>
     {official ? <>
       <div className="hr-grid">
-        <label>{tx('الجهة المقدَّم إليها', 'Submitted to')}<input value={to} maxLength={200} onChange={(e) => setTo(e.target.value)} required /></label>
-        <label>{tx('تاريخ التقديم', 'Submission date')}<input type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></label>
+        <label>{t('historicalForms.submittedTo')}<input value={to} maxLength={200} onChange={(e) => setTo(e.target.value)} required /></label>
+        <label>{t('historicalForms.submissionDate')}<input type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></label>
       </div>
-      <label>{tx('رقم المرجع (اختياري)', 'Reference number (optional)')}<input value={ref} maxLength={200} dir="ltr" onChange={(e) => setRef(e.target.value)} /></label>
-      <fieldset className="hr-fieldset"><legend>{tx('مستوى الإثبات', 'Level of proof')}</legend>
-        <label className="hr-check"><input type="radio" name="proof" checked={proof === 'proof_attached'} onChange={() => setProof('proof_attached')} /><span>{tx('مع إثبات: أرفق مستنداً موجوداً من مستندات الشركة', 'With proof: attach an existing company document')}</span></label>
-        <label className="hr-check"><input type="radio" name="proof" checked={proof === 'declared_unverified'} onChange={() => setProof('declared_unverified')} /><span>{tx('إقرار المستخدم دون إثبات (غير موثّق)', 'User declaration without proof (unverified)')}</span></label>
+      <label>{t('historicalForms.referenceNumberOptional')}<input value={ref} maxLength={200} dir="ltr" onChange={(e) => setRef(e.target.value)} /></label>
+      <fieldset className="hr-fieldset"><legend>{t('historicalForms.levelOfProof')}</legend>
+        <label className="hr-check"><input type="radio" name="proof" checked={proof === 'proof_attached'} onChange={() => setProof('proof_attached')} /><span>{t('historicalForms.withProofAttachAnExisting')}</span></label>
+        <label className="hr-check"><input type="radio" name="proof" checked={proof === 'declared_unverified'} onChange={() => setProof('declared_unverified')} /><span>{t('historicalForms.userDeclarationWithoutProofUnverified')}</span></label>
       </fieldset>
-      {proof === 'proof_attached' && <DocSelect label={tx('مستند الإثبات', 'Proof document')} value={proofDoc} onChange={setProofDoc} docs={docs} failed={failed} required tx={tx} />}
+      {proof === 'proof_attached' && <DocSelect label={t('historicalForms.proofDocument')} value={proofDoc} onChange={setProofDoc} docs={docs} failed={failed} required tx={tx} />}
       {unverified && <div className="hr-unverified" role="note"><strong>{pick(PROVENANCE['official_declared_unverified']!, ar)}</strong><p>{pick(PROVENANCE['official_declared_unverified']!.note, ar)}</p>
-        {!editing && <ConfirmCheck checked={ackUnverified} onChange={setAckUnverified} text={tx('أقرّ بأنني أسجّل هذا التقديم دون إثبات وأنه سيظهر دائماً بوصف «غير موثّق».', 'I acknowledge I am recording this submission without proof and that it will always be shown as "unverified".')} />}</div>}
+        {!editing && <ConfirmCheck checked={ackUnverified} onChange={setAckUnverified} text={t('historicalForms.iAcknowledgeIAmRecording')} />}</div>}
     </> : <>
       <div className="hr-grid">
-        <label>{tx('نوع المصدر', 'Source type')}<select value={source} onChange={(e) => setSource(e.target.value)}>{Object.entries(SOURCE_TYPES).map(([k, v]) => <option key={k} value={k}>{pick(v, ar)}</option>)}</select></label>
-        <label>{tx('درجة الثقة', 'Confidence')}<select value={confidence} onChange={(e) => setConfidence(e.target.value)}>{Object.entries(CONFIDENCE).map(([k, v]) => <option key={k} value={k}>{pick(v, ar)}</option>)}</select></label>
+        <label>{t('historicalForms.sourceType')}<select value={source} onChange={(e) => setSource(e.target.value)}>{Object.entries(SOURCE_TYPES).map(([k, v]) => <option key={k} value={k}>{pick(v, ar)}</option>)}</select></label>
+        <label>{t('historicalForms.confidence')}<select value={confidence} onChange={(e) => setConfidence(e.target.value)}>{Object.entries(CONFIDENCE).map(([k, v]) => <option key={k} value={k}>{pick(v, ar)}</option>)}</select></label>
       </div>
-      <label>{tx('مرجع الدليل (اختياري)', 'Evidence reference (optional)')}<input value={evidenceRef} maxLength={500} onChange={(e) => setEvidenceRef(e.target.value)} /></label>
-      <DocSelect label={tx('مستند الدليل (اختياري)', 'Evidence document (optional)')} value={evidenceDoc} onChange={setEvidenceDoc} docs={docs} failed={failed} tx={tx} />
-      {(!editing || version?.internal_purpose === 'reconstruction') && <label>{tx('نسخة أساس للمقارنة (اختياري، مختومة فقط)', 'Basis version to compare with (optional, sealed only)')}
-        <select value={basis} onChange={(e) => setBasis(e.target.value)}><option value="">{tx('بدون أساس', 'No basis')}</option>
+      <label>{t('historicalForms.evidenceReferenceOptional')}<input value={evidenceRef} maxLength={500} onChange={(e) => setEvidenceRef(e.target.value)} /></label>
+      <DocSelect label={t('historicalForms.evidenceDocumentOptional')} value={evidenceDoc} onChange={setEvidenceDoc} docs={docs} failed={failed} tx={tx} />
+      {(!editing || version?.internal_purpose === 'reconstruction') && <label>{t('historicalForms.basisVersionToCompareWith')}
+        <select value={basis} onChange={(e) => setBasis(e.target.value)}><option value="">{t('historicalForms.noBasis')}</option>
           {basisChoices.filter((v) => v.state === 'sealed' && v.statement_type === statement).map((v) => <option key={v.id} value={v.id}>{`v${v.version_no} — ${pick(PROVENANCE[v.provenance], ar)}`}</option>)}</select></label>}
-      <label>{tx('ملاحظة عن الطريقة (اختياري)', 'Method note (optional)')}<textarea value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} /></label>
+      <label>{t('historicalForms.methodNoteOptional')}<textarea value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} /></label>
       <p className="hr-hint">{pick(PROVENANCE['internal_reconstruction']!.note, ar)}</p>
     </>}
   </FormShell>;
 }
 
 export function CorrectionForm({ basis, call, ar, tx, onClose, onDone }: { basis: VersionRow; call: Call; ar: boolean; tx: Tx; onClose: () => void; onDone: (id: string) => void }) {
+  const { t } = useTranslation();
   const { docs, failed } = useDocuments(call);
   const [source, setSource] = useState('management_reconciliation'); const [confidence, setConfidence] = useState('medium');
   const [evidenceRef, setEvidenceRef] = useState(''); const [evidenceDoc, setEvidenceDoc] = useState(''); const [note, setNote] = useState(''); const [ok, setOk] = useState(false);
@@ -209,20 +216,21 @@ export function CorrectionForm({ basis, call, ar, tx, onClose, onDone }: { basis
     const created = await call(`/api/historical/versions/${basis.id}/corrections`, jsonInit('POST', { source_type: source, confidence, evidence_reference: emptyToNull(evidenceRef), evidence_document_id: evidenceDoc || null, method_note: emptyToNull(note), confirm: true }));
     onDone((created.version as VersionRow).id);
   });
-  return <FormShell title={tx('إنشاء تصحيح داخلي', 'Create internal correction')} busy={busy} error={error} onClose={onClose} onSubmit={submit} tx={tx} submitLabel={tx('إنشاء مسودة التصحيح', 'Create correction draft')} canSubmit={ok}>
-    <p className="hr-note">{tx(`ستُنشأ مسودة داخلية جديدة منسوخة من بنود النسخة v${basis.version_no}. النسخة الأصلية المختومة تبقى كما هي دون أي تعديل.`, `A new internal draft is created, copied from the lines of v${basis.version_no}. The sealed original stays exactly as it is.`)}</p>
+  return <FormShell title={t('historicalForms.createInternalCorrection')} busy={busy} error={error} onClose={onClose} onSubmit={submit} tx={tx} submitLabel={t('historicalForms.createCorrectionDraft')} canSubmit={ok}>
+    <p className="hr-note">{t('historicalForms.aNewInternalDraftIs', { version_no: basis.version_no })}</p>
     <div className="hr-grid">
-      <label>{tx('نوع المصدر', 'Source type')}<select value={source} onChange={(e) => setSource(e.target.value)}>{Object.entries(SOURCE_TYPES).map(([k, v]) => <option key={k} value={k}>{pick(v, ar)}</option>)}</select></label>
-      <label>{tx('درجة الثقة', 'Confidence')}<select value={confidence} onChange={(e) => setConfidence(e.target.value)}>{Object.entries(CONFIDENCE).map(([k, v]) => <option key={k} value={k}>{pick(v, ar)}</option>)}</select></label>
+      <label>{t('historicalForms.sourceType')}<select value={source} onChange={(e) => setSource(e.target.value)}>{Object.entries(SOURCE_TYPES).map(([k, v]) => <option key={k} value={k}>{pick(v, ar)}</option>)}</select></label>
+      <label>{t('historicalForms.confidence')}<select value={confidence} onChange={(e) => setConfidence(e.target.value)}>{Object.entries(CONFIDENCE).map(([k, v]) => <option key={k} value={k}>{pick(v, ar)}</option>)}</select></label>
     </div>
-    <label>{tx('مرجع الدليل (اختياري)', 'Evidence reference (optional)')}<input value={evidenceRef} maxLength={500} onChange={(e) => setEvidenceRef(e.target.value)} /></label>
-    <DocSelect label={tx('مستند الدليل (اختياري)', 'Evidence document (optional)')} value={evidenceDoc} onChange={setEvidenceDoc} docs={docs} failed={failed} tx={tx} />
-    <label>{tx('سبب التصحيح وطريقته (اختياري)', 'Why and how it is corrected (optional)')}<textarea value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} /></label>
-    <ConfirmCheck checked={ok} onChange={setOk} text={tx('أؤكد أن هذا تصحيح داخلي وليس تقديماً رسمياً جديداً.', 'I confirm this is an internal correction, not a new official submission.')} />
+    <label>{t('historicalForms.evidenceReferenceOptional')}<input value={evidenceRef} maxLength={500} onChange={(e) => setEvidenceRef(e.target.value)} /></label>
+    <DocSelect label={t('historicalForms.evidenceDocumentOptional')} value={evidenceDoc} onChange={setEvidenceDoc} docs={docs} failed={failed} tx={tx} />
+    <label>{t('historicalForms.whyAndHowItIs')}<textarea value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} /></label>
+    <ConfirmCheck checked={ok} onChange={setOk} text={t('historicalForms.iConfirmThisIsAn')} />
   </FormShell>;
 }
 
 export function LineForm({ versionId, line, currency, call, ar, tx, onClose, onDone }: { versionId: string; line?: LineRow; currency: string; call: Call; ar: boolean; tx: Tx; onClose: () => void; onDone: () => void }) {
+  const { t } = useTranslation();
   const { docs, failed } = useDocuments(call);
   const [code, setCode] = useState(line?.line_code ?? ''); const [labelAr, setLabelAr] = useState(line?.label_ar ?? ''); const [labelEn, setLabelEn] = useState(line?.label_en ?? '');
   const [amount, setAmount] = useState(line?.amount ?? ''); const [doc, setDoc] = useState(line?.supporting_document_id ?? ''); const [note, setNote] = useState(line?.note ?? '');
@@ -234,18 +242,18 @@ export function LineForm({ versionId, line, currency, call, ar, tx, onClose, onD
     else await call(`/api/historical/versions/${versionId}/lines`, jsonInit('POST', { ...body, label_ar: body.label_ar ?? undefined, label_en: body.label_en ?? undefined, supporting_document_id: body.supporting_document_id ?? undefined, note: body.note ?? undefined }));
     onDone();
   });
-  return <FormShell title={line ? tx('تعديل بند', 'Edit line') : tx('إضافة بند', 'Add line')} busy={busy} error={error} onClose={onClose} onSubmit={submit} tx={tx} submitLabel={tx('حفظ البند', 'Save line')}
+  return <FormShell title={line ? t('historicalForms.editLine') : t('historicalForms.addLine')} busy={busy} error={error} onClose={onClose} onSubmit={submit} tx={tx} submitLabel={t('historicalForms.saveLine')}
     canSubmit={isValidLineCode(code) && isValidAmount(normalized) && (!!labelAr.trim() || !!labelEn.trim())}>
-    <label>{tx('رمز البند', 'Line code')}<input value={code} maxLength={100} dir="ltr" onChange={(e) => setCode(e.target.value)} required />
-      <span className="hr-hint">{tx('لا يوجد كتالوج معتمد لرموز البنود حالياً؛ أدخل الرمز كما يرد في القائمة المصدر. يجب ألا يتكرر داخل النسخة.', 'There is no approved line-code catalog yet; enter the code as it appears in the source statement. It must be unique within the version.')}</span></label>
+    <label>{t('historicalForms.lineCode')}<input value={code} maxLength={100} dir="ltr" onChange={(e) => setCode(e.target.value)} required />
+      <span className="hr-hint">{t('historicalForms.thereIsNoApprovedLine')}</span></label>
     <div className="hr-grid">
-      <label>{tx('الاسم بالعربية', 'Arabic label')}<input value={labelAr} maxLength={300} dir="rtl" onChange={(e) => setLabelAr(e.target.value)} /></label>
-      <label>{tx('الاسم بالإنجليزية', 'English label')}<input value={labelEn} maxLength={300} dir="ltr" onChange={(e) => setLabelEn(e.target.value)} /></label>
+      <label>{t('historicalForms.arabicLabel')}<input value={labelAr} maxLength={300} dir="rtl" onChange={(e) => setLabelAr(e.target.value)} /></label>
+      <label>{t('historicalForms.englishLabel')}<input value={labelEn} maxLength={300} dir="ltr" onChange={(e) => setLabelEn(e.target.value)} /></label>
     </div>
-    <p className="hr-hint">{tx('يلزم اسم بلغة واحدة على الأقل.', 'At least one label is required.')}</p>
-    <label>{tx(`المبلغ (${currency})`, `Amount (${currency})`)}<input value={amount} inputMode="decimal" dir="ltr" aria-invalid={amountBad || undefined} onChange={(e) => setAmount(e.target.value)} required />
-      {amountBad && <span className="hr-error" role="alert">{tx('أدخل رقماً عشرياً بحد أقصى منزلتين، ويمكن أن يكون سالباً.', 'Enter a decimal number with at most 2 decimals; it may be negative.')}</span>}</label>
-    <DocSelect label={tx('مستند داعم (اختياري)', 'Supporting document (optional)')} value={doc} onChange={setDoc} docs={docs} failed={failed} tx={tx} />
-    <label>{tx('ملاحظة (اختياري)', 'Note (optional)')}<textarea value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} /></label>
+    <p className="hr-hint">{t('historicalForms.atLeastOneLabelIs')}</p>
+    <label>{t('historicalForms.amountCurrency', { currency })}<input value={amount} inputMode="decimal" dir="ltr" aria-invalid={amountBad || undefined} onChange={(e) => setAmount(e.target.value)} required />
+      {amountBad && <span className="hr-error" role="alert">{t('historicalForms.enterADecimalNumberWith')}</span>}</label>
+    <DocSelect label={t('historicalForms.supportingDocumentOptional')} value={doc} onChange={setDoc} docs={docs} failed={failed} tx={tx} />
+    <label>{t('historicalForms.noteOptional')}<textarea value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} /></label>
   </FormShell>;
 }

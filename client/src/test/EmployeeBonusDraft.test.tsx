@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import i18n from '../i18n';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { EmployeeBonusDraft } from '../components/EmployeeBonusDraft';
+
+beforeEach(async () => { await i18n.changeLanguage('ar'); });
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -9,7 +12,7 @@ it('saves a bulk Arabic bonus draft with different amounts, including a zero per
   const onSaved = vi.fn();
   const onClose = vi.fn();
   vi.stubGlobal('fetch', fetch);
-  render(<EmployeeBonusDraft arabic employees={[
+  render(<EmployeeBonusDraft employees={[
     { id: 'a', display_name: 'سارة' }, { id: 'b', display_name: 'علي' },
   ]} onSaved={onSaved} onUnauthorized={vi.fn()} onClose={onClose} />);
   expect(screen.getByRole('dialog', { name: 'إنشاء مكافأة' })).toBeInTheDocument();

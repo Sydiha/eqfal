@@ -1,3 +1,4 @@
+import { wave01Ar } from './localizationWave01';
 import { advanceInstallmentsAr } from './advanceInstallments';
 const ar = {
   app: {
@@ -635,6 +636,7 @@ const ar = {
   },
   whtReviews:{sourceTypes:{document:'مستند',obligation:'ذمة',bank_transaction:'حركة بنكية'},assessments:{unknown:'غير محدد',resident:'مقيم',non_resident:'غير مقيم'},title:'مراجعة ضريبة الاستقطاع',boundary:'هذه مراجعة جاهزية فقط ولا تحدد نسبة أو التزاماً أو معاهدة أو إقراراً أو قيداً.',loadError:'تعذر تحميل مراجعات ضريبة الاستقطاع.',actionError:'تعذر تنفيذ إجراء مراجعة ضريبة الاستقطاع.',sourceType:'نوع المصدر',sourceId:'معرف المصدر',source:'المصدر',referenceUnavailable:'المرجع غير متاح',counterparty:'الطرف المقابل',assessment:'تقييم غير المقيم',category:'تصنيف الدفعة / الخدمة',basis:'أساس الدليل / المرجع',reviewRequired:'تتطلب مراجعة مهنية',actions:'الإجراءات',create:'إنشاء مراجعة',edit:'تعديل',save:'حفظ',cancel:'إلغاء',submit:'إرسال للمراجعة',notApplicable:'المراجعة: غير منطبقة',applicable:'المراجعة: منطبقة',yes:'نعم',no:'لا'},
   ...advanceInstallmentsAr,
+  ...wave01Ar,
 } as const;
 
 export default ar;

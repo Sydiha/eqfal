@@ -5,6 +5,7 @@ import { formatMoney } from '../../money-format';
 import { payrollMonthLabel } from '../payroll-month';
 import { AUTH_ERROR, InstallmentPlan, PlansResponse, SchedulePreview, addMonths, apiRequest, currentMonth, errorCode, errorKey, newKey, toMonthDate, validMoney, validMonth, validPct, validUuid } from './api';
 import './AdvanceInstallments.css';
+import { formatDisplayDate } from '../../date-format';
 
 type AdvanceRef = { id: string; status: string; amount: string; issue_date: string; label: string };
 type PlanForm = { method: 'fixed' | 'percentage'; fixed_amount: string; percentage: string; first_month: string; agreement_date: string; agreement_reference: string; agreement_document_id: string };
@@ -53,7 +54,7 @@ export function AdvanceInstallmentPlans({ advance, capabilities, onUnauthorized,
   const money = (v: string | null | undefined) => v == null ? '—' : <bdi className="payroll-amount" dir="ltr">{formatMoney(v, '0.00')} SAR</bdi>;
   const month = (v: string) => payrollMonthLabel(v, i18n.language);
   const months = (list: string[]) => list.map(month).join(ar ? '، ' : ', ');
-  const dateText = (v: string | null) => v ? new Intl.DateTimeFormat(ar ? 'ar-SA' : 'en-US', { dateStyle: 'medium' }).format(new Date(v)) : '—';
+  const dateText = (v: string | null) => formatDisplayDate(v, ar ? 'ar' : 'en');
   const terms = (p: Pick<InstallmentPlan, 'method' | 'fixed_amount' | 'percentage'>) => p.method === 'fixed' ? <>{l('fixedTerms')} {money(p.fixed_amount)}</> : <>{l('percentageTerms')} <bdi dir="ltr">{p.percentage}%</bdi></>;
 
   const plans = data?.plans ?? [], active = plans.find(p => p.status === 'approved') ?? null, drafts = plans.filter(p => p.status === 'draft');

@@ -11,6 +11,7 @@ import { Metric, MetricStrip, PageHeader, SectionCard, WorkspacePage, WorkspaceS
 import { DeductionPolicies } from './advance-installments/DeductionPolicies';
 import { PayrollInstallmentProposals } from './advance-installments/PayrollInstallmentProposals';
 import './MonthlyPayroll.css';
+import { formatDisplayDateTime } from '../date-format';
 
 type Line={id:string;employee_id:string;employee_number:string;display_name:string;version:number;salary:string;allowances:string;legacy_allowances:string;housing_allowance:string;transportation_allowance:string;other_allowance:string;bonus:string;overtime:string;deductions:string;employer_contributions:string;gross_earnings:string;net_payable:string;recovery_total?:string;recoveries?:Array<{amount:string;status:string;expires_at:string|null}>};
 type RecoveryOption={advance_id:string;original_amount:string;issue_date:string;description:string;recovered_amount:string;reversed_amount:string;recognized_balance:string;reserved_balance:string;available_balance:string;current_recovery_id:string|null;current_amount:string|null;current_status:string|null;reservation_expires_at:string|null};
@@ -82,7 +83,7 @@ export function MonthlyPayroll({capabilities,onUnauthorized,companyId,currentUse
  const showPolicies=capabilities.includes('payroll.view');
  const activeTab=tab==='settlement'&&!showSettlement||tab==='recovery'&&!showRecovery||tab==='policies'&&!showPolicies?'employees':tab;
  const tabs=[['employees','tabEmployees',true],['accounting','tabAccounting',true],['settlement','tabSettlement',showSettlement],['recovery','tabRecovery',showRecovery],['policies','tabPolicies',showPolicies]] as const;
- const fmtDate=(v:string)=>new Intl.DateTimeFormat(i18n.language.startsWith('ar')?'ar-SA':'en-US',{dateStyle:'medium',timeStyle:'short'}).format(new Date(v));
+ const fmtDate=(v:string)=>formatDisplayDateTime(v,i18n.language);
  const statusKey=draft?.status==='approved'?'approvedStatus':draft?.status==='cancelled'?'cancelledStatus':draft?.status==='invalidated'?'invalidatedStatus':'draftStatus';
  const statusBadge=draft&&<span className={`payroll-badge is-${draft.status}`}>{l(statusKey)}</span>;
  const approvalInfo=draft?.status==='approved'&&<span className="payroll-approval-info">{l('approvedBy')} <bdi>{draft.approved_by_email}</bdi> · {l('approvedOn')} <bdi>{draft.approved_at&&fmtDate(draft.approved_at)}</bdi></span>;

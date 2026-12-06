@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { formatMinorUnits } from '../money-format';
+import { useTranslation } from 'react-i18next';
 
 const gates = ['B0', 'B3', 'B4', 'B7', 'B9'] as const;
 type Gate = typeof gates[number];
@@ -50,12 +51,12 @@ const examples: Record<Exclude<Gate, 'B3'>, string> = {
 };
 
 export function ZakatRegulatoryReview(p: Props) {
+  const { t } = useTranslation();
   const [formGate, setFormGate] = useState<Gate | null>(null);
   const [ending, setEnding] = useState<string | null>(null);
   const [invalid, setInvalid] = useState(false);
   const { finalization, regulatory_decisions: decisions = [], regulatory_reviewers: reviewers = [] } = p.data;
   if (!finalization) return null;
-  const label = (ar: string, en: string) => p.ar ? ar : en;
   const reviewer = (id: string) => reviewers.find((row) => row.id === id)?.name ?? id;
   const submit = async (event: FormEvent<HTMLFormElement>, gate: Gate) => {
     event.preventDefault();
@@ -82,78 +83,78 @@ export function ZakatRegulatoryReview(p: Props) {
   };
 
   return <section className="zw-card zw-review" id="zakat-regulatory-review" dir={p.ar ? 'rtl' : 'ltr'} aria-labelledby="zakat-regulatory-title">
-    <h4 id="zakat-regulatory-title">{label('المراجعة النظامية واعتماد الزكاة', 'Regulatory review and Zakat approval')}</h4>
+    <h4 id="zakat-regulatory-title">{t('zakatRegulatoryReview.regulatoryReviewAndZakatApproval')}</h4>
     <div role="status">
       {finalization.status === 'READY' && finalization.payable_amount_halalas !== null
-        ? <p>{label('الزكاة المستحقة', 'Zakat payable')} <strong><bdi>{formatMinorUnits(finalization.payable_amount_halalas)}</bdi> {label('ر.س', 'SAR')}</strong></p>
-        : <p>{finalization.status === 'EXEMPT' ? label('إعفاء فترة التوقف المثبتة بموجب المادة 15', 'Verified Article 15 cessation exemption')
-          : label('المبلغ المستحق محجوب حتى اكتمال الاعتماد.', 'Payable amount withheld pending approval.')}</p>}
+        ? <p>{t('zakatRegulatoryReview.zakatPayable')} <strong><bdi>{formatMinorUnits(finalization.payable_amount_halalas)}</bdi> {t('zakatRegulatoryReview.sar')}</strong></p>
+        : <p>{finalization.status === 'EXEMPT' ? t('zakatRegulatoryReview.verifiedArticle15CessationExemption')
+          : t('zakatRegulatoryReview.payableAmountWithheldPendingApproval')}</p>}
     </div>
     {finalization.blockers.length > 0 && <ul>{finalization.blockers.filter((code) => !gates.some((gate) => code.startsWith(`${gate}_`) && !code.startsWith('B4_AGGREGATE'))).map((code) => <li key={code}>{p.blockerLabel(code)}</li>)}</ul>}
-    <p>{label('المراجعون المعيّنون', 'Appointed reviewers')} · {reviewers.length
-      ? reviewers.map(({ name }) => name).join(label('، ', ', '))
-      : label('يلزم تعيين مراجع مخوّل من مسؤول النظام.', 'A trusted operator must appoint a qualified reviewer.')}</p>
+    <p>{t('zakatRegulatoryReview.appointedReviewers')} · {reviewers.length
+      ? reviewers.map(({ name }) => name).join(t('zakatRegulatoryReview.text'))
+      : t('zakatRegulatoryReview.aTrustedOperatorMustAppoint')}</p>
     <div className="zw-gates">
     {gates.map((gate) => {
       const history = decisions.filter((row) => row.gate === gate);
       const active = history.find((row) => row.status !== 'ended');
-      const status = active?.status === 'verified' ? label('معتمد', 'Approved')
-        : active?.status === 'pending' ? label('بانتظار مراجعة مستقلة', 'Awaiting independent review')
-          : active?.status === 'stale' ? label('الأدلة أو بيانات المصدر تغيّرت. ألغِ القرار وقدّم الأدلة مجددًا.', 'Evidence or source changed. End this decision and resubmit evidence.')
-            : label('أرفق الأدلة المطلوبة بعد إقفال الفترة ومراجعة الورقة.', 'Submit the required evidence after closing the period and reviewing the worksheet.');
+      const status = active?.status === 'verified' ? t('zakatRegulatoryReview.approved')
+        : active?.status === 'pending' ? t('zakatRegulatoryReview.awaitingIndependentReview')
+          : active?.status === 'stale' ? t('zakatRegulatoryReview.evidenceOrSourceChangedEnd')
+            : t('zakatRegulatoryReview.submitTheRequiredEvidenceAfter');
       return <div key={gate} className="zw-card zw-gate">
         <h5><bdi>{gate}</bdi> · {status}</h5>
         <p>{requirements[gate][p.ar ? 0 : 1]}</p>
         {gate === 'B9' && p.data.regulatory_binding && <p dir="ltr">
-          {label('إصدار المحرك', 'Engine version')}: <code>{p.data.regulatory_binding.engine_version}</code><br />
-          {label('بصمة مجموعة الحالات المرجعية', 'Reference suite digest')}: <code>{p.data.regulatory_binding.reference_suite_digest}</code>
+          {t('zakatRegulatoryReview.engineVersion')}: <code>{p.data.regulatory_binding.engine_version}</code><br />
+          {t('zakatRegulatoryReview.referenceSuiteDigest')}: <code>{p.data.regulatory_binding.reference_suite_digest}</code>
         </p>}
-        {active?.approved_at && active.reviewed_by && <p>{label('اعتمد بواسطة', 'Approved by')} {reviewer(active.reviewed_by)} · <bdi>{active.approved_at}</bdi></p>}
+        {active?.approved_at && active.reviewed_by && <p>{t('zakatRegulatoryReview.approvedBy')} {reviewer(active.reviewed_by)} · <bdi>{active.approved_at}</bdi></p>}
         {active && p.canViewDocuments && <details>
-          <summary>{label('الأدلة والبيانات المقدّمة', 'Submitted evidence and facts')}</summary>
-          <p>{active.authority_reference} · <a href={`/api/documents/${active.evidence_document_id}/file`} target="_blank" rel="noreferrer">{label('فتح مستند الإثبات', 'Open evidence document')}</a></p>
+          <summary>{t('zakatRegulatoryReview.submittedEvidenceAndFacts')}</summary>
+          <p>{active.authority_reference} · <a href={`/api/documents/${active.evidence_document_id}/file`} target="_blank" rel="noreferrer">{t('zakatRegulatoryReview.openEvidenceDocument')}</a></p>
           <pre dir="ltr" className="zw-decision-facts">{JSON.stringify(active.facts, null, 2)}</pre>
         </details>}
-        {active?.can_approve && p.canApprove && p.canViewDocuments && <button className="ac-btn" type="button" disabled={p.busy} onClick={() => void p.write(`/regulatory-decisions/${active.id}/approve`, 'POST', {})}>{label('اعتماد الأدلة بعد التحقق', 'Approve after verifying evidence')}</button>}
-        {active?.can_end && <button className="ac-btn" type="button" disabled={p.busy} onClick={() => setEnding(active.id)}>{label('إنهاء القرار', 'End decision')}</button>}
+        {active?.can_approve && p.canApprove && p.canViewDocuments && <button className="ac-btn" type="button" disabled={p.busy} onClick={() => void p.write(`/regulatory-decisions/${active.id}/approve`, 'POST', {})}>{t('zakatRegulatoryReview.approveAfterVerifyingEvidence')}</button>}
+        {active?.can_end && <button className="ac-btn" type="button" disabled={p.busy} onClick={() => setEnding(active.id)}>{t('zakatRegulatoryReview.endDecision')}</button>}
         {active && ending === active.id && <form className="zw-form zw-form--stack" onSubmit={async (event) => {
           event.preventDefault();
           const reason = new FormData(event.currentTarget).get('reason');
           if (await p.write(`/regulatory-decisions/${active.id}/end`, 'POST', { reason })) setEnding(null);
         }}>
-          <label>{label('سبب الإنهاء', 'Reason for ending')} <input name="reason" required maxLength={2000} /></label>
-          <button className="ac-btn" disabled={p.busy}>{label('تأكيد الإنهاء', 'Confirm ending')}</button>
-          <button className="ac-btn" type="button" onClick={() => setEnding(null)}>{label('إلغاء', 'Cancel')}</button>
+          <label>{t('zakatRegulatoryReview.reasonForEnding')} <input name="reason" required maxLength={2000} /></label>
+          <button className="ac-btn" disabled={p.busy}>{t('zakatRegulatoryReview.confirmEnding')}</button>
+          <button className="ac-btn" type="button" onClick={() => setEnding(null)}>{t('zakatRegulatoryReview.cancel')}</button>
         </form>}
         {history.some((row) => row.status === 'ended') && <details>
-          <summary>{label('سجل القرارات المنتهية', 'Ended decision history')}</summary>
+          <summary>{t('zakatRegulatoryReview.endedDecisionHistory')}</summary>
           <ul>{history.filter((row) => row.status === 'ended').map((row) => <li key={row.id}>{row.end_reason}{row.approved_at && row.reviewed_by && <> · {reviewer(row.reviewed_by)} · <bdi>{row.approved_at}</bdi></>}</li>)}</ul>
         </details>}
         {!active && p.reviewed && p.canSubmit && p.canViewDocuments && (formGate !== gate
-          ? <button className="ac-btn" type="button" disabled={p.busy} onClick={() => { setFormGate(gate); setInvalid(false); }}>{label('تقديم الأدلة للمراجعة', 'Submit evidence for review')}</button>
+          ? <button className="ac-btn" type="button" disabled={p.busy} onClick={() => { setFormGate(gate); setInvalid(false); }}>{t('zakatRegulatoryReview.submitEvidenceForReview')}</button>
           : <form className="zw-form zw-form--stack" onSubmit={(event) => void submit(event, gate)}>
-            <label>{label('مستند إثبات معتمد', 'Approved evidence document')} <select name="document" required defaultValue="">
-              <option value="">{label('اختر المستند', 'Select document')}</option>
+            <label>{t('zakatRegulatoryReview.approvedEvidenceDocument')} <select name="document" required defaultValue="">
+              <option value="">{t('zakatRegulatoryReview.selectDocument')}</option>
               {p.documents.filter((d) => d.status === 'approved').map((d) => <option value={d.id} key={d.id}>{d.original_filename}</option>)}
             </select></label>
-            <label>{label('مرجع الجهة وموضع الإثبات في المستند', 'Authority and evidence location')} <input name="reference" required maxLength={2000} /></label>
+            <label>{t('zakatRegulatoryReview.authorityAndEvidenceLocation')} <input name="reference" required maxLength={2000} /></label>
             {gate === 'B3' ? <>
-              <label>{label('نوع الفترة', 'Period type')} <select name="activity_period" required>
-                <option value="regular">{label('عادية', 'Regular')}</option>
-                <option value="commencement">{label('بداية النشاط', 'Commencement')}</option>
-                <option value="cessation">{label('توقف النشاط', 'Cessation')}</option>
+              <label>{t('zakatRegulatoryReview.periodType')} <select name="activity_period" required>
+                <option value="regular">{t('zakatRegulatoryReview.regular')}</option>
+                <option value="commencement">{t('zakatRegulatoryReview.commencement')}</option>
+                <option value="cessation">{t('zakatRegulatoryReview.cessation')}</option>
               </select></label>
-              <label>{label('تاريخ بداية النشاط أو توقفه عند الاقتضاء', 'Activity start or cessation date when applicable')} <input type="date" name="activity_date" /></label>
-              <label>{label('التقريب وفق الإثبات', 'Rounding supported by evidence')} <select name="rounding" required defaultValue="">
-                <option value="">{label('اختر الطريقة', 'Select method')}</option>
+              <label>{t('zakatRegulatoryReview.activityStartOrCessationDate')} <input type="date" name="activity_date" /></label>
+              <label>{t('zakatRegulatoryReview.roundingSupportedByEvidence')} <select name="rounding" required defaultValue="">
+                <option value="">{t('zakatRegulatoryReview.selectMethod')}</option>
                 <option>HALF_UP</option><option>HALF_EVEN</option><option>DOWN</option>
               </select></label>
-            </> : gate !== 'B9' && <label>{label('بيانات التسوية المرتبطة بالأدلة (JSON)', 'Evidence-backed reconciliation facts (JSON)')}
+            </> : gate !== 'B9' && <label>{t('zakatRegulatoryReview.evidenceBackedReconciliationFactsJson')}
               <textarea name="facts" required dir="ltr" rows={4} placeholder={examples[gate]} />
             </label>}
-            {invalid && <p role="alert">{label('صيغة JSON غير صالحة.', 'Invalid JSON.')}</p>}
-            <button className="ac-btn" disabled={p.busy}>{label('إرسال للمراجعة', 'Send for review')}</button>
-            <button className="ac-btn" type="button" onClick={() => setFormGate(null)}>{label('إلغاء', 'Cancel')}</button>
+            {invalid && <p role="alert">{t('zakatRegulatoryReview.invalidJson')}</p>}
+            <button className="ac-btn" disabled={p.busy}>{t('zakatRegulatoryReview.sendForReview')}</button>
+            <button className="ac-btn" type="button" onClick={() => setFormGate(null)}>{t('zakatRegulatoryReview.cancel')}</button>
           </form>)}
       </div>;
     })}

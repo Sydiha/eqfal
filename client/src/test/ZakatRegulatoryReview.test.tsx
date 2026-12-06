@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { vi, expect, it } from 'vitest';
+import i18n from '../i18n';
+import { beforeEach, vi, expect, it } from 'vitest';
 import { ZakatRegulatoryReview } from '../components/ZakatRegulatoryReview';
+
+beforeEach(async () => { await i18n.changeLanguage('en'); });
 
 it('shows the B9 binding and submits only the server supplied version and suite digest', async () => {
   const write = vi.fn().mockResolvedValue(true);

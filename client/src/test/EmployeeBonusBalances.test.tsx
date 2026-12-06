@@ -1,8 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import i18n from '../i18n';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { EmployeeBonusBalances } from '../components/EmployeeBonusBalances';
 import { CompanyProvider, useCompany } from '../context/CompanyContext';
 import { MantineProvider } from '@mantine/core';
+
+beforeEach(async () => { await i18n.changeLanguage('ar'); });
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -18,7 +21,7 @@ it('shows Arabic RTL balances after loading and distinguishes draft and recogniz
     }],
   }), { status: 200 }));
   vi.stubGlobal('fetch', fetch);
-  render(<EmployeeBonusBalances arabic onUnauthorized={vi.fn()} />);
+  render(<EmployeeBonusBalances onUnauthorized={vi.fn()} />);
   const table = (await screen.findAllByRole('table'))[0]!;
   expect(table.closest('section')).toHaveAttribute('dir', 'rtl');
   const recognized = within(table).getByRole('row', { name: /سارة/ });
@@ -44,7 +47,7 @@ it('submits an approved bonus installment from the Arabic schedule form', async 
     return new Response(JSON.stringify({ bonuses: currentBonuses }), { status: 200 });
   });
   vi.stubGlobal('fetch', fetch);
-  render(<EmployeeBonusBalances arabic onUnauthorized={vi.fn()} capabilities={['employee_cost.payment.allocate']} />);
+  render(<EmployeeBonusBalances onUnauthorized={vi.fn()} capabilities={['employee_cost.payment.allocate']} />);
   await screen.findAllByRole('table');
   fireEvent.click(screen.getByText('جدولة دفعة'));
   fireEvent.change(screen.getByLabelText('موعد الدفع'), { target: { value: '2027-02-05' } });
@@ -72,7 +75,7 @@ it('shows an actionable Arabic validation code when the schedule request is reje
     return new Response(JSON.stringify(url === '/api/accounts' ? { accounts: [] } : { bonuses }), { status: 200 });
   });
   vi.stubGlobal('fetch', fetch);
-  render(<EmployeeBonusBalances arabic onUnauthorized={vi.fn()} capabilities={['employee_cost.payment.allocate']} />);
+  render(<EmployeeBonusBalances onUnauthorized={vi.fn()} capabilities={['employee_cost.payment.allocate']} />);
   await screen.findAllByRole('table');
   fireEvent.click(screen.getByText('جدولة دفعة'));
   fireEvent.change(screen.getByLabelText('موعد الدفع'), { target: { value: '2027-02-05' } });
@@ -96,7 +99,7 @@ it('sends only one schedule request when the form is submitted twice while savin
     return new Response(JSON.stringify(url === '/api/accounts' ? { accounts: [] } : { bonuses }), { status: 200 });
   });
   vi.stubGlobal('fetch', fetch);
-  render(<EmployeeBonusBalances arabic onUnauthorized={vi.fn()} capabilities={['employee_cost.payment.allocate']} />);
+  render(<EmployeeBonusBalances onUnauthorized={vi.fn()} capabilities={['employee_cost.payment.allocate']} />);
   await screen.findAllByRole('table');
   fireEvent.click(screen.getByText('جدولة دفعة'));
   fireEvent.change(screen.getByLabelText('موعد الدفع'), { target: { value: '2027-02-05' } });
@@ -126,7 +129,7 @@ it('offers only active postable accounts by type and submits their internal IDs'
     return new Response('{}');
   });
   vi.stubGlobal('fetch', fetch);
-  render(<MantineProvider><EmployeeBonusBalances arabic onUnauthorized={vi.fn()} capabilities={['employee_cost.approve', 'accounting.journal.post']} /></MantineProvider>);
+  render(<MantineProvider><EmployeeBonusBalances onUnauthorized={vi.fn()} capabilities={['employee_cost.approve', 'accounting.journal.post']} /></MantineProvider>);
   fireEvent.click(await screen.findByText('إثبات الاستحقاق والترحيل'));
   const expense = await screen.findByRole('textbox', { name: 'حساب المصروف' });
   const offeredAccounts = screen.getAllByRole('option', { hidden: true }).map(option => option.textContent);
@@ -152,7 +155,7 @@ it('reloads company accounts after a company switch and clears prior selections'
   function Switchable() {
     const { setActiveCompany } = useCompany();
     return <><button type="button" onClick={() => setActiveCompany('company-b')}>Switch company</button>
-      <MantineProvider><EmployeeBonusBalances arabic onUnauthorized={vi.fn()} capabilities={['employee_cost.approve', 'accounting.journal.post']} /></MantineProvider></>;
+      <MantineProvider><EmployeeBonusBalances onUnauthorized={vi.fn()} capabilities={['employee_cost.approve', 'accounting.journal.post']} /></MantineProvider></>;
   }
   const ui = render(<CompanyProvider allowedCompanies={[{ id: 'company-a', name: 'A' }, { id: 'company-b', name: 'B' }]} initialCompanyId="company-a"><Switchable /></CompanyProvider>);
   fireEvent.click((await screen.findByText('إثبات الاستحقاق والترحيل')));
@@ -168,7 +171,7 @@ it('reloads company accounts after a company switch and clears prior selections'
 it('explains when no eligible accounts are available and blocks recognition', async () => {
   const fetch = vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/accounts' ? { accounts: [] } : { bonuses: [recognitionBonus] })));
   vi.stubGlobal('fetch', fetch);
-  render(<MantineProvider><EmployeeBonusBalances arabic onUnauthorized={vi.fn()} capabilities={['employee_cost.approve', 'accounting.journal.post']} /></MantineProvider>);
+  render(<MantineProvider><EmployeeBonusBalances onUnauthorized={vi.fn()} capabilities={['employee_cost.approve', 'accounting.journal.post']} /></MantineProvider>);
   fireEvent.click(await screen.findByText('إثبات الاستحقاق والترحيل'));
   expect(await screen.findByText('لا توجد حسابات مصروف نشطة وقابلة للترحيل.')).toBeInTheDocument();
   expect(screen.getByText('لا توجد حسابات التزام نشطة وقابلة للترحيل.')).toBeInTheDocument();
@@ -178,7 +181,7 @@ it('explains when no eligible accounts are available and blocks recognition', as
 it('shows Arabic validation when either recognition account is missing', async () => {
   const fetch = vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/accounts' ? { accounts: recognitionAccounts.slice(0, 2) } : { bonuses: [recognitionBonus] })));
   vi.stubGlobal('fetch', fetch);
-  render(<MantineProvider><EmployeeBonusBalances arabic onUnauthorized={vi.fn()} capabilities={['employee_cost.approve', 'accounting.journal.post']} /></MantineProvider>);
+  render(<MantineProvider><EmployeeBonusBalances onUnauthorized={vi.fn()} capabilities={['employee_cost.approve', 'accounting.journal.post']} /></MantineProvider>);
   fireEvent.click(await screen.findByText('إثبات الاستحقاق والترحيل'));
   const expense = await screen.findByRole('textbox', { name: 'حساب المصروف' });
   fireEvent.submit(expense.closest('form')!);
@@ -191,12 +194,12 @@ it('loads the register automatically and keeps the creation dialog closed until 
     amount: '6000.00', approved_at: '2026-04-01', accounting_date: null, settled: '0.00', outstanding: '6000.00',
   }] }), { status: 200 }));
   vi.stubGlobal('fetch', fetch);
-  const { rerender } = render(<EmployeeBonusBalances arabic onUnauthorized={vi.fn()} capabilities={['employee_cost.create']} employees={[{ id: 'e1', display_name: 'سارة' }]} />);
+  const { rerender } = render(<EmployeeBonusBalances onUnauthorized={vi.fn()} capabilities={['employee_cost.create']} employees={[{ id: 'e1', display_name: 'سارة' }]} />);
   const table = (await screen.findAllByRole('table'))[0]!;
   expect(within(table).getAllByRole('columnheader')).toHaveLength(5);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('رمز المكافأة')).not.toBeInTheDocument();
-  rerender(<EmployeeBonusBalances arabic onUnauthorized={vi.fn()} capabilities={['employee_cost.create']} employees={[{ id: 'e1', display_name: 'سارة' }]} createOpen onCreateClose={vi.fn()} />);
+  rerender(<EmployeeBonusBalances onUnauthorized={vi.fn()} capabilities={['employee_cost.create']} employees={[{ id: 'e1', display_name: 'سارة' }]} createOpen onCreateClose={vi.fn()} />);
   const dialog = screen.getByRole('dialog', { name: 'إنشاء مكافأة' });
   expect(within(dialog).getByLabelText(/رمز المكافأة/)).toHaveValue('standard');
 });

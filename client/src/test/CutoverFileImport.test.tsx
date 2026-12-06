@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import i18n from '../i18n';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CutoverActivation, CutoverAccount } from '../components/CutoverActivation';
+
+beforeEach(async () => { await i18n.changeLanguage('en'); });
 
 const acc = (id: string, code: string, extra: Partial<CutoverAccount> = {}): CutoverAccount => ({ id, code, name: `N${code}`, name_ar: `ع${code}`, name_en: `E${code}`, is_active: true, account_type: 'asset', ...extra });
 const accounts = [acc('a1', '1000'), acc('a2', '2000', { account_type: 'liability' }), acc('a3', '3000', { account_type: 'equity' })];
@@ -67,6 +70,7 @@ describe('CutoverFileImport', () => {
     expect((call.mock.calls[1] as unknown as [string, RequestInit])[1].headers).toHaveProperty('x-tb-mapping');
   });
   it('shows a safe error when the server rejects the file, and renders Arabic', async () => {
+    await i18n.changeLanguage('ar');
     const call = vi.fn(async () => { throw Object.assign(new Error('x'), { code: 'TB_FILE_INVALID' }); });
     render(<CutoverActivation range={range} accounts={accounts} accountsFailed={false} call={call} tx={(a) => a} ar onDone={vi.fn()} onCancel={vi.fn()} />);
     fireEvent.change(screen.getByLabelText('ملف ميزان المراجعة'), { target: { files: [new File(['x'], 'tb.xlsx')] } });

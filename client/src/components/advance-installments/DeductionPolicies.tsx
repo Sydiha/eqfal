@@ -5,6 +5,7 @@ import { SectionCard, WorkspaceState } from '../SharedUI';
 import { payrollMonthLabel } from '../payroll-month';
 import { AUTH_ERROR, DeductionPolicy, apiRequest, currentMonth, errorCode, errorKey, toMonthDate, validMonth, validPct } from './api';
 import './AdvanceInstallments.css';
+import { formatDisplayDate } from '../../date-format';
 
 type Form = { jurisdiction_code: string; wage_base: DeductionPolicy['wage_base']; advance_recovery_max_pct: string; total_deductions_max_pct: string; effective_from: string; legal_basis_reference: string };
 const blank = (): Form => ({ jurisdiction_code: 'SA', wage_base: 'basic', advance_recovery_max_pct: '', total_deductions_max_pct: '', effective_from: currentMonth(), legal_basis_reference: '' });
@@ -83,7 +84,7 @@ export function DeductionPolicies({ capabilities, onUnauthorized, currentUserId 
 
   const month = currentMonth(), inForce = policyInForce(policies, month);
   const monthText = (v: string) => payrollMonthLabel(v, i18n.language);
-  const dateText = (v: string | null) => v ? new Intl.DateTimeFormat(i18n.language.startsWith('ar') ? 'ar-SA' : 'en-US', { dateStyle: 'medium' }).format(new Date(v)) : '—';
+  const dateText = (v: string | null) => formatDisplayDate(v, i18n.language);
   const pct = (v: string | null) => v === null ? l('notSet') : <bdi dir="ltr">{v}%</bdi>;
   const terms = (p: Pick<DeductionPolicy, 'jurisdiction_code' | 'wage_base' | 'advance_recovery_max_pct' | 'total_deductions_max_pct' | 'effective_from' | 'legal_basis_reference'>) => <dl className="ai-facts">
     <div><dt>{l('effectiveFrom')}</dt><dd>{monthText(p.effective_from)}</dd></div>
