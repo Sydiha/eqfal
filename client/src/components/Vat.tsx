@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { formatMoney, subtractMoney, sumMoney } from '../money-format';
 import { useTranslation } from 'react-i18next';
 import { formatDisplayDate } from '../date-format';
@@ -6,7 +6,8 @@ import { Dialog } from './Dialog';
 import { WorkspacePage, WorkspaceState } from './SharedUI';
 import { VatReportActions } from './VatReportActions';
 import { readQueryParameter } from '../navigation/queryState';
-import { useDateContext } from '../context/DateContext';
+import { useFinancialScope } from '../context/financialScope';
+import { matchVatPeriod } from '../context/vatPeriodMatch';
 import { apiErrorMessage, parseApiError, toApiError } from '../api/apiError';
 import './Vat.css';
 
@@ -30,7 +31,7 @@ async function api(url:string,options:RequestInit,onUnauthorized:()=>void){const
 
 export function Vat({canView,canReview,canClose,canReopen,canViewDocuments=false,canViewAccounting=false,onNavigate=()=>undefined,onUnauthorized}:Props){
  const {t,i18n}=useTranslation();
- const { selectedPeriodId } = useDateContext();
+ const scope=useFinancialScope();
  const [periods,setPeriods]=useState<Period[]>([]);const [years,setYears]=useState<FiscalYear[]>([]);const [selectedId,setSelectedId]=useState<string|null>(null);const [documents,setDocuments]=useState<VatDocument[]>([]);const [selectedDocument,setSelectedDocument]=useState<VatDocument|null>(null);const [search,setSearch]=useState('');const [reviewFilter,setReviewFilter]=useState('');const [typeFilter,setTypeFilter]=useState('');const [treatmentFilter,setTreatmentFilter]=useState('');const [loading,setLoading]=useState(canView);const [error,setError]=useState(false);const [creating,setCreating]=useState(false);const [editing,setEditing]=useState<VatDocument|null>(null);const [reopen,setReopen]=useState<Period|null>(null);const [saving,setSaving]=useState(false);const [actionError,setActionError]=useState<string|null>(null);
  const [side,setSide]=useState<''|'output'|'input'|'net'>('');
  const selected=periods.find(p=>p.id===selectedId)??null;
@@ -40,7 +41,10 @@ export function Vat({canView,canReview,canClose,canReopen,canViewDocuments=false
  },[canView]);
  useEffect(()=>{setSide('');if(selectedId)void loadDetail(selectedId);else setDocuments([]);// eslint-disable-next-line react-hooks/exhaustive-deps
  },[selectedId]);
- useEffect(()=>{if(selectedPeriodId&&periods.length>0){const globalPeriod=periods.find(p=>p.id===selectedPeriodId);if(globalPeriod&&selectedId!==globalPeriod.id){setSelectedId(globalPeriod.id);}}},[selectedPeriodId,periods]);
+ const vatMatch=useMemo(()=>matchVatPeriod(scope,periods),[scope?.key,scope?.ready,periods]);
+ const syncedScope=useRef<string|null>(null);
+ // Follow the header month only when exactly one VAT period contains it; apply once per header scope change so a later manual choice is kept.
+ useEffect(()=>{if(!scope||periods.length===0||vatMatch.kind==='pending')return;if(syncedScope.current===scope.key)return;syncedScope.current=scope.key;if(vatMatch.kind==='match')setSelectedId(vatMatch.id)},[scope?.key,vatMatch,periods.length]);
  const totals=useMemo(()=>documents.reduce((acc,d)=>{if(d.review_status!=='reviewed'||!d.vat_amount)return acc;if(d.document_type==='sale')acc.output.push(d.vat_amount);else acc.input.push(d.vat_amount);return acc},{input:[] as string[],output:[] as string[]}),[documents]);
  const visibleDocuments=useMemo(()=>{const query=search.trim().toLocaleLowerCase();return documents.filter(d=>(!query||[d.original_filename,d.counterparty_name,d.review_note].some(value=>value?.toLocaleLowerCase().includes(query)))&&(!reviewFilter||(reviewFilter==='not_reviewed'?!d.review_status:reviewFilter==='recoverability'?needsRecoverability(d):d.review_status===reviewFilter))&&(!typeFilter||d.document_type===typeFilter)&&(!treatmentFilter||d.treatment===treatmentFilter)&&(!side||(contributes(d)&&(side==='net'||(side==='output')===(d.document_type==='sale')))))},[documents,search,reviewFilter,typeFilter,treatmentFilter,side]);
  const ar=i18n.language.startsWith('ar');
@@ -97,6 +101,7 @@ export function Vat({canView,canReview,canClose,canReopen,canViewDocuments=false
    <section className="vat-card vat-periods" aria-label={t('vat.period')}>
     <label className="vat-periods__select"><span>{t('vat.period')}</span><select dir="ltr" value={selectedId??''} onChange={e=>{setSelectedId(e.target.value);setSelectedDocument(null)}}>{periods.map(p=><option key={p.id} value={p.id}>{optionLabel(p)}</option>)}</select></label>
     {selected&&<>{rangeLabel(selected)}<span className={`vat-badge vat-badge--${selected.status==='open'?'ok':'closed'}`}>{t(`vat.${selected.status}`)}</span></>}
+    {scope&&<p className="vat-scope-note" role="note" data-testid="vat-scope-note">{vatMatch.kind==='year'?t('vat.scope.year'):vatMatch.kind==='none'?t('vat.scope.none',{month:vatMatch.month.slice(0,7)}):vatMatch.kind==='ambiguous'?t('vat.scope.ambiguous',{month:vatMatch.month.slice(0,7)}):selected&&vatMatch.kind==='match'&&vatMatch.id!==selected.id?t('vat.scope.manual',{month:scope.month?.slice(0,7)}):vatMatch.kind==='match'?t('vat.scope.followed',{month:scope.month?.slice(0,7)}):null}</p>}
     {canClose&&<button className="vat-primary vat-periods__create" onClick={()=>{setActionError(null);setCreating(true)}}>{t('vat.createPeriod')}<svg className="vat-icon" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2v10M2 7h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg></button>}
    </section>
    {selected&&<section className={`vat-card vat-readiness ${selected.status}`} aria-label={t('vat.readinessTitle')}>

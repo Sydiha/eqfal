@@ -14,7 +14,9 @@ export const wave01Ar = {
     "bankAccounts": "الحسابات البنكية لهذه الشركة. لا تتبع الفترة المحددة في الشريط العلوي.",
     "bankSettlements": "التسويات لهذه الشركة. لا تتبع الفترة في الشريط العلوي؛ تعتمد على المستندات والالتزامات المعروضة وعلى مبالغها المستحقة الحالية.",
     "bankCustody": "العهد والسلف لهذه الشركة. لا تتبع الفترة المحددة في الشريط العلوي.",
-    "bankReconciliation": "المطابقة بتاريخ الكشف الذي تحدده في هذه الصفحة. لا تتبع الفترة المحددة في الشريط العلوي."
+    "bankReconciliation": "المطابقة بتاريخ الكشف الذي تحدده في هذه الصفحة. لا تتبع الفترة المحددة في الشريط العلوي.",
+    "fixedAssets": "سجل الأصول تراكمي لهذه الشركة: التكلفة والإهلاك المتراكم والقيمة الدفترية حتى اليوم، ولا تُصفّى بالفترة أو السنة المحددة في الشريط العلوي.",
+    "annualClosing": "تبدأ هذه الصفحة بالسنة المالية المحددة في الشريط العلوي، واختيارك للسنة هنا محلي ولا يغيّر الشريط العلوي. ينطبق على الإقفال السنوي وأوراق الضريبة والزكاة وWHT أدناه."
   },
   "openingBalanceFileImport": {
     "row": "سطر",
@@ -666,7 +668,9 @@ export const wave01En = {
     "bankAccounts": "Bank accounts of this company. Not driven by the header period.",
     "bankSettlements": "Settlements of this company. Not driven by the header period; based on the documents and obligations shown and their current outstanding amounts.",
     "bankCustody": "Custody and advances of this company. Not driven by the header period.",
-    "bankReconciliation": "Reconciliation as of the statement date you set on this page. Not driven by the header period."
+    "bankReconciliation": "Reconciliation as of the statement date you set on this page. Not driven by the header period.",
+    "fixedAssets": "Cumulative asset register of this company: cost, accumulated depreciation and net book value up to today. Not filtered by the header period or fiscal year.",
+    "annualClosing": "This page starts from the header fiscal year; the year you pick here is local and does not change the header. It applies to annual closing, the tax workpaper, Zakat and WHT below."
   },
   "openingBalanceFileImport": {
     "row": "Row",

@@ -7,6 +7,7 @@ import {useActiveCompanyName} from '../context/CompanyContext';
 import {fixedAssetsExport,generatedStamp} from '../export/reportExport';
 import './FixedAssets.css';
 import { formatMoney, normalizeMoneyInput, sumMoney } from '../money-format';
+import { IndependentScopeNote } from './IndependentScopeNote';
 import { localizedAccountName } from './accounting-contracts';
 
 type Category={id:string;name_ar:string;name_en:string;default_useful_life_months:number|null;asset_account_id:string|null;accumulated_depreciation_account_id:string|null;depreciation_expense_account_id:string|null};
@@ -70,7 +71,7 @@ export function FixedAssets({canView,canCreate,canEdit,canCancel,canManagePolicy
   </section>;
  }
  const legacyCategoryToggle=!onOpenCategories;
- return <section className="panel fa-view" aria-labelledby="assets-title" data-workspace-size="operational">
+ return <section className="panel fa-view" aria-labelledby="assets-title" data-workspace-size="operational"><IndependentScopeNote page="fixedAssets"/>
  <header className="fa-header"><div><h2 id="assets-title">{t('assets.title')}</h2><p>{t('assets.description')}</p></div>{canCreate&&<button className="fa-primary" onClick={()=>setForm(v=>!v)}>{documentId?t('assets.capitalise'):t('assets.addManual')}</button>}</header>
  <div className="fa-subbar"><div className="fa-subbar__actions">{canManagePolicy&&<button className="fa-ghost" onClick={()=>legacyCategoryToggle?setCategoryForm(v=>!v):onOpenCategories!()}>{t('assets.categoryAccounting')}</button>}{onOpenPolicy&&canView&&<button type="button" className="fa-link" onClick={onOpenPolicy}>{t('assets.policyGovernance')}</button>}</div>{assets&&<span className="fa-muted">{t('assets.summaryNote',{count:kpis.active})}</span>}</div>
  {error&&<WorkspaceState tone="error">{error}</WorkspaceState>}

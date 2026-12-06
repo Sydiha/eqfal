@@ -22,10 +22,11 @@ L-01 migrate inline bilingual pairs to i18n; L-02 verify the bank-settlement lab
 - Visual check at 1440/390 px with synthetic data not performed.
 - Owner review and merge decision on the Wave 01 PR.
 
-- Wave 02 / B4 (PR pending review): bonuses entitlement-period column + scope notes on Documents/Audit/Historical/Partners/Bonuses. Visual UAT 1440/390 AR/EN, PostgreSQL verification not done.
+- Wave 02 status (main e26ee24): B1 #633, B2 #634, B3 #635, B4 #636, B5 #638 and #637 (flaky-test fixes) are MERGED. Not deployed. B6 = PR open (VAT date-based period match; scope notes on Fixed Assets/Annual Closing), not merged.
+- Outstanding verification (none done yet): visual UAT 1440/390 AR/EN for B1-B6; PostgreSQL verification; monthly P&L cutover-date error shown as generic error; no message for reversed manual journal date range; Accounting.chart-edit-mode stability under load (fix in #637).
 
 ## Next Exact Step
-Owner reviews the PR. No merge by Claude.
+Owner reviews the B6 PR. No merge by Claude.
 
 ## Do Not Repeat
 - Do not redo the 14 migrated components.
