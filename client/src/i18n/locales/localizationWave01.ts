@@ -1,5 +1,13 @@
 // Wave 01 localization: strings migrated from inline label(ar,en)/tx(ar,en) calls. Keys are namespaced by component.
 export const wave01Ar = {
+  "independentScope": {
+    "label": "نطاق البيانات",
+    "documents": "كل مستندات هذه الشركة. لا تتبع الفترة أو السنة المالية المحددة في الشريط العلوي؛ استخدم عوامل التصفية في الصفحة.",
+    "auditLog": "سجل التدقيق لهذه الشركة ضمن عوامل التصفية أدناه. لا يتبع الفترة المحددة في الشريط العلوي.",
+    "historicalRecords": "السجلات التاريخية المسجلة لهذه الشركة. مستقلة عن الفترة المحددة في الشريط العلوي.",
+    "partners": "شركاء هذه الشركة وسجل الملكية الكامل. لا يتبع الفترة المحددة في الشريط العلوي.",
+    "bonuses": "سجل تراكمي بكل مكافآت هذه الشركة. لا يتبع الفترة المحددة في الشريط العلوي."
+  },
   "openingBalanceFileImport": {
     "row": "سطر",
     "theRequestCouldNotBe": "تعذر تنفيذ الطلب.",
@@ -420,6 +428,7 @@ export const wave01Ar = {
     "confirmVoid": "تأكيد الإلغاء"
   },
   "employeeBonusBalances": {
+    "entitlementPeriod": "فترة الاستحقاق",
     "checkTheDueDateEnter": "تحقق من تاريخ الدفع، وأدخل مبلغاً موجباً بصيغة رقمية حتى منزلتين عشريتين، واختر مسار صرف صحيحاً.",
     "thisEntitlementCannotBeScheduled": "لا يمكن الجدولة: يجب أن يكون الاستحقاق معتمداً وبمبلغ موجب.",
     "theAmountExceedsTheApproved": "المبلغ يتجاوز الرصيد المعتمد المتاح. خفّض المبلغ أو راجع الدفعات المجدولة.",
@@ -635,6 +644,14 @@ export const wave01Ar = {
 } as const;
 
 export const wave01En = {
+  "independentScope": {
+    "label": "Data scope",
+    "documents": "All documents of this company. Not filtered by the header period or fiscal year; use the page filters.",
+    "auditLog": "Audit trail of this company, within the filters below. Not filtered by the header period.",
+    "historicalRecords": "Recorded historical records of this company. Independent of the header period.",
+    "partners": "Partners of this company with full ownership history. Not filtered by the header period.",
+    "bonuses": "Cumulative register of all bonuses of this company. Not filtered by the header period."
+  },
   "openingBalanceFileImport": {
     "row": "Row",
     "theRequestCouldNotBe": "The request could not be completed.",
@@ -1055,6 +1072,7 @@ export const wave01En = {
     "confirmVoid": "Confirm void"
   },
   "employeeBonusBalances": {
+    "entitlementPeriod": "Entitlement period",
     "checkTheDueDateEnter": "Check the due date, enter a positive numeric amount with up to two decimal places, and choose a valid payment channel.",
     "thisEntitlementCannotBeScheduled": "This entitlement cannot be scheduled: it must be approved with a positive amount.",
     "theAmountExceedsTheApproved": "The amount exceeds the approved balance available. Reduce it or review the existing installments.",

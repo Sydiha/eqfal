@@ -14,6 +14,7 @@ import {
   WorkspaceToolbar,
 } from './SharedUI';
 import './DocumentsApproved.css';
+import { IndependentScopeNote } from './IndependentScopeNote';
 import { formatMoney } from '../money-format';
 
 type DuplicateMatch={id:string;original_filename:string;status:string;document_date:string|null;reference_number:string|null;match:'file'|'supplier_reference'};
@@ -116,6 +117,7 @@ export function Documents({canCapitalise=false,onCapitalise,canView,canUpload,ca
  const centerState=loading?null:error?null:documents.length===0?<WorkspaceState kind="empty">{t('documents.empty')}</WorkspaceState>:filteredDocuments.length===0?<WorkspaceState kind="no-results" action={<button type="button" onClick={()=>{clearFilters();setBucket('all')}}>{t('documents.discovery.clear')}</button>}>{t('documents.discovery.noResults')}</WorkspaceState>:null;
  return <WorkspacePage size="operational" className="documents-page documents-v21 documents-approved" labelledBy="documents-title">
   <PageHeader className="documents-approved__header" titleId="documents-title" title={t('documents.title')} description={t('documents.description')} action={canUpload&&!contextualEdit?<button className="primary documents-approved__upload" onClick={()=>setUploadOpen(true)}>{t('documents.upload')}</button>:undefined}/>
+  <IndependentScopeNote page="documents"/>
   {hasEntryContext&&<WorkspaceState action={onEntryCancel&&returnLabel?<button onClick={onEntryCancel}>{returnLabel}</button>:undefined}>{entryLabel?`${entryLabel} · `:''}{t('documents.intake.title')}</WorkspaceState>}
   {deleteNotice&&<WorkspaceState>{deleteNotice}</WorkspaceState>}
   {error&&<WorkspaceState tone="error" action={canView?<button onClick={()=>void load(entryDocumentId)}>{t('common.retry')}</button>:undefined}>{error}</WorkspaceState>}

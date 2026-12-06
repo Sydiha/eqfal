@@ -22,6 +22,8 @@ L-01 migrate inline bilingual pairs to i18n; L-02 verify the bank-settlement lab
 - Visual check at 1440/390 px with synthetic data not performed.
 - Owner review and merge decision on the Wave 01 PR.
 
+- Wave 02 / B4 (PR pending review): bonuses entitlement-period column + scope notes on Documents/Audit/Historical/Partners/Bonuses. Visual UAT 1440/390 AR/EN, PostgreSQL verification not done.
+
 ## Next Exact Step
 Owner reviews the PR. No merge by Claude.
 

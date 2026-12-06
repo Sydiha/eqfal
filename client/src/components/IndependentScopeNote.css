@@ -1,0 +1,2 @@
+.independent-scope{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:8px 0 12px;padding:10px 14px;border:1px solid var(--eqfal-border,#e2e8f0);border-radius:12px;background:var(--eqfal-surface-soft,#f8fafc);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+.independent-scope strong{font-weight:600}

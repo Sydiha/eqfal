@@ -1,3 +1,4 @@
+import { IndependentScopeNote } from './IndependentScopeNote';
 import { FormEvent, Fragment, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StatusBadge, WorkspaceState } from './SharedUI';
@@ -89,6 +90,7 @@ export function AuditLog({ canView, onUnauthorized }: { canView: boolean; onUnau
 
   return <section className="panel acc-view" aria-labelledby="audit-log-title">
     <header className="acc-header"><div><h2 id="audit-log-title">{t('auditLog.title')}</h2><p>{t('auditLog.description')}</p></div></header>
+    <IndependentScopeNote page="auditLog" />
     <form className="acc-card acc-form" onSubmit={submit} role="search" aria-label={t('auditLog.search')}>
       <label>{t('auditLog.search')}<input type="search" value={draft.q} maxLength={200} placeholder={t('auditLog.searchPlaceholder')} onChange={(e) => set('q')(e.target.value)} /></label>
       <label>{t('auditLog.action')}<select value={draft.action} onChange={(e) => set('action')(e.target.value)}><option value="">{t('auditLog.allActions')}</option>{facets.actions.map((v) => <option key={v} value={v} title={v}>{auditActionLabel(v, lang)}</option>)}</select></label>
