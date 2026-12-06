@@ -81,7 +81,7 @@ type OperationalSource = {
 type Tab = "accounts" | "journals" | "sources" | "trial" | "ledger" | "financialPosition" | "profitOrLoss" | "changesInEquity" | "cashFlow";
 type AccountTypeFilter = "" | Account["account_type"];
 type AccountStatusFilter = "" | "active" | "inactive";
-type AccountDraft = { code: string; name_ar: string; name_en: string; account_type: Account["account_type"]; parent_account_id: string; is_active: boolean };
+type AccountDraft = { accountId: string; code: string; name_ar: string; name_en: string; account_type: Account["account_type"]; parent_account_id: string; is_active: boolean };
 // Mirrors the server guard: code/parent lock once an account is used; type also locks with children or statement mapping.
 const accountLocks = (a: Account) => {
   const used = a.is_used === true;
@@ -445,7 +445,8 @@ export function Accounting({
     if (isEditingAccount) nameInputRef.current?.focus();
   }, [isEditingAccount]);
   useEffect(() => {
-    setDraft(null);
+    // Drop only a draft that belongs to another account. A late-running passive effect (slow CPU) must never discard a draft just started on the active account.
+    setDraft((current) => (current && current.accountId !== activeAccountId ? null : current));
     setEditError(null);
   }, [activeAccountId]);
   const parentLabel = (a: Account) => {
@@ -561,7 +562,7 @@ export function Accounting({
   };
   const startEdit = (a: Account) => {
     setEditError(null);
-    setDraft({ code: a.code, name_ar: a.name_ar ?? "", name_en: a.name_en ?? "", account_type: a.account_type, parent_account_id: a.parent_account_id ?? "", is_active: a.is_active });
+    setDraft({ accountId: a.id, code: a.code, name_ar: a.name_ar ?? "", name_en: a.name_en ?? "", account_type: a.account_type, parent_account_id: a.parent_account_id ?? "", is_active: a.is_active });
   };
   const cancelEdit = () => {
     setDraft(null);
@@ -1086,7 +1087,7 @@ export function Accounting({
                   {(() => {
                     const locks = accountLocks(activeAccount);
                     const editing = draft !== null && canEditChart;
-                    const d = draft ?? { code: activeAccount.code, name_ar: activeAccount.name_ar ?? "", name_en: activeAccount.name_en ?? "", account_type: activeAccount.account_type, parent_account_id: activeAccount.parent_account_id ?? "", is_active: activeAccount.is_active };
+                    const d = draft ?? { accountId: activeAccount.id, code: activeAccount.code, name_ar: activeAccount.name_ar ?? "", name_en: activeAccount.name_en ?? "", account_type: activeAccount.account_type, parent_account_id: activeAccount.parent_account_id ?? "", is_active: activeAccount.is_active };
                     const set = (patch: Partial<AccountDraft>) => setDraft({ ...d, ...patch });
                     const lockNote = (reasonKey: string) => <small className="ac-approved__hint" role="note">{t(reasonKey)}</small>;
                     // A parent cannot be the account itself or one of its descendants (the server enforces this too).
