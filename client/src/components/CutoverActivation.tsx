@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { CutoverFileImport } from './CutoverFileImport';
+import { useTranslation } from 'react-i18next';
 
 export interface CutoverRange { id: string; from_date: string; to_date: string }
 export interface CutoverAccount { id: string; code: string; name: string; name_ar: string | null; name_en: string | null; is_active: boolean; account_type: string }
@@ -66,6 +67,7 @@ export function parseTrialBalance(text: string, accounts: CutoverAccount[]) {
 export function CutoverActivation({ range, accounts, accountsFailed, call, tx, ar, onDone, onCancel }: {
   range: CutoverRange; accounts: CutoverAccount[]; accountsFailed: boolean; call: Call; tx: (a: string, e: string) => string; ar: boolean; onDone: () => void; onCancel: () => void;
 }) {
+  const { t } = useTranslation();
   const [text, setText] = useState('');
   const [reference, setReference] = useState('');
   const [preparedBy, setPreparedBy] = useState('');
@@ -93,7 +95,7 @@ export function CutoverActivation({ range, accounts, accountsFailed, call, tx, a
   });
   const reset = () => { setPreview(null); setFinalConfirm(false); setError(null); };
   const send = async (path: 'cutover/preview' | 'activate', extra: object) => call(`/api/ledger-source-authority/${range.id}/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body(), ...extra }) });
-  const msg = (code: string) => { const m = CUTOVER_MESSAGES[code]; return m ? tx(m.ar, m.en) : tx('تعذر تنفيذ الطلب.', 'The request could not be completed.'); };
+  const msg = (code: string) => { const m = CUTOVER_MESSAGES[code]; return m ? tx(m.ar, m.en) : t('cutoverActivation.theRequestCouldNotBe'); };
 
   const runPreview = async () => {
     if (inFlight.current) return;
@@ -115,36 +117,36 @@ export function CutoverActivation({ range, accounts, accountsFailed, call, tx, a
   const label = (code: string) => (WARNINGS[code] ? tx(WARNINGS[code]!.ar, WARNINGS[code]!.en) : code);
 
   if (done) return <section className="sa-card ca" role="status" aria-labelledby="ca-done">
-    <h3 id="ca-done">{tx('تم تفعيل القطع', 'Cutover activated')}</h3>
-    <p>{done.replayed ? tx('هذا الطلب نُفّذ سابقاً؛ عُرضت نتيجته المحفوظة.', 'This request was already processed; the stored outcome is shown.') : tx('رُحّل قيد القطع وأصبح الإعداد فعّالاً.', 'The cutover journal was posted and the configuration is now active.')}</p>
-    <p className="sa-muted">{tx('رقم القيد', 'Journal')}: <span className="sa-date">{done.journal_id}</span> · {tx('تاريخ السريان', 'Effective date')}: <span className="sa-date">{range.to_date}</span></p>
-    <div className="sa-actions"><button type="button" className="sa-primary" onClick={onDone}>{tx('إغلاق', 'Close')}</button></div>
+    <h3 id="ca-done">{t('cutoverActivation.cutoverActivated')}</h3>
+    <p>{done.replayed ? t('cutoverActivation.thisRequestWasAlreadyProcessed') : t('cutoverActivation.theCutoverJournalWasPosted')}</p>
+    <p className="sa-muted">{t('cutoverActivation.journal')}: <span className="sa-date">{done.journal_id}</span> · {t('cutoverActivation.effectiveDate')}: <span className="sa-date">{range.to_date}</span></p>
+    <div className="sa-actions"><button type="button" className="sa-primary" onClick={onDone}>{t('cutoverActivation.close')}</button></div>
   </section>;
 
   return <section className="sa-card ca" aria-labelledby="ca-title">
-    <div className="sa-card__head"><h3 id="ca-title">{tx('تفعيل القطع', 'Activate cutover')}</h3><span className="sa-muted sa-date">{range.from_date} → {range.to_date}</span></div>
-    <div className="sa-warning" role="note"><div>{tx('التفعيل يرحّل قيد قطع واحداً بتاريخ القطع ويجعل ما قبله مرجعاً خارجياً فقط، ولا يمكن التراجع عنه. توازن الميزان لا يثبت صحته؛ الإقرارات مسجّلة وليست محقَّقة.', 'Activation posts one cutover journal at the cutover date and makes everything before it external reference only. It cannot be undone. A balanced trial balance does not prove it is correct; acknowledgements are recorded, not verified.')}</div></div>
-    {accountsFailed && <div className="sa-error" role="alert">{tx('تعذر تحميل دليل الحسابات (يلزم صلاحية عرض المحاسبة).', 'The chart of accounts could not be loaded (accounting view permission is required).')}</div>}
+    <div className="sa-card__head"><h3 id="ca-title">{t('cutoverActivation.activateCutover')}</h3><span className="sa-muted sa-date">{range.from_date} → {range.to_date}</span></div>
+    <div className="sa-warning" role="note"><div>{t('cutoverActivation.activationPostsOneCutoverJournal')}</div></div>
+    {accountsFailed && <div className="sa-error" role="alert">{t('cutoverActivation.theChartOfAccountsCould')}</div>}
     {error && <div className="sa-error" role="alert">{error}</div>}
     <div className="sa-fields">
-      <label>{tx('الشركة', 'Company')}<input value={tx('الشركة النشطة', 'Active company')} readOnly /></label>
-      <label>{tx('تاريخ القطع', 'Cutover date')}<input value={range.to_date} readOnly dir="ltr" /></label>
-      <label>{tx('مرجع ميزان المراجعة المعتمد', 'Approved trial balance reference')}<input value={reference} maxLength={200} onChange={(e) => { setReference(e.target.value); reset(); }} /></label>
-      <label>{tx('أعدّه', 'Prepared by')}<input value={preparedBy} maxLength={200} onChange={(e) => { setPreparedBy(e.target.value); reset(); }} /></label>
-      <label>{tx('النظام المصدر لميزان المراجعة', 'Trial balance source system')}<input value={sourceSystem} maxLength={200} onChange={(e) => { setSourceSystem(e.target.value); reset(); }} /></label>
-      <label>{tx('حساب الأرباح المبقاة', 'Retained earnings account')}
-        <select value={reId} onChange={(e) => { setReId(e.target.value); reset(); }}><option value="">{tx('اختر', 'Choose')}</option>{equity.map((a) => <option key={a.id} value={a.id}>{a.code} — {name(a)}</option>)}</select></label>
+      <label>{t('cutoverActivation.company')}<input value={t('cutoverActivation.activeCompany')} readOnly /></label>
+      <label>{t('cutoverActivation.cutoverDate')}<input value={range.to_date} readOnly dir="ltr" /></label>
+      <label>{t('cutoverActivation.approvedTrialBalanceReference')}<input value={reference} maxLength={200} onChange={(e) => { setReference(e.target.value); reset(); }} /></label>
+      <label>{t('cutoverActivation.preparedBy')}<input value={preparedBy} maxLength={200} onChange={(e) => { setPreparedBy(e.target.value); reset(); }} /></label>
+      <label>{t('cutoverActivation.trialBalanceSourceSystem')}<input value={sourceSystem} maxLength={200} onChange={(e) => { setSourceSystem(e.target.value); reset(); }} /></label>
+      <label>{t('cutoverActivation.retainedEarningsAccount')}
+        <select value={reId} onChange={(e) => { setReId(e.target.value); reset(); }}><option value="">{t('cutoverActivation.choose')}</option>{equity.map((a) => <option key={a.id} value={a.id}>{a.code} — {name(a)}</option>)}</select></label>
     </div>
     <CutoverFileImport rangeId={range.id} accounts={accounts} call={call} tx={tx} onApply={(t) => { setText(t); reset(); }} />
-    <label>{tx('ميزان المراجعة (رمز الحساب، مدين، دائن — سطر لكل حساب)', 'Trial balance (account code, debit, credit — one line per account)')}
+    <label>{t('cutoverActivation.trialBalanceAccountCodeDebit')}
       <textarea value={text} dir="ltr" rows={8} placeholder="1010, 5000.00, 0" onChange={(e) => { setText(e.target.value); reset(); }} /></label>
-    {tb.problems.length > 0 && <div className="sa-error" role="alert">{tb.problems.map((p) => `${tx('سطر', 'Row')} ${p.row}: ${p.kind === 'unknown' ? tx('رمز حساب غير معروف', 'unknown account code') : p.kind === 'duplicate' ? tx('حساب مكرر', 'duplicate account') : tx('صيغة غير صالحة', 'invalid format')}`).join(' · ')}</div>}
-    <dl className="ca-totals" aria-label={tx('إجماليات', 'Totals')}>
-      <div><dt>{tx('إجمالي المدين', 'Total debit')}</dt><dd className="sa-date">{tb.totalDebit}</dd></div>
-      <div><dt>{tx('إجمالي الدائن', 'Total credit')}</dt><dd className="sa-date">{tb.totalCredit}</dd></div>
-      <div><dt>{tx('التوازن', 'Balance')}</dt><dd><span className={`sa-badge ${tb.balanced ? 'is-active' : ''}`}>{tb.lines.length === 0 ? tx('لا توجد سطور', 'No lines') : tb.balanced ? tx('متوازن', 'Balanced') : tx('غير متوازن', 'Not balanced')}</span></dd></div>
+    {tb.problems.length > 0 && <div className="sa-error" role="alert">{tb.problems.map((p) => `${t('cutoverActivation.row')} ${p.row}: ${p.kind === 'unknown' ? t('cutoverActivation.unknownAccountCode') : p.kind === 'duplicate' ? t('cutoverActivation.duplicateAccount') : t('cutoverActivation.invalidFormat')}`).join(' · ')}</div>}
+    <dl className="ca-totals" aria-label={t('cutoverActivation.totals')}>
+      <div><dt>{t('cutoverActivation.totalDebit')}</dt><dd className="sa-date">{tb.totalDebit}</dd></div>
+      <div><dt>{t('cutoverActivation.totalCredit')}</dt><dd className="sa-date">{tb.totalCredit}</dd></div>
+      <div><dt>{t('cutoverActivation.balance')}</dt><dd><span className={`sa-badge ${tb.balanced ? 'is-active' : ''}`}>{tb.lines.length === 0 ? t('cutoverActivation.noLines') : tb.balanced ? t('cutoverActivation.balanced') : t('cutoverActivation.notBalanced')}</span></dd></div>
     </dl>
-    <fieldset className="ca-acks"><legend>{tx('إقرارات المحاسب (الخمسة إلزامية)', 'Accountant acknowledgements (all five required)')}</legend>
+    <fieldset className="ca-acks"><legend>{t('cutoverActivation.accountantAcknowledgementsAllFiveRequired')}</legend>
       {([
         ['retained_earnings', 'أُقرّ بأن رصيد الأرباح المبقاة صحيح.', 'I acknowledge the retained earnings balance is correct.'],
         ['current_year_pnl', 'أُقرّ بأن أرباح/خسائر السنة حتى تاريخ القطع صحيحة ومشمولة.', 'I acknowledge the year-to-date profit or loss is correct and included.'],
@@ -153,29 +155,29 @@ export function CutoverActivation({ range, accounts, accountsFailed, call, tx, a
         ['pre_closing_trial_balance', 'أُقرّ بأن الميزان قبل الإقفال: حسابات الإيرادات والمصروفات تحمل أرصدة من بداية السنة حتى تاريخ القطع، والأرباح المبقاة هي رصيد بداية السنة. هذا إقرار مسجّل وليس تحققاً.', 'I acknowledge this is a pre-closing trial balance: revenue and expense accounts carry year-start to cutover-date balances, and retained earnings is the year-start balance. This is recorded, not verified.'],
       ] as const).map(([k, a, e]) => <label key={k} className="sa-check"><input type="checkbox" checked={acks[k]} onChange={(ev) => { setAcks({ ...acks, [k]: ev.target.checked }); reset(); }} /><span>{tx(a, e)}</span></label>)}
     </fieldset>
-    {cashAccounts.length > 0 && <fieldset className="ca-acks"><legend>{tx('تأكيد تصنيف النقد/البنك', 'Cash / bank classification confirmation')}</legend>
+    {cashAccounts.length > 0 && <fieldset className="ca-acks"><legend>{t('cutoverActivation.cashBankClassificationConfirmation')}</legend>
       <p className="sa-muted">{msg('CUTOVER_CASH_CLASSIFICATION_UNCONFIRMED')}</p>
       {cashAccounts.map((a) => <label key={a.id} className="sa-check"><input type="checkbox" checked={cashIds.includes(a.id)} onChange={(ev) => { setCashIds(ev.target.checked ? [...cashIds, a.id] : cashIds.filter((x) => x !== a.id)); reset(); }} />
-        <span>{tx(`أؤكد أن الحساب ${a.code} — ${a.name} غير نقدي فعلاً.`, `I confirm account ${a.code} — ${a.name} is really non-cash.`)}</span></label>)}
+        <span>{t('cutoverActivation.iConfirmAccountCodeName', { code: a.code, name: a.name })}</span></label>)}
     </fieldset>}
-    <div className="sa-actions"><button type="button" className="sa-ghost" onClick={onCancel} disabled={busy}>{tx('رجوع', 'Back')}</button>
-      <button type="button" className="sa-primary" disabled={busy || !inputsReady} onClick={() => void runPreview()}>{busy && !preview ? tx('جارٍ الفحص…', 'Checking…') : tx('فحص ومراجعة', 'Check and review')}</button></div>
-    {preview && <section className="ca-review" aria-label={tx('مراجعة قبل التفعيل', 'Review before activation')}>
-      <h4>{tx('مراجعة قبل التفعيل', 'Review before activation')}</h4>
-      {preview.blockers.length > 0 && <ul className="sa-error" role="alert">{preview.blockers.map((b) => <li key={b.code}>{VAT_CODES.test(b.code) ? `${tx('ضريبة القيمة المضافة', 'VAT')}: ` : ''}{msg(b.code)} <span className="sa-muted">({b.code})</span></li>)}</ul>}
+    <div className="sa-actions"><button type="button" className="sa-ghost" onClick={onCancel} disabled={busy}>{t('cutoverActivation.back')}</button>
+      <button type="button" className="sa-primary" disabled={busy || !inputsReady} onClick={() => void runPreview()}>{busy && !preview ? t('cutoverActivation.checking') : t('cutoverActivation.checkAndReview')}</button></div>
+    {preview && <section className="ca-review" aria-label={t('cutoverActivation.reviewBeforeActivation')}>
+      <h4>{t('cutoverActivation.reviewBeforeActivation')}</h4>
+      {preview.blockers.length > 0 && <ul className="sa-error" role="alert">{preview.blockers.map((b) => <li key={b.code}>{VAT_CODES.test(b.code) ? `${t('cutoverActivation.vat')}: ` : ''}{msg(b.code)} <span className="sa-muted">({b.code})</span></li>)}</ul>}
       {preview.summary && <>
         <dl className="ca-totals">
-          <div><dt>{tx('عدد الحسابات', 'Accounts')}</dt><dd>{preview.summary.line_count}</dd></div>
-          <div><dt>{tx('الرصيد النقدي', 'Cash balance')}</dt><dd className="sa-date">{preview.summary.cash_balance}</dd></div>
-          <div><dt>{tx('الربح/الخسارة حتى التاريخ', 'Profit/loss to date')}</dt><dd className="sa-date">{preview.summary.profit_or_loss_to_date}</dd></div>
-          <div><dt>{tx('الأرباح المبقاة', 'Retained earnings')}</dt><dd className="sa-date">{preview.summary.retained_earnings_balance}</dd></div>
+          <div><dt>{t('cutoverActivation.accounts')}</dt><dd>{preview.summary.line_count}</dd></div>
+          <div><dt>{t('cutoverActivation.cashBalance')}</dt><dd className="sa-date">{preview.summary.cash_balance}</dd></div>
+          <div><dt>{t('cutoverActivation.profitLossToDate')}</dt><dd className="sa-date">{preview.summary.profit_or_loss_to_date}</dd></div>
+          <div><dt>{t('cutoverActivation.retainedEarnings')}</dt><dd className="sa-date">{preview.summary.retained_earnings_balance}</dd></div>
         </dl>
-        <p className="sa-muted">{tx('الأثر: يبدأ الترحيل داخل إقفال في اليوم التالي لتاريخ القطع؛ الفترة السابقة مرجع خارجي فقط. فحص ملف الضريبة والفترات تم على الخادم، وأي مانع يظهر أعلاه.', 'Effect: EQFAL posting starts the day after the cutover date; the earlier period is external reference only. The VAT profile and period checks run on the server and any blocker shows above.')}</p>
+        <p className="sa-muted">{t('cutoverActivation.effectEqfalPostingStartsThe')}</p>
         {preview.summary.warnings.length > 0 && <ul className="sa-warning">{preview.summary.warnings.map((w) => <li key={w.code}>{label(w.code)}</li>)}</ul>}
       </>}
       {preview.valid && <><label className="sa-check"><input type="checkbox" checked={finalConfirm} onChange={(e) => setFinalConfirm(e.target.checked)} />
-        <span>{tx('أؤكد التفعيل النهائي وأفهم أنه لا يمكن التراجع عنه.', 'I give final confirmation to activate and understand it cannot be undone.')}</span></label>
-        <div className="sa-actions"><button type="button" className="sa-dark" disabled={busy || !finalConfirm} onClick={() => void activate()}>{busy ? tx('جارٍ التفعيل…', 'Activating…') : tx('تفعيل القطع', 'Activate cutover')}</button></div></>}
+        <span>{t('cutoverActivation.iGiveFinalConfirmationTo')}</span></label>
+        <div className="sa-actions"><button type="button" className="sa-dark" disabled={busy || !finalConfirm} onClick={() => void activate()}>{busy ? t('cutoverActivation.activating') : t('cutoverActivation.activateCutover')}</button></div></>}
     </section>}
   </section>;
 }

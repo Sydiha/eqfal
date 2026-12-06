@@ -18,6 +18,7 @@ const MESSAGES: Record<string, { ar: string; en: string }> = {
 };
 
 export function SourceAuthority({ canManage, canActivate = false, canManageSupplements = false, canApproveSupplements = false, onUnauthorized }: { canManage: boolean; canActivate?: boolean; canManageSupplements?: boolean; canApproveSupplements?: boolean; onUnauthorized: () => void }) {
+  const { t } = useTranslation();
   const { i18n } = useTranslation();
   const ar = i18n.language === 'ar';
   const tx = (a: string, e: string) => (ar ? a : e);
@@ -52,7 +53,7 @@ export function SourceAuthority({ canManage, canActivate = false, canManageSuppl
   const show = (reasonValue: unknown) => {
     const code = (reasonValue as { code?: string } | null)?.code ?? 'UNKNOWN';
     const known = MESSAGES[code] ?? CUTOVER_MESSAGES[code];
-    setError(known ? tx(known.ar, known.en) : tx('تعذر تنفيذ الطلب.', 'The request could not be completed.'));
+    setError(known ? tx(known.ar, known.en) : t('sourceAuthority.theRequestCouldNotBe'));
   };
 
   const load = useCallback(async () => {
@@ -88,67 +89,67 @@ export function SourceAuthority({ canManage, canActivate = false, canManageSuppl
     try { setAccounts(((await call('/api/accounts')).accounts as CutoverAccount[]) ?? []); } catch { setAccounts([]); setAccountsFailed(true); }
     setActivating(id);
   };
-  const statusLabel = (r: Range) => r.status === 'draft' ? tx('إعداد مسجّل، غير جاهز مالياً', 'Recorded, not financially ready') : r.status === 'active' ? tx('فعّال', 'Active') : tx('ملغى', 'Voided');
+  const statusLabel = (r: Range) => r.status === 'draft' ? t('sourceAuthority.recordedNotFinanciallyReady') : r.status === 'active' ? t('sourceAuthority.active') : t('sourceAuthority.voided');
 
   const CheckIcon = () => <svg className="sa-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
   const InfoIcon = () => <svg className="sa-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M8 7.2v3.6M8 5.2v.1" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>;
   const pathCard = (key: 'opening' | 'cutover', title: string, text: string) => <div className={`sa-path${path === key ? ' is-selected' : ''}`}>
     <div className="sa-path__body"><h3>{title}{path === key && <span className="sa-path__mark"><CheckIcon /></span>}</h3><p>{text}</p></div>
-    <button type="button" className="sa-ghost" aria-pressed={path === key} onClick={() => setPath(key)}>{tx('عرض', 'Select')}</button>
+    <button type="button" className="sa-ghost" aria-pressed={path === key} onClick={() => setPath(key)}>{t('sourceAuthority.select')}</button>
   </div>;
 
   return <section className="panel source-authority" aria-labelledby="sa-title" dir={ar ? 'rtl' : 'ltr'}>
-    <header className="sa-header"><h2 id="sa-title">{tx('سلطة مصدر الدفاتر', 'Ledger Source Authority')}</h2>
-      <p>{tx('اختر كيف تبدأ الدفاتر داخل إقفال لكل سنة مالية. المساران يستبعد أحدهما الآخر.', 'Choose how the books start inside EQFAL for each fiscal year. The two paths exclude each other.')}</p></header>
+    <header className="sa-header"><h2 id="sa-title">{t('sourceAuthority.ledgerSourceAuthority')}</h2>
+      <p>{t('sourceAuthority.chooseHowTheBooksStart')}</p></header>
     <div className="sa-paths">
-      {pathCard('opening', tx('1) أرصدة افتتاحية في أول السنة', '1) Opening balances at year start'), tx('تُدخل أرصدة أول السنة المالية ثم تُرحَّل بقية الحركات داخل إقفال. لا يلزم إعداد هنا؛ استخدم شاشة الأرصدة الافتتاحية.', 'Enter the balances at the start of the fiscal year, then post all transactions in EQFAL. No setup is needed here; use the Opening Balances screen.'))}
-      {pathCard('cutover', tx('2) قطع في منتصف السنة', '2) Mid-year cutover'), tx('تبقى الفترة السابقة لتاريخ القطع مرجعاً خارجياً فقط، وتبدأ ترحيلات إقفال بعده بميزان مراجعة معتمد.', 'Activity up to the cutover date stays external reference only; EQFAL postings begin after it, from an approved trial balance.'))}
+      {pathCard('opening', t('sourceAuthority.1OpeningBalancesAtYear'), t('sourceAuthority.enterTheBalancesAtThe'))}
+      {pathCard('cutover', t('sourceAuthority.2MidYearCutover'), t('sourceAuthority.activityUpToTheCutover'))}
     </div>
     {error && <div className="sa-error" role="alert">{error}</div>}
-    {loadFailed && <div className="sa-error" role="alert">{tx('تعذر تحميل الإعدادات.', 'The configurations could not be loaded.')}</div>}
+    {loadFailed && <div className="sa-error" role="alert">{t('sourceAuthority.theConfigurationsCouldNotBe')}</div>}
     {activating && (() => { const r = ranges.find((x) => x.id === activating); return r ? <CutoverActivation range={r} accounts={accounts} accountsFailed={accountsFailed} call={call} tx={tx} ar={ar} onCancel={() => setActivating(null)} onDone={() => { setActivating(null); void load(); }} /> : null; })()}
     {path === 'cutover' && <section className="sa-card" aria-labelledby="sa-form-title">
-      <div className="sa-card__head"><h3 id="sa-form-title">{tx('إعداد القطع في منتصف السنة', 'Mid-year cutover setup')}</h3></div>
-      <div className="sa-warning" role="note"><InfoIcon /><div>{tx('تنبيه: حفظ هذا الإعداد تسجيل لنيّة القطع فقط. لا يغيّر أي ترحيل أو تقرير أو إقفال أو ضريبة، ولا يعني أن القطع جاهز مالياً. يتم التفعيل لاحقاً من زر «تفعيل» في السجل أدناه عبر مسار إرشادي، لمن يملك الصلاحية.', 'Note: saving this only records the intent to cut over. It changes no posting, report, close or VAT, and does not mean the cutover is financially ready. Activation is done later with the Activate button in the register below, through a guided workflow, by users who hold the permission.')}</div></div>
+      <div className="sa-card__head"><h3 id="sa-form-title">{t('sourceAuthority.midYearCutoverSetup')}</h3></div>
+      <div className="sa-warning" role="note"><InfoIcon /><div>{t('sourceAuthority.noteSavingThisOnlyRecords')}</div></div>
       {canManage ? <form onSubmit={submit} className="sa-form">
         <div className="sa-fields">
-          <label>{tx('السنة المالية', 'Fiscal year')}
+          <label>{t('sourceAuthority.fiscalYear')}
             <select value={yearId} onChange={(e) => setYearId(e.target.value)} required>
-              <option value="">{tx('اختر', 'Choose')}</option>
+              <option value="">{t('sourceAuthority.choose')}</option>
               {years.map((y) => <option key={y.id} value={y.id}>{y.name} ({y.start_date} → {y.end_date})</option>)}
             </select></label>
-          <label>{tx('آخر يوم تُحفظ دفاتره خارج إقفال (تاريخ القطع)', 'Last day whose books stay outside EQFAL (cutover date)')}
+          <label>{t('sourceAuthority.lastDayWhoseBooksStay')}
             <input type="date" value={cutover} min={year?.start_date} max={year?.end_date} onChange={(e) => setCutover(e.target.value)} required /></label>
         </div>
-        <label>{tx('السبب (إلزامي)', 'Reason (required)')}
+        <label>{t('sourceAuthority.reasonRequired')}
           <textarea value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} required /></label>
         <label className="sa-check"><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
-          <span>{tx('أؤكد أنني أفهم أن هذا إعداد مسجّل فقط وغير جاهز مالياً.', 'I confirm I understand this is a recorded configuration only and is not financially ready.')}</span></label>
-        <div className="sa-actions"><button type="submit" className="sa-primary" disabled={busy || !confirm || !year || !cutover || !reason.trim()}>{busy ? tx('جارٍ الحفظ…', 'Saving…') : tx('حفظ الإعداد', 'Save configuration')}</button></div>
-      </form> : <p className="sa-muted">{tx('لا تملك صلاحية إدارة سلطة المصدر.', 'You do not have permission to manage source authority.')}</p>}
+          <span>{t('sourceAuthority.iConfirmIUnderstandThis')}</span></label>
+        <div className="sa-actions"><button type="submit" className="sa-primary" disabled={busy || !confirm || !year || !cutover || !reason.trim()}>{busy ? t('sourceAuthority.saving') : t('sourceAuthority.saveConfiguration')}</button></div>
+      </form> : <p className="sa-muted">{t('sourceAuthority.youDoNotHavePermission')}</p>}
     </section>}
     <section className="sa-card" aria-labelledby="sa-register-title">
-      <div className="sa-card__head"><h3 id="sa-register-title">{tx('الإعدادات المسجّلة', 'Recorded configurations')}</h3>{!loading && ranges.length > 0 && <span className="sa-muted">{ranges.length}</span>}</div>
-      {loading ? <p role="status" className="sa-state">{tx('جارٍ التحميل…', 'Loading…')}</p> : ranges.length === 0 ? <p className="sa-state">{tx('لا توجد إعدادات.', 'No configurations.')}</p> :
-        <div className="sa-table"><table><thead><tr><th>{tx('من', 'From')}</th><th>{tx('إلى', 'To')}</th><th>{tx('الحالة', 'Status')}</th><th>{tx('السبب', 'Reason')}</th><th /></tr></thead>
+      <div className="sa-card__head"><h3 id="sa-register-title">{t('sourceAuthority.recordedConfigurations')}</h3>{!loading && ranges.length > 0 && <span className="sa-muted">{ranges.length}</span>}</div>
+      {loading ? <p role="status" className="sa-state">{t('sourceAuthority.loading')}</p> : ranges.length === 0 ? <p className="sa-state">{t('sourceAuthority.noConfigurations')}</p> :
+        <div className="sa-table"><table><thead><tr><th>{t('sourceAuthority.from')}</th><th>{t('sourceAuthority.to')}</th><th>{t('sourceAuthority.status')}</th><th>{t('sourceAuthority.reason')}</th><th /></tr></thead>
           <tbody>{ranges.map((r) => <tr key={r.id}><td><bdi dir="ltr">{r.from_date}</bdi></td><td><bdi dir="ltr">{r.to_date}</bdi></td>
             <td><span className={`sa-badge is-${r.status}`}>{statusLabel(r)}</span></td><td className="sa-reason">{r.status === 'voided' ? r.void_reason : r.reason}</td>
-            <td>{canActivate && r.status === 'draft' && <button type="button" className="sa-primary" onClick={() => void openActivation(r.id)}>{tx('تفعيل', 'Activate')}</button>} {canManage && r.status === 'draft' && <button type="button" className="sa-ghost" onClick={() => { setVoiding(r.id); setError(null); }}>{tx('إلغاء', 'Void')}</button>}{r.status === 'active' && <button type="button" className="sa-ghost" aria-expanded={detail === r.id} onClick={() => setDetail(detail === r.id ? null : r.id)}>{tx('تفاصيل', 'Details')}</button>}</td></tr>)}</tbody></table></div>}
+            <td>{canActivate && r.status === 'draft' && <button type="button" className="sa-primary" onClick={() => void openActivation(r.id)}>{t('sourceAuthority.activate')}</button>} {canManage && r.status === 'draft' && <button type="button" className="sa-ghost" onClick={() => { setVoiding(r.id); setError(null); }}>{t('sourceAuthority.void')}</button>}{r.status === 'active' && <button type="button" className="sa-ghost" aria-expanded={detail === r.id} onClick={() => setDetail(detail === r.id ? null : r.id)}>{t('sourceAuthority.details')}</button>}</td></tr>)}</tbody></table></div>}
       {detail && (() => { const r = ranges.find((x) => x.id === detail); if (!r) return null; const a = r.acknowledgements ?? {};
-        return <dl className="ca-totals ca-audit" aria-label={tx('تفاصيل التفعيل (للقراءة فقط)', 'Activation details (read-only)')}>
-          <div><dt>{tx('تاريخ السريان', 'Effective date')}</dt><dd className="sa-date">{r.to_date}</dd></div>
-          <div><dt>{tx('قيد القطع', 'Cutover journal')}</dt><dd className="sa-date">{r.cutover_journal_id ?? '—'}</dd></div>
-          <div><dt>{tx('وقت التفعيل', 'Activated at')}</dt><dd className="sa-date">{r.activated_at ?? '—'}</dd></div>
-          <div><dt>{tx('مرجع الميزان', 'Trial balance reference')}</dt><dd>{r.tb_reference ?? '—'}</dd></div>
-          <div><dt>{tx('أعدّه', 'Prepared by')}</dt><dd>{r.tb_prepared_by ?? '—'}</dd></div>
-          <div><dt>{tx('الإقرارات', 'Acknowledgements')}</dt><dd>{Object.keys(a).length ? Object.keys(a).filter((k) => a[k]).length + '/' + Object.keys(a).length : '—'}</dd></div>
+        return <dl className="ca-totals ca-audit" aria-label={t('sourceAuthority.activationDetailsReadOnly')}>
+          <div><dt>{t('sourceAuthority.effectiveDate')}</dt><dd className="sa-date">{r.to_date}</dd></div>
+          <div><dt>{t('sourceAuthority.cutoverJournal')}</dt><dd className="sa-date">{r.cutover_journal_id ?? '—'}</dd></div>
+          <div><dt>{t('sourceAuthority.activatedAt')}</dt><dd className="sa-date">{r.activated_at ?? '—'}</dd></div>
+          <div><dt>{t('sourceAuthority.trialBalanceReference')}</dt><dd>{r.tb_reference ?? '—'}</dd></div>
+          <div><dt>{t('sourceAuthority.preparedBy')}</dt><dd>{r.tb_prepared_by ?? '—'}</dd></div>
+          <div><dt>{t('sourceAuthority.acknowledgements')}</dt><dd>{Object.keys(a).length ? Object.keys(a).filter((k) => a[k]).length + '/' + Object.keys(a).length : '—'}</dd></div>
         </dl>; })()}
       {detail && ranges.find((x) => x.id === detail)?.status === 'active' && <CutoverSupplements key={detail} rangeId={detail} call={call} tx={tx} canManage={canManageSupplements} canApprove={canApproveSupplements} />}
       {voiding && <form onSubmit={submitVoid} className="sa-form sa-void">
-        <label>{tx('سبب الإلغاء (إلزامي)', 'Void reason (required)')}<textarea value={voidReason} maxLength={500} onChange={(e) => setVoidReason(e.target.value)} required /></label>
-        <label className="sa-check"><input type="checkbox" checked={voidConfirm} onChange={(e) => setVoidConfirm(e.target.checked)} /><span>{tx('أؤكد إلغاء هذا الإعداد. يبقى في السجل ولا يُحذف.', 'I confirm voiding this configuration. It stays in the history and is not deleted.')}</span></label>
-        <div className="sa-actions"><button type="button" className="sa-ghost" onClick={() => setVoiding(null)}>{tx('رجوع', 'Back')}</button>
-          <button type="submit" className="sa-dark" disabled={busy || !voidConfirm || !voidReason.trim()}>{busy ? tx('جارٍ الإلغاء…', 'Voiding…') : tx('تأكيد الإلغاء', 'Confirm void')}</button></div>
+        <label>{t('sourceAuthority.voidReasonRequired')}<textarea value={voidReason} maxLength={500} onChange={(e) => setVoidReason(e.target.value)} required /></label>
+        <label className="sa-check"><input type="checkbox" checked={voidConfirm} onChange={(e) => setVoidConfirm(e.target.checked)} /><span>{t('sourceAuthority.iConfirmVoidingThisConfiguration')}</span></label>
+        <div className="sa-actions"><button type="button" className="sa-ghost" onClick={() => setVoiding(null)}>{t('sourceAuthority.back')}</button>
+          <button type="submit" className="sa-dark" disabled={busy || !voidConfirm || !voidReason.trim()}>{busy ? t('sourceAuthority.voiding') : t('sourceAuthority.confirmVoid')}</button></div>
       </form>}
     </section>
   </section>;

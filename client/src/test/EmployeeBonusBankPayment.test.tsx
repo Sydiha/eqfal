@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import i18n from '../i18n';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { EmployeeBonusBankPayment } from '../components/EmployeeBonusBankPayment';
+
+beforeEach(async () => { await i18n.changeLanguage('ar'); });
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -13,7 +16,7 @@ it('uses the existing settlement API and retains the same request key after a fa
     .mockResolvedValueOnce(new Response('{}', { status: 200 }));
   vi.stubGlobal('fetch', fetch);
   const onSaved = vi.fn();
-  render(<EmployeeBonusBankPayment liabilityLine="liability" arabic onSaved={onSaved} onUnauthorized={vi.fn()} />);
+  render(<EmployeeBonusBankPayment liabilityLine="liability" onSaved={onSaved} onUnauthorized={vi.fn()} />);
   fireEvent.click(screen.getByText('تسوية بنكية مباشرة'));
   fireEvent.click(screen.getByRole('button', { name: 'تحميل الحركات المتاحة' }));
   fireEvent.change(await screen.findByLabelText('حركة البنك'), { target: { value: 'bank' } });

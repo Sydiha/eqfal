@@ -62,7 +62,7 @@ export function ZakatWorksheet(p: ZakatWorksheetProps) {
   const [endReasonError, setEndReasonError] = useState(false);
 
   const money = (cents: string) => formatMinorUnits(cents);
-  const pct = (bps4: string) => (Number(bps4) / 10000).toLocaleString(ar ? 'ar-SA' : 'en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  const pct = (bps4: string) => (Number(bps4) / 10000).toLocaleString(ar ? 'ar-SA-u-nu-latn' : 'en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
   const blockerLabel = (code: string) => t(`zakatWorksheet.blockers.${code}`, { defaultValue: t('zakatWorksheet.previewRequirements.unknown') });
 
   const load = useCallback(async () => {

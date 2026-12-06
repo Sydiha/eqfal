@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { CutoverAccount } from './CutoverActivation';
+import { useTranslation } from 'react-i18next';
 
 type Call = (url: string, init?: RequestInit) => Promise<Record<string, unknown>>;
 type Mapping = { header_row: number; code: number; name?: number; debit?: number; credit?: number; balance?: number; currency?: number };
@@ -43,6 +44,7 @@ export const ROLES: Array<[keyof Omit<Mapping, 'header_row'>, string, string]> =
 export function CutoverFileImport({ rangeId, accounts, call, tx, onApply }: {
   rangeId: string; accounts: CutoverAccount[]; call: Call; tx: (a: string, e: string) => string; onApply: (text: string) => void;
 }) {
+  const { t } = useTranslation();
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<Parsed | NeedsMapping | null>(null);
   const [pick, setPick] = useState<Record<number, string>>({});
@@ -61,7 +63,7 @@ export function CutoverFileImport({ rangeId, accounts, call, tx, onApply }: {
         'content-type': f.type || (f.name.toLowerCase().endsWith('.csv') ? 'text/csv' : 'application/octet-stream'), 'x-file-name': encodeURIComponent(f.name),
         ...(mapping ? { 'x-tb-mapping': encodeURIComponent(JSON.stringify(mapping)) } : {}) } });
       setResult(r as unknown as Parsed | NeedsMapping);
-    } catch (e) { setResult(null); { const c = (e as { code?: string }).code ?? ''; setError(TB_MESSAGES[c] ? m(c) : tx('تعذر تنفيذ الطلب.', 'The request could not be completed.')); }; }
+    } catch (e) { setResult(null); { const c = (e as { code?: string }).code ?? ''; setError(TB_MESSAGES[c] ? m(c) : t('cutoverFileImport.theRequestCouldNotBe')); }; }
     finally { setBusy(false); }
   };
 
@@ -89,37 +91,37 @@ export function CutoverFileImport({ rangeId, accounts, call, tx, onApply }: {
   const mapReady = draftMap['code'] !== undefined && (signed ? draftMap['debit'] === undefined && draftMap['credit'] === undefined : draftMap['debit'] !== undefined && draftMap['credit'] !== undefined);
   const colSelect = (k: string, ar: string, en: string) => <label key={k}>{tx(ar, en)}
     <select value={draftMap[k] ?? ''} onChange={(e) => setDraftMap({ ...draftMap, [k]: e.target.value === '' ? undefined : Number(e.target.value) })}>
-      <option value="">{tx('— لا شيء —', '— none —')}</option>{needs!.headers.map((h, i) => <option key={i} value={i}>{h || `#${i + 1}`}</option>)}</select></label>;
+      <option value="">{t('cutoverFileImport.none')}</option>{needs!.headers.map((h, i) => <option key={i} value={i}>{h || `#${i + 1}`}</option>)}</select></label>;
 
-  return <fieldset className="ca-acks ca-file" aria-label={tx('استيراد ميزان المراجعة من ملف', 'Import trial balance from file')}>
-    <legend>{tx('استيراد من ملف CSV / XLSX (اختياري)', 'Import from CSV / XLSX file (optional)')}</legend>
-    <p className="sa-muted">{tx('يملأ الملف حقل ميزان المراجعة أدناه فقط، ولا يرحّل أي قيد. تبقى المراجعة والتفعيل كما هما. تُقبل العملة الوظيفية فقط؛ الصيغ ممنوعة.', 'The file only fills the trial balance field below and posts nothing. Review and activation are unchanged. Only the functional currency is accepted; formulas are not allowed.')}</p>
-    <input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} aria-label={tx('ملف ميزان المراجعة', 'Trial balance file')}
+  return <fieldset className="ca-acks ca-file" aria-label={t('cutoverFileImport.importTrialBalanceFromFile')}>
+    <legend>{t('cutoverFileImport.importFromCsvXlsxFile')}</legend>
+    <p className="sa-muted">{t('cutoverFileImport.theFileOnlyFillsThe')}</p>
+    <input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} aria-label={t('cutoverFileImport.trialBalanceFile')}
       onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); setResult(null); setError(null); setApplied(false); setDraftMap({}); if (f) void upload(f); }} />
-    {busy && <p role="status">{tx('جارٍ قراءة الملف…', 'Reading file…')}</p>}
+    {busy && <p role="status">{t('cutoverFileImport.readingFile')}</p>}
     {error && <div className="sa-error" role="alert">{error}</div>}
     {needs && <div className="ca-file-map">
       <div className="sa-warning" role="note">{needs.issues.map((i) => m(i.code)).join(' ')}</div>
       <div className="sa-fields">{ROLES.map(([k, ar, en]) => colSelect(k, ar, en))}</div>
       <div className="sa-actions"><button type="button" className="sa-primary" disabled={busy || !mapReady || !file}
-        onClick={() => file && void upload(file, { header_row: needs.header_row, code: draftMap['code']!, ...(draftMap['name'] !== undefined ? { name: draftMap['name'] } : {}), ...(draftMap['debit'] !== undefined ? { debit: draftMap['debit'] } : {}), ...(draftMap['credit'] !== undefined ? { credit: draftMap['credit'] } : {}), ...(draftMap['balance'] !== undefined ? { balance: draftMap['balance'] } : {}), ...(draftMap['currency'] !== undefined ? { currency: draftMap['currency'] } : {}) })}>{tx('تطبيق الأعمدة', 'Apply columns')}</button></div>
+        onClick={() => file && void upload(file, { header_row: needs.header_row, code: draftMap['code']!, ...(draftMap['name'] !== undefined ? { name: draftMap['name'] } : {}), ...(draftMap['debit'] !== undefined ? { debit: draftMap['debit'] } : {}), ...(draftMap['credit'] !== undefined ? { credit: draftMap['credit'] } : {}), ...(draftMap['balance'] !== undefined ? { balance: draftMap['balance'] } : {}), ...(draftMap['currency'] !== undefined ? { currency: draftMap['currency'] } : {}) })}>{t('cutoverFileImport.applyColumns')}</button></div>
     </div>}
     {parsed && review && <div className="ca-file-review">
-      {review.blocking.length > 0 && <ul className="sa-error" role="alert">{review.blocking.map((e, i) => <li key={i}>{e.row ? `${tx('سطر', 'Row')} ${e.row}: ` : ''}{m(e.code)}{e.detail ? ` (${e.detail})` : ''}</li>)}</ul>}
-      {parsed.warnings.length > 0 && <ul className="sa-warning">{parsed.warnings.map((w, i) => <li key={i}>{w.row ? `${tx('سطر', 'Row')} ${w.row}: ` : ''}{m(w.code)}</li>)}</ul>}
-      <div className="sa-table ca-table-wrap"><table><thead><tr><th className="sa-num">{tx('سطر', 'Row')}</th><th>{tx('الرمز', 'Code')}</th><th>{tx('الاسم في الملف', 'Name in file')}</th><th className="sa-num">{tx('مدين', 'Debit')}</th><th className="sa-num">{tx('دائن', 'Credit')}</th><th>{tx('الحساب المربوط', 'Mapped account')}</th></tr></thead>
+      {review.blocking.length > 0 && <ul className="sa-error" role="alert">{review.blocking.map((e, i) => <li key={i}>{e.row ? `${t('cutoverFileImport.row')} ${e.row}: ` : ''}{m(e.code)}{e.detail ? ` (${e.detail})` : ''}</li>)}</ul>}
+      {parsed.warnings.length > 0 && <ul className="sa-warning">{parsed.warnings.map((w, i) => <li key={i}>{w.row ? `${t('cutoverFileImport.row')} ${w.row}: ` : ''}{m(w.code)}</li>)}</ul>}
+      <div className="sa-table ca-table-wrap"><table><thead><tr><th className="sa-num">{t('cutoverFileImport.row')}</th><th>{t('cutoverFileImport.code')}</th><th>{t('cutoverFileImport.nameInFile')}</th><th className="sa-num">{t('cutoverFileImport.debit')}</th><th className="sa-num">{t('cutoverFileImport.credit')}</th><th>{t('cutoverFileImport.mappedAccount')}</th></tr></thead>
         <tbody>{review.rows.map(({ l, a, dup, blocked }) => <tr key={l.row}>
           <td className="sa-num"><bdi dir="ltr">{l.row}</bdi></td><td><bdi dir="ltr">{l.code}</bdi></td><td>{l.name ?? '—'}</td><td className="sa-num"><bdi dir="ltr">{l.debit}</bdi></td><td className="sa-num"><bdi dir="ltr">{l.credit}</bdi></td>
           <td>{l.status === 'ok' ? <span>{a ? `${a.code} — ${tx(a.name_ar ?? a.name, a.name_en ?? a.name)}` : '—'}</span>
             : blocked ? <span className="sa-error">{m(`TB_ACCOUNT_${l.status.toUpperCase()}`)}</span>
-            : <label>{a ? <span className="sa-badge is-active" role="status">{tx('تمت المطابقة يدوياً', 'Manually mapped')}</span> : <span className="sa-error">{m(`TB_ACCOUNT_${l.status.toUpperCase()}`)} </span>}
-              <select aria-label={`${tx('اختر حساباً للسطر', 'Choose an account for row')} ${l.row}`} value={pick[l.row] ?? ''} onChange={(e) => setPick({ ...pick, [l.row]: e.target.value })}>
-                <option value="">{tx('اختر حساباً', 'Choose an account')}</option>{active.map((x) => <option key={x.id} value={x.id}>{x.code} — {tx(x.name_ar ?? x.name, x.name_en ?? x.name)}</option>)}</select></label>}
-            {dup && <span className="sa-error"> {tx('حساب مكرر بعد الربط', 'Account used more than once')}</span>}</td></tr>)}</tbody></table></div>
-      <dl className="ca-totals"><div><dt>{tx('إجمالي المدين', 'Total debit')}</dt><dd className="sa-date">{parsed.total_debit}</dd></div><div><dt>{tx('إجمالي الدائن', 'Total credit')}</dt><dd className="sa-date">{parsed.total_credit}</dd></div>
-        <div><dt>{tx('التوازن', 'Balance')}</dt><dd><span className={`sa-badge ${parsed.balanced ? 'is-active' : ''}`}>{parsed.balanced ? tx('متوازن', 'Balanced') : tx('غير متوازن', 'Not balanced')}</span></dd></div></dl>
-      <div className="sa-actions"><button type="button" className="sa-primary" disabled={!review.ok} onClick={apply}>{tx('استخدام هذه السطور في النموذج', 'Use these lines in the form')}</button></div>
-      {applied && <p role="status" className="sa-muted">{tx('تم ملء حقل ميزان المراجعة. لم يُرحّل أي قيد؛ تابع الفحص والمراجعة.', 'The trial balance field was filled. Nothing was posted; continue with the check and review.')}</p>}
+            : <label>{a ? <span className="sa-badge is-active" role="status">{t('cutoverFileImport.manuallyMapped')}</span> : <span className="sa-error">{m(`TB_ACCOUNT_${l.status.toUpperCase()}`)} </span>}
+              <select aria-label={`${t('cutoverFileImport.chooseAnAccountForRow')} ${l.row}`} value={pick[l.row] ?? ''} onChange={(e) => setPick({ ...pick, [l.row]: e.target.value })}>
+                <option value="">{t('cutoverFileImport.chooseAnAccount')}</option>{active.map((x) => <option key={x.id} value={x.id}>{x.code} — {tx(x.name_ar ?? x.name, x.name_en ?? x.name)}</option>)}</select></label>}
+            {dup && <span className="sa-error"> {t('cutoverFileImport.accountUsedMoreThanOnce')}</span>}</td></tr>)}</tbody></table></div>
+      <dl className="ca-totals"><div><dt>{t('cutoverFileImport.totalDebit')}</dt><dd className="sa-date">{parsed.total_debit}</dd></div><div><dt>{t('cutoverFileImport.totalCredit')}</dt><dd className="sa-date">{parsed.total_credit}</dd></div>
+        <div><dt>{t('cutoverFileImport.balance')}</dt><dd><span className={`sa-badge ${parsed.balanced ? 'is-active' : ''}`}>{parsed.balanced ? t('cutoverFileImport.balanced') : t('cutoverFileImport.notBalanced')}</span></dd></div></dl>
+      <div className="sa-actions"><button type="button" className="sa-primary" disabled={!review.ok} onClick={apply}>{t('cutoverFileImport.useTheseLinesInThe')}</button></div>
+      {applied && <p role="status" className="sa-muted">{t('cutoverFileImport.theTrialBalanceFieldWas')}</p>}
     </div>}
   </fieldset>;
 }

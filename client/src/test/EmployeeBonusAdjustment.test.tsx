@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import i18n from '../i18n';
 import { MantineProvider } from '@mantine/core';
-import { afterEach, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { EmployeeBonusBalances } from '../components/EmployeeBonusBalances';
+
+beforeEach(async () => { await i18n.changeLanguage('en'); });
 
 afterEach(() => vi.unstubAllGlobals());
 const caps = ['employee.view', 'employee_cost.salary.view', 'employee_cost.correct', 'employee_cost.approve', 'accounting.journal.post'];
@@ -16,7 +19,7 @@ function setup(adjustResponse?: Response, extra: Record<string, string | null> =
     return new Response(JSON.stringify({ bonuses: [{ ...bonus, ...extra }] }), { status: 200 });
   });
   vi.stubGlobal('fetch', fetch);
-  render(<MantineProvider><EmployeeBonusBalances arabic={false} onUnauthorized={vi.fn()} capabilities={capabilities} /></MantineProvider>);
+  render(<MantineProvider><EmployeeBonusBalances onUnauthorized={vi.fn()} capabilities={capabilities} /></MantineProvider>);
   return fetch;
 }
 async function fill(kind = 'decrease') {

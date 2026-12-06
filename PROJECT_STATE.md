@@ -1,11 +1,14 @@
 # EQFAL Project State
 
-**Last updated:** 2026-11-24
+**Last updated:** 2026-12-06
 **Repository:** Sydiha/eqfal
 **Branch:** main
 
 ## Current Baseline
-- **Verified main HEAD at update time:** `60351fc` (merge of PR #611). GitHub `main` is the source of truth and may be ahead.
+- **Verified main HEAD at update time:** `de111e4` (PR #631, verified via git fetch 2026-12-06). GitHub `main` is the source of truth and may be ahead.
+- **UAT-30:** closure is **owner-confirmed** (statement by the Owner). It is NOT backed by repository test evidence; automated tests/CI cover code behavior only.
+- **Verified test evidence (Wave 01 branch, 2026-12-06):** client vitest 149 files / 1337 tests passed; client typecheck and build passed. Server tests not re-run (no server change).
+- **Localization Wave 01 (L-01..L-03):** ~450 inline `label/tx(ar,en)` pairs moved to `i18n/locales/localizationWave01.ts`; remaining: `{ar,en}` dictionaries (Home, historicalLabels, Cutover/Zakat code tables), Obligations/PersonalPayments local tables, Home KPIs.
 - **CI:** see GitHub checks on the commit (not restated here; not re-run in this docs task).
 - Repo migrations: 001–097 and 099–137 present. **098 intentionally absent** (reserved, NOT authorized).
 - Vocabulary: Implemented / Verified / Partial / Deferred / Pending UAT / Unknown. Code merged + CI green is NOT functional UAT.
