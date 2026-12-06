@@ -246,12 +246,22 @@ describe('AccountingCore follows the global financial context', () => {
     render(<Harness initial={FEB}>{ui()}</Harness>);
     await openTab('Journals');
     const register = (await screen.findByRole('heading', { name: 'Journal register' })).closest('section')!;
-    expect(within(register).getByTestId('ac-journal-scope')).toHaveTextContent('2026-02-01 to 2026-02-28');
+    const note = () => within(register).getByTestId('ac-journal-scope');
+    expect(note()).toHaveTextContent('Effective date range: from 2026-02-01 (selected period) to 2026-02-28 (selected period).');
     expect(within(register).queryByText(/January rent/)).toBeNull();
     expect(within(register).getByText(/February rent/)).toBeInTheDocument();
+    // Partial manual override: From is manual, To still comes from the period, and the note says so explicitly.
     fireEvent.change(screen.getByLabelText('From accounting date'), { target: { value: '2026-01-01' } });
     await waitFor(() => expect(within(register).getByText(/January rent/)).toBeInTheDocument());
-    expect(within(register).queryByTestId('ac-journal-scope')).toBeNull();
+    expect(note()).toHaveTextContent('from 2026-01-01 (manual filter) to 2026-02-28 (selected period)');
+    // Both bounds manual.
+    fireEvent.change(screen.getByLabelText('To accounting date'), { target: { value: '2026-01-31' } });
+    await waitFor(() => expect(within(register).queryByText(/February rent/)).toBeNull());
+    expect(note()).toHaveTextContent('from 2026-01-01 (manual filter) to 2026-01-31 (manual filter)');
+    // Only To manual.
+    fireEvent.change(screen.getByLabelText('From accounting date'), { target: { value: '' } });
+    await waitFor(() => expect(note()).toHaveTextContent('from 2026-02-01 (selected period) to 2026-01-31 (manual filter)'));
+    expect(within(register).queryByText(/January rent|February rent/)).toBeNull();
     // Journal creation defaults to the context fiscal year.
     expect(screen.getAllByLabelText('Fiscal year')[0]).toHaveValue(FYA_ID);
   });
@@ -260,7 +270,7 @@ describe('AccountingCore follows the global financial context', () => {
     mock();
     const first = render(<Harness initial={FEB}>{ui()}</Harness>);
     await openTab('Trial Balance');
-    fireEvent.click(screen.getByRole('button', { name: 'Custom range' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose another fiscal year' }));
     first.unmount();
     render(<Harness initial={FEB}>{ui()}</Harness>);
     expect(await screen.findByTestId('ac-report-scope')).toHaveTextContent('period 2026-02-01 to 2026-02-28');
@@ -282,5 +292,48 @@ describe('AccountingCore follows the global financial context', () => {
     await change({ fy: FYB_ID, mode: 'all', period: null });
     expect(screen.getByText(/Bank/)).toBeInTheDocument();
     expect(urls.filter(u => u.startsWith('/api/accounts'))).toEqual(['/api/accounts']);
+  });
+
+  it('switching statement tabs while a request is pending never shows the previous tab\'s delayed response', async () => {
+    let releasePl: (r: Response) => void = () => {};
+    const urls = mock(url => url.startsWith('/api/financial-statements/profit-or-loss') ? new Promise<Response>(r => { releasePl = r; }) : null);
+    render(<Harness initial={FEB}>{ui()}</Harness>);
+    await openTab('Profit or Loss');
+    run();
+    await waitFor(() => expect(reportUrls(urls)).toHaveLength(1));
+    await openTab('Financial Position');
+    run();
+    await screen.findByText('Accounting equation');
+    await act(async () => { releasePl(ok({ statement: 'profit_or_loss', sections: [], profit_or_loss: '777.00' })); });
+    expect(screen.getByText('Accounting equation')).toBeInTheDocument();
+    await openTab('Profit or Loss');
+    expect(screen.queryByText('777.00')).toBeNull();
+  });
+
+  it('a delayed response that arrives after leaving the tab (no new run) is discarded', async () => {
+    let releasePl: (r: Response) => void = () => {};
+    const urls = mock(url => url.startsWith('/api/financial-statements/profit-or-loss') ? new Promise<Response>(r => { releasePl = r; }) : null);
+    render(<Harness initial={FEB}>{ui()}</Harness>);
+    await openTab('Profit or Loss');
+    run();
+    await waitFor(() => expect(reportUrls(urls)).toHaveLength(1));
+    await openTab('Changes in Equity');
+    await act(async () => { releasePl(ok({ statement: 'profit_or_loss', sections: [], profit_or_loss: '777.00' })); });
+    expect(screen.queryByText('777.00')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Profit or Loss', level: 2 })).toBeNull();
+  });
+
+  it('trial balance and ledger overrides only offer another fiscal year, never a custom date range', async () => {
+    const urls = mock();
+    render(<Harness initial={FEB}>{ui()}</Harness>);
+    await openTab('Trial Balance');
+    expect(screen.queryByRole('button', { name: 'Custom range' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Choose another fiscal year' }));
+    expect(screen.getByTestId('ac-report-override')).toHaveTextContent('custom date ranges are not supported');
+    expect(screen.queryByLabelText('From accounting date')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Fiscal year'), { target: { value: FYB_ID } });
+    run();
+    await screen.findByText('1000 — Bank');
+    expect(reportUrls(urls)[0]).toBe(`/api/trial-balance?fiscal_year_id=${FYB_ID}`);
   });
 });

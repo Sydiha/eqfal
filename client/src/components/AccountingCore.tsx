@@ -280,6 +280,8 @@ export function Accounting({
     return () => window.clearTimeout(timeout);
   }, [saved]);
   const setTab = (value: Tab) => {
+    // B3: a response requested from another tab must never land in this one.
+    reportSeq.current++;
     setTabState(value);
     if (value === "financialPosition" || value === "profitOrLoss" || value === "changesInEquity" || value === "cashFlow") {
       setStatement(null);
@@ -766,9 +768,10 @@ export function Accounting({
   };
   const reportScopePanel = (kind: ReportKind) => {
     if (!financialScope) return null;
+    const yearOnly = kind === "trial" || kind === "ledger";
     if (reportOverride) return (
       <div className="ac-tab__context ac-scope ac-scope--override" role="status" data-testid="ac-report-override">
-        <strong>{t("accounting.scope.overrideActive")}</strong>
+        <strong>{t(yearOnly ? "accounting.scope.overrideYearOnly" : "accounting.scope.overrideActive")}</strong>
         <button type="button" className="ac-tab__ghost" onClick={() => setReportOverride(false)}>{t("accounting.scope.reset")}</button>
       </div>
     );
@@ -785,7 +788,7 @@ export function Accounting({
             </select>
           </label>
         )}
-        <button type="button" className="ac-tab__ghost" onClick={() => setReportOverride(true)}>{t("accounting.scope.customRange")}</button>
+        <button type="button" className="ac-tab__ghost" onClick={() => setReportOverride(true)}>{t(yearOnly ? "accounting.scope.otherYear" : "accounting.scope.customRange")}</button>
       </div>
     );
   };
@@ -1449,11 +1452,16 @@ export function Accounting({
             <section className="ac-tab__card" aria-labelledby="accounting-register-title">
               <div className="ac-tab__head">
                 <h2 id="accounting-register-title">{t("accounting.journalRegister")}</h2>
-                {financialScope && !journalFilters.from && !journalFilters.to && (
+                {financialScope && (
                   <p className="ac-tab__context" role="status" data-testid="ac-journal-scope" dir="auto">
-                    {journalScope?.status === "ready"
-                      ? t("accounting.scope.journals", { start: journalScope.periodStart, end: journalScope.periodEnd })
-                      : t(journalScope?.status === "unavailable" ? "accounting.scope.unavailable" : "accounting.scope.pending")}
+                    {journalScopeBlocked
+                      ? t(journalScope?.status === "unavailable" ? "accounting.scope.unavailable" : "accounting.scope.pending")
+                      : t("accounting.scope.journalsEffective", {
+                          from: journalFrom || t("accounting.scope.noLimit"),
+                          fromSource: t(journalFilters.from ? "accounting.scope.sourceManual" : journalFrom ? "accounting.scope.sourcePeriod" : "accounting.scope.sourceNone"),
+                          to: journalTo || t("accounting.scope.noLimit"),
+                          toSource: t(journalFilters.to ? "accounting.scope.sourceManual" : journalTo ? "accounting.scope.sourcePeriod" : "accounting.scope.sourceNone"),
+                        })}
                   </p>
                 )}
                 <span className="ac-tab__muted" role="status" aria-live="polite">
