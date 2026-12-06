@@ -6,7 +6,15 @@ export const wave01Ar = {
     "auditLog": "سجل التدقيق لهذه الشركة ضمن عوامل التصفية أدناه. لا يتبع الفترة المحددة في الشريط العلوي.",
     "historicalRecords": "السجلات التاريخية المسجلة لهذه الشركة. مستقلة عن الفترة المحددة في الشريط العلوي.",
     "partners": "شركاء هذه الشركة وسجل الملكية الكامل. لا يتبع الفترة المحددة في الشريط العلوي.",
-    "bonuses": "سجل تراكمي بكل مكافآت هذه الشركة. لا يتبع الفترة المحددة في الشريط العلوي."
+    "bonuses": "سجل تراكمي بكل مكافآت هذه الشركة. لا يتبع الفترة المحددة في الشريط العلوي.",
+    "sales": "فواتير المبيعات لهذه الشركة. لا تتبع الفترة أو السنة المالية في الشريط العلوي؛ النطاق بحسب عوامل التصفية في الصفحة (الإصدار من/إلى، وهي فارغة افتراضياً). المبلغ المستحق تراكمي.",
+    "purchases": "فواتير المشتريات لهذه الشركة. لا تتبع الفترة أو السنة المالية في الشريط العلوي؛ النطاق بحسب عوامل التصفية في الصفحة (الإصدار من/إلى، وهي فارغة افتراضياً). المبلغ المستحق تراكمي.",
+    "bankTransactions": "كل الحركات البنكية لهذه الشركة. لا تتبع الفترة في الشريط العلوي؛ عوامل التاريخ في هذه الصفحة تُطبَّق على القائمة المحمّلة.",
+    "bankImport": "دفعات الاستيراد لهذه الشركة. لا تتبع الفترة المحددة في الشريط العلوي.",
+    "bankAccounts": "الحسابات البنكية لهذه الشركة. لا تتبع الفترة المحددة في الشريط العلوي.",
+    "bankSettlements": "التسويات لهذه الشركة. لا تتبع الفترة في الشريط العلوي؛ تعتمد على المستندات والالتزامات المعروضة وعلى مبالغها المستحقة الحالية.",
+    "bankCustody": "العهد والسلف لهذه الشركة. لا تتبع الفترة المحددة في الشريط العلوي.",
+    "bankReconciliation": "المطابقة بتاريخ الكشف الذي تحدده في هذه الصفحة. لا تتبع الفترة المحددة في الشريط العلوي."
   },
   "openingBalanceFileImport": {
     "row": "سطر",
@@ -650,7 +658,15 @@ export const wave01En = {
     "auditLog": "Audit trail of this company, within the filters below. Not filtered by the header period.",
     "historicalRecords": "Recorded historical records of this company. Independent of the header period.",
     "partners": "Partners of this company with full ownership history. Not filtered by the header period.",
-    "bonuses": "Cumulative register of all bonuses of this company. Not filtered by the header period."
+    "bonuses": "Cumulative register of all bonuses of this company. Not filtered by the header period.",
+    "sales": "Sales invoices of this company. Not driven by the header period or fiscal year; scope follows this page's own filters (Issued from/to, empty by default). Outstanding is cumulative.",
+    "purchases": "Purchase invoices of this company. Not driven by the header period or fiscal year; scope follows this page's own filters (Issued from/to, empty by default). Outstanding is cumulative.",
+    "bankTransactions": "All bank transactions of this company. Not driven by the header period; the date filters on this page apply to the loaded list.",
+    "bankImport": "Import batches of this company. Not driven by the header period.",
+    "bankAccounts": "Bank accounts of this company. Not driven by the header period.",
+    "bankSettlements": "Settlements of this company. Not driven by the header period; based on the documents and obligations shown and their current outstanding amounts.",
+    "bankCustody": "Custody and advances of this company. Not driven by the header period.",
+    "bankReconciliation": "Reconciliation as of the statement date you set on this page. Not driven by the header period."
   },
   "openingBalanceFileImport": {
     "row": "Row",
