@@ -9,6 +9,7 @@ import { AccountImportDialog } from "./AccountImportDialog";
 import { useActiveCompanyName } from "../context/CompanyContext";
 import { useFinancialScope } from "../context/financialScope";
 import { reportRequest, resolveReportScope, type ProfitBasis, type ReportKind } from "./accounting-report-scope";
+import { externalPeriodNotice, isExternalPeriodError, type ExternalPeriodNotice } from "./report-external-period";
 import { generalLedgerExport, generatedStamp, preCutoverLines, statementExport, trialBalanceExport, type PreCutover, type StatementKind } from "../export/reportExport";
 import "./AccountingApproved.css";
 import "./AccountEdit.css";
@@ -231,6 +232,7 @@ export function Accounting({
   const [reportScope, setReportScope] = useState<Record<string, string>>({});
   const [statement, setStatement] = useState<StatementReport | null>(null);
   const [statementBlocked, setStatementBlocked] = useState(false);
+  const [externalNotice, setExternalNotice] = useState<ExternalPeriodNotice | null>(null);
   const [cashFlowBlockers, setCashFlowBlockers] = useState<CashFlowBlockerView[]>([]);
   const companyName = useActiveCompanyName() ?? "";
   // What each loaded report was run for; export files and print headers read from this, never re-query.
@@ -249,6 +251,7 @@ export function Accounting({
     setLedger([]);
     setStatement(null);
     setStatementBlocked(false);
+    setExternalNotice(null);
     setCashFlowBlockers([]);
     setReportScope({});
     setExportMeta({});
@@ -394,8 +397,10 @@ export function Accounting({
   const journalScopeBlocked = !!financialScope && journalScope?.status !== "ready" && !journalFilters.from && !journalFilters.to;
   const journalFrom = journalFilters.from || journalScopeRange?.from || "";
   const journalTo = journalFilters.to || journalScopeRange?.to || "";
+  // Acceptance fix #4: a reversed effective range (manual, header period, or one of each) is invalid, never an empty result.
+  const journalRangeInvalid = !journalScopeBlocked && !!journalFrom && !!journalTo && journalFrom > journalTo;
   const visibleJournals = useMemo(() => {
-    if (journalScopeBlocked) return [];
+    if (journalScopeBlocked || journalRangeInvalid) return [];
     const search = journalFilters.search.trim().toLocaleLowerCase();
     return journals.filter(
       (j) =>
@@ -411,7 +416,7 @@ export function Accounting({
         (!journalFrom || j.accounting_date >= journalFrom) &&
         (!journalTo || j.accounting_date <= journalTo),
     );
-  }, [journals, journalFilters, journalFrom, journalTo, journalScopeBlocked]);
+  }, [journals, journalFilters, journalFrom, journalTo, journalScopeBlocked, journalRangeInvalid]);
   const visibleAccounts = useMemo(() => {
     const search = accountSearch.trim().toLocaleLowerCase();
     return accounts.filter(
@@ -812,6 +817,7 @@ export function Accounting({
     const seq = ++reportSeq.current;
     const current = () => seq === reportSeq.current;
     setStatementBlocked(false);
+    setExternalNotice(null);
     setCashFlowBlockers([]);
     try {
       if (kind === "trial") {
@@ -855,12 +861,24 @@ export function Accounting({
       }
     } catch (reportError) {
       if (!current()) return;
-      if (reportError instanceof ApiError && (reportError.code === "FINANCIAL_STATEMENT_UNMAPPED_ACCOUNTS" || reportError.code === "CASH_FLOW_CLASSIFICATION_BLOCKED")) {
+      // Acceptance fix #3: a cut-over range refusal is an expected, explainable answer, not a generic failure.
+      if (isExternalPeriodError(reportError)) setExternalNotice(externalPeriodNotice(reportError, kind as ReportKind, scoped ?? null, profitBasis));
+      else if (reportError instanceof ApiError && (reportError.code === "FINANCIAL_STATEMENT_UNMAPPED_ACCOUNTS" || reportError.code === "CASH_FLOW_CLASSIFICATION_BLOCKED")) {
         setStatementBlocked(true);
         if (reportError.code === "CASH_FLOW_CLASSIFICATION_BLOCKED" && Array.isArray(reportError.details)) setCashFlowBlockers(reportError.details as CashFlowBlockerView[]);
       }
       else setError(true);
     }
+  };
+  const externalNoticeView = (kind: ReportKind) => {
+    if (!externalNotice || externalNotice.kind !== kind) return null;
+    const { cashFlow, cutoverDate: date, suggestion } = externalNotice;
+    const main = t(`accounting.scope.external.${cashFlow ? "cashFlow" : "report"}${date ? "" : "NoDate"}`, { date });
+    const hint = suggestion.type === "ytd" ? t("accounting.scope.external.suggestYtd")
+      : suggestion.type === "month" ? t("accounting.scope.external.suggestMonth", { month: suggestion.month })
+      : suggestion.type === "manual" ? t(`accounting.scope.external.${cashFlow ? "suggestManualCashFlow" : "suggestManual"}`, { date })
+      : "";
+    return <WorkspaceState tone="error"><span data-testid="ac-external-period" dir="auto">{main}{hint ? ` ${hint}` : ""}</span></WorkspaceState>;
   };
   const exportBase = { ar: i18n.language.startsWith("ar"), company: companyName, generatedAt: generatedStamp() };
   const trialExport = reportScope.trial && exportMeta.trial && trial.length > 0 ? trialBalanceExport({ ...exportBase, t, accountName, sum: sumAmounts, rows: trial, yearName: exportMeta.trial.yearName }) : null;
@@ -1425,6 +1443,7 @@ export function Accounting({
                     <input
                       type="date"
                       value={journalFilters.from}
+                      aria-invalid={journalRangeInvalid && !!journalFilters.from ? true : undefined}
                       onChange={(e) =>
                         updateJournalFilter("from", e.target.value)
                       }
@@ -1435,6 +1454,7 @@ export function Accounting({
                     <input
                       type="date"
                       value={journalFilters.to}
+                      aria-invalid={journalRangeInvalid && !!journalFilters.to ? true : undefined}
                       onChange={(e) => updateJournalFilter("to", e.target.value)}
                     />
                   </label>
@@ -1469,7 +1489,25 @@ export function Accounting({
                   {t("accounting.discovery.journalCount", { count: visibleJournals.length })}
                 </span>
               </div>
-              {journals.length === 0 ? (
+              {journalRangeInvalid ? (
+                <WorkspaceState
+                  tone="error"
+                  action={
+                    <button type="button" onClick={clearJournalFilters}>
+                      {t("accounting.discovery.clear")}
+                    </button>
+                  }
+                >
+                  <span data-testid="ac-journal-range-invalid" dir="auto">
+                    {t("accounting.discovery.rangeInvalid", {
+                      from: journalFrom,
+                      fromSource: t(journalFilters.from ? "accounting.scope.sourceManual" : "accounting.scope.sourcePeriod"),
+                      to: journalTo,
+                      toSource: t(journalFilters.to ? "accounting.scope.sourceManual" : "accounting.scope.sourcePeriod"),
+                    })}
+                  </span>
+                </WorkspaceState>
+              ) : journals.length === 0 ? (
                 <WorkspaceState kind="empty">
                   {t("accounting.discovery.noJournals")}
                 </WorkspaceState>
@@ -1686,6 +1724,7 @@ export function Accounting({
             )}
             <button className="primary ac-tab__primary" disabled={scopeNotReady}>{t("accounting.run")}</button>
           </form>
+          {externalNoticeView("trial")}
           <section className="ac-tab__card" aria-labelledby="accounting-trial-title">
             <div className="ac-tab__head">
               <h2 id="accounting-trial-title">{t("accounting.tabs.trial")}</h2>
@@ -1796,6 +1835,7 @@ export function Accounting({
             </label>
             <button className="primary ac-tab__primary" disabled={scopeNotReady}>{t("accounting.run")}</button>
           </form>
+          {externalNoticeView("ledger")}
           <section className="ac-tab__card" aria-labelledby="accounting-ledger-title">
             <div className="ac-tab__head">
               <h2 id="accounting-ledger-title">{t("accounting.tabs.ledger")}</h2>
@@ -1859,6 +1899,7 @@ export function Accounting({
             </>}
             <button className="primary ac-tab__primary" disabled={scopeNotReady}>{t("accounting.run")}</button>
           </form>
+          {externalNoticeView(tab as ReportKind)}
           {statementBlocked && <WorkspaceState tone="error">{t(tab === "cashFlow" ? "accounting.statements.cashFlowBlocked" : "accounting.statements.unmapped")}</WorkspaceState>}
           {tab === "cashFlow" && cashFlowBlockers.length > 0 && <ul className="ac-cash-flow-blockers" role="list">
             {cashFlowBlockers.map((blocker, index) => <li key={`${blocker.journal_id}-${index}`}>

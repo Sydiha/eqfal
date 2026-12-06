@@ -98,6 +98,8 @@ export class ApiError extends Error {
   readonly warnings: ApiFinding[];
   readonly fields: Record<string, unknown> | null;
   readonly network: boolean;
+  /** Top-level `cutover_date` of a cut-over range refusal (409 EXTERNAL_PERIOD_REPORT_UNAVAILABLE / CASH_FLOW_EXTERNAL_PERIOD). */
+  readonly cutoverDate: string | null;
 
   constructor(init: {
     status: number;
@@ -108,6 +110,7 @@ export class ApiError extends Error {
     warnings?: ApiFinding[];
     fields?: Record<string, unknown> | null;
     network?: boolean;
+    cutoverDate?: string | null;
   }) {
     super(init.message ?? `API request failed (${init.status})`);
     this.name = 'ApiError';
@@ -118,6 +121,7 @@ export class ApiError extends Error {
     this.warnings = init.warnings ?? [];
     this.fields = init.fields ?? null;
     this.network = init.network ?? false;
+    this.cutoverDate = init.cutoverDate ?? null;
   }
 }
 
@@ -155,6 +159,7 @@ export async function parseApiError(response: Response): Promise<ApiError> {
     blockers: findings(payload?.blockers),
     warnings: findings(payload?.warnings),
     fields: asObject(payload?.fields),
+    cutoverDate: payload && typeof payload.cutover_date === 'string' ? payload.cutover_date : null,
   });
 }
 
