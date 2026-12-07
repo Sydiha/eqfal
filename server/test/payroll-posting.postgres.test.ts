@@ -368,6 +368,15 @@ db('payroll posting (PostgreSQL)',()=>{
   // Cumulative bank reversals: 600 is accepted, a further 500 would exceed the 1,000 original payment.
   const first=await reverser.client.req('POST',url,await body('600'));
   expect(first.status,JSON.stringify(first.json)).toBe(201);
+  // The form helper lists what can still be reversed and never offers bank rows already used by a journal.
+  const options=await reverser.client.req('GET',`/employee-bonuses/${award.entitlement_id}/reversal-options`);
+  expect(options.status,JSON.stringify(options.json)).toBe(200);
+  expect(options.json.payments).toEqual([expect.objectContaining({id:payment!.id,kind:'bank',amount:'1000.00',reversed_amount:'600.00',reversible_amount:'400.00'})]);
+  const usedBank=(await h.q<{id:string}>("SELECT l.bank_transaction_id id FROM journal_lines l JOIN employee_bonus_balance_entries b ON b.company_id=l.company_id AND b.journal_id=l.journal_entry_id WHERE b.company_id=$1 AND b.kind='reversal' AND l.bank_transaction_id IS NOT NULL",[x.co])).map(r=>r.id);
+  expect(usedBank).toHaveLength(1);
+  expect(options.json.bank_transactions.map((b:{id:string})=>b.id)).not.toContain(usedBank[0]);
+  const noRights=await h.user('bonus-rev-bank-noopt');await h.member(x.co,noRights.id,['employee.view','employee_cost.salary.view','bank.view']);await noRights.client.login();
+  expect((await noRights.client.req('GET',`/employee-bonuses/${award.entitlement_id}/reversal-options`)).status).toBe(403);
   await rejected(await body('500'),reverser.client,409,'BONUS_REVERSAL_BLOCKED');
   expect((await reverser.client.req('POST',url,await body('400'))).status).toBe(201);
   await rejected(await body('0.01'),reverser.client,409,'BONUS_REVERSAL_BLOCKED');

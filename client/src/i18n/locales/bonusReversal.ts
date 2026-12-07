@@ -1,0 +1,37 @@
+// Bonus bank reversal (refund of a paid bonus) text, Arabic and English kept together.
+const pair = {
+  summary: ['Reverse a bonus payment through a bank refund', 'عكس دفعة مكافأة باستلام استرداد بنكي'],
+  intro: ['Use this when an employee returned money that was paid as a bonus. The refund must already be an unreconciled incoming bank row that an accountant reviewed. A posted journal is created and the bonus balance is restored.', 'استخدمه عند إعادة الموظف مبلغًا سبق صرفه كمكافأة. يجب أن يكون الاسترداد حركة بنكية واردة غير مطابقة سبقت مراجعتها محاسبيًا. يُنشأ قيد مرحّل ويُستعاد رصيد المكافأة.'],
+  load: ['Load payments and refund rows', 'تحميل الدفعات وحركات الاسترداد'],
+  loadError: ['Could not load reversal options. Check that you can view banking and reverse payments, then retry.', 'تعذر تحميل خيارات العكس. تأكد من صلاحية عرض البنوك وعكس الدفعات ثم أعد المحاولة.'],
+  noPayments: ['This bonus has no payment that can be reversed.', 'لا توجد دفعة لهذه المكافأة يمكن عكسها.'],
+  noBanks: ['No eligible refund row exists. The bank row must be incoming, in SAR, not reconciled, reviewed by an accountant and dated on or after the payment.', 'لا توجد حركة استرداد مؤهلة. يجب أن تكون الحركة واردة بالريال وغير مطابقة ومراجعة محاسبيًا وبتاريخ لا يسبق الدفعة.'],
+  payment: ['Payment to reverse', 'الدفعة المراد عكسها'],
+  bank: ['Incoming bank refund', 'حركة الاسترداد البنكية'],
+  amount: ['Reversal amount (SAR)', 'مبلغ العكس (ريال)'],
+  reason: ['Reason', 'السبب'],
+  select: ['Select an option', 'اختر'],
+  bankKind: ['Bank payment', 'دفعة بنكية'],
+  payrollKind: ['Payroll payment', 'دفعة عبر الرواتب'],
+  reversible: ['reversible', 'قابل للعكس'],
+  submit: ['Post reversal', 'ترحيل العكس'],
+  saving: ['Posting…', 'جارٍ الترحيل…'],
+  done: ['Reversal posted. The bonus balance was updated.', 'تم ترحيل العكس وتحديث رصيد المكافأة.'],
+  choosePayment: ['Select the payment to reverse.', 'اختر الدفعة المراد عكسها.'],
+  chooseBank: ['Select the incoming bank refund.', 'اختر حركة الاسترداد البنكية.'],
+  invalidAmount: ['Enter a positive amount with up to two decimals.', 'أدخل مبلغًا موجبًا بحد أقصى خانتين عشريتين.'],
+  amountMustMatchBank: ['The amount must equal the selected bank row exactly.', 'يجب أن يساوي المبلغ حركة البنك المختارة تمامًا.'],
+  amountExceeds: ['The amount exceeds what is still reversible on this payment.', 'المبلغ يتجاوز الجزء القابل للعكس من هذه الدفعة.'],
+  reasonRequired: ['Enter a reason.', 'اكتب السبب.'],
+  BONUS_REVERSAL_SEPARATION_REQUIRED: ['The person who recorded the payment cannot reverse it. Ask another authorised user.', 'لا يمكن لمن سجّل الدفعة عكسها. اطلب من مستخدم مخوّل آخر.'],
+  BONUS_REFUND_INELIGIBLE: ['The bank row is not eligible: amount, date, currency, reconciliation or ledger link do not match.', 'الحركة البنكية غير مؤهلة: المبلغ أو التاريخ أو العملة أو المطابقة أو الربط المحاسبي لا يتطابق.'],
+  BONUS_REFUND_EXCEEDS_PAYROLL_NET: ['The refund exceeds the employee net pay of that payroll.', 'الاسترداد يتجاوز صافي راتب الموظف في ذلك الشهر.'],
+  BONUS_PERIOD_INELIGIBLE: ['The refund date is not in an open fiscal year.', 'تاريخ الاسترداد ليس ضمن سنة مالية مفتوحة.'],
+  BONUS_REVERSAL_BLOCKED: ['The period is closed or posting checks block this reversal.', 'الفترة مغلقة أو أن فحوص الترحيل تمنع هذا العكس.'],
+  BONUS_PAYMENT_NOT_FOUND: ['The payment is no longer available. Reload and try again.', 'الدفعة لم تعد متاحة. أعد التحميل وحاول مجددًا.'],
+  BONUS_REVERSAL_CONFLICT: ['This request key was used with different details. Reload and try again.', 'استُخدم مفتاح الطلب بتفاصيل مختلفة. أعد التحميل وحاول مجددًا.'],
+  generic: ['The reversal could not be posted. Reload and review the balances.', 'تعذر ترحيل العكس. أعد التحميل وراجع الأرصدة.'],
+} as const;
+const build = (i: 0 | 1) => ({ employeeBonusReversal: Object.fromEntries(Object.entries(pair).map(([k, v]) => [k, v[i]])) });
+export const bonusReversalEn = build(0);
+export const bonusReversalAr = build(1);

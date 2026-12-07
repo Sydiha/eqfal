@@ -366,4 +366,39 @@ db('advance installment APIs (PostgreSQL)',()=>{
   expect(cross.status).toBe(404);
   expect(cross.json.reset_deferred_months).toBeUndefined();
  });
+
+ it('edits a draft plan in place with optimistic locking, and refuses approved plans, viewers and other companies',async()=>{
+  const x=await fixture('edit-draft');const advance=await issueAdvance(x);await approvedPolicy(x);
+  const url=`/employee-salary-advances/${advance}/installment-plans`;
+  const draft=(await x.clerk.client.req('POST',url,planBody({fixed_amount:'60.00'}))).json.plan;
+  const P=`/employee-salary-advance-installment-plans/${draft.id}`;
+  const patch={row_version:draft.row_version,method:'fixed',fixed_amount:'75.00',first_month:'2026-04-01',agreement_date:'2026-03-12',agreement_reference:'EA-2'};
+  expect((await x.viewer.client.req('PATCH',P,patch)).status).toBe(403);
+  expect((await x.clerk.client.req('PATCH',P,{...patch,fixed_amount:'0'})).status).toBe(400);
+  expect((await x.clerk.client.req('PATCH',P,{...patch,first_month:'2026-02-01'})).json.code).toBe('ADVANCE_INSTALLMENT_FIRST_MONTH_BEFORE_ISSUE');
+  const before=await financial(x.co);
+  const ok=await x.clerk.client.req('PATCH',P,patch);expect(ok.status,JSON.stringify(ok.json)).toBe(200);
+  expect([ok.json.plan.status,ok.json.plan.fixed_amount,ok.json.plan.first_month,ok.json.plan.id]).toEqual(['draft','75.00','2026-04-01',draft.id]);
+  expect(await financial(x.co)).toBe(before);
+  // the old row_version is stale now
+  expect((await x.clerk.client.req('PATCH',P,patch)).json.code).toBe('ADVANCE_INSTALLMENT_PLAN_CONFLICT');
+  expect(await audits(x.co,'employee_salary_advance.installment_plan.update_draft')).toEqual(['employee_salary_advance.installment_plan.update_draft']);
+  const other=await fixture('edit-draft-other');
+  expect((await other.owner.client.req('PATCH',P,{...patch,row_version:ok.json.plan.row_version})).status).toBe(404);
+  // approved plans are changed by rescheduling, never by editing
+  const approved=await x.approver.client.req('POST',`${P}/approve`,{row_version:ok.json.plan.row_version});expect(approved.status,JSON.stringify(approved.json)).toBe(200);
+  expect((await x.clerk.client.req('PATCH',P,{...patch,row_version:approved.json.plan.row_version})).json.code).toBe('ADVANCE_INSTALLMENT_PLAN_CONFLICT');
+ });
+
+ it('shows the payroll recovery state of each installment and refuses to defer a month already recovered',async()=>{
+  const x=await fixture('recovery-state');const advance=await issueAdvance(x);await approvedPolicy(x);
+  const marchDraft=await makeDraft(x,'2026-03-01');
+  const plan=(await approvedPlan(x,advance)).plan;
+  const P=`/employee-salary-advance-installment-plans/${plan.id}`;
+  await x.clerk.client.req('POST',`${P}/schedule`,{through_month:'2026-05-01'});
+  const march=(await h.q<{id:string}>("SELECT id FROM employee_advance_installments WHERE company_id=$1 AND due_month='2026-03-01'",[x.co]))[0]!.id;
+  await h.q("INSERT INTO payroll_employee_advance_recoveries(company_id,draft_id,employee_id,advance_id,amount,status,created_by,installment_id,origin) VALUES($1,$2,$3,$4,'60.00','selected',$5,$6,'manual')",[x.co,marchDraft,x.employee,advance,x.editor.id,march]);
+  const list=(await x.viewer.client.req('GET',`/employee-salary-advances/${advance}/installment-plans`)).json.installments as Array<{due_month:string;recovery_status:string|null;recovery_amount:string|null}>;
+  expect(list.map(i=>[i.due_month,i.recovery_status,i.recovery_amount])).toEqual([['2026-03-01','selected','60.00'],['2026-04-01',null,null],['2026-05-01',null,null]]);
+ });
 });

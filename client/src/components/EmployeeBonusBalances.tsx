@@ -1,5 +1,6 @@
 import { EmployeeBonusAdjustment } from './EmployeeBonusAdjustment';
 import { EmployeeBonusBankPayment } from './EmployeeBonusBankPayment';
+import { EmployeeBonusBankReversal } from './EmployeeBonusBankReversal';
 import { sumMoney } from './bonus-money';
 import { EmployeeBonusDraft } from './EmployeeBonusDraft';
 import { Select } from '@mantine/core';
@@ -217,6 +218,9 @@ export function EmployeeBonusBalances({ onUnauthorized, capabilities = [], emplo
             ['payroll.view','payroll.settlement.view','payroll.settlement.create','bank.view','bank.reconcile'].every(can) &&
             <EmployeeBonusBankPayment key={selected.id} liabilityLine={selected.liability_line_id}
               onSaved={() => void load()} onUnauthorized={onUnauthorized} />}
+          {selected.accounting_date && Number(selected.settled) > 0 &&
+            ['employee.view','employee_cost.salary.view','employee_cost.payment.reverse','bank.view','bank.reconcile','accounting.journal.post'].every(can) &&
+            <EmployeeBonusBankReversal key={`rev-${selected.id}`} bonusId={selected.id} onSaved={() => void load()} onUnauthorized={onUnauthorized} />}
           {!selected.approved_at && can('employee_cost.approve') && <p>
             {t('employeeBonusBalances.calculatedAmountForReview')}: <bdi>{selected.amount}</bdi>
           </p>}

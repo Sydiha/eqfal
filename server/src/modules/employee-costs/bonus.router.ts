@@ -430,6 +430,41 @@ bonusRouter.post('/employee-bonuses/:id/schedule',
     } catch (error) { next(error); }
   });
 
+/**
+ * Read-only helper for the bank reversal form: the payments of one bonus that can still be
+ * reversed, and unreconciled, accountant-reviewed incoming bank rows that could carry the refund.
+ * Final eligibility (amount, date, period, separation of duties) is still decided by POST /bank-reversals.
+ */
+bonusRouter.get('/employee-bonuses/:id/reversal-options',
+  requireAuth, requireActiveCompany, requireCapability('employee.view'),
+  requireCapability('employee_cost.salary.view'), requireCapability('employee_cost.payment.reverse'),
+  requireCapability('bank.view'), requireCapability('bank.reconcile'), requireCapability('accounting.journal.post'),
+  async (req,res,next) => {
+    const id=req.params.id;
+    if (typeof id!=='string' || !uuid.test(id)) { res.status(400).json({code:'BONUS_REVERSAL_INVALID'}); return; }
+    if (!pool) { res.status(503).json({code:'DB_UNAVAILABLE'}); return; }
+    try {
+      const company=getAuthenticatedContext(req)!.activeCompanyId!;
+      const payments=(await pool.query(`
+        SELECT b.id,b.kind,b.amount::text,j.accounting_date::text paid_on,
+          COALESCE((SELECT sum(r.amount) FROM employee_bonus_balance_entries r
+            WHERE r.company_id=b.company_id AND r.kind='reversal' AND r.reverses_id=b.id),0)::text reversed_amount
+        FROM employee_bonus_balance_entries b
+        JOIN journal_entries j ON j.company_id=b.company_id AND j.id=b.journal_id AND j.status='posted'
+        WHERE b.company_id=$1 AND b.entitlement_id=$2 AND b.kind IN ('bank','payroll')
+        ORDER BY j.accounting_date,b.id`,[company,id])).rows;
+      const earliest=payments.reduce<string|null>((min,p)=>min===null||p.paid_on<min?p.paid_on:min,null);
+      const banks=earliest===null?[]:(await pool.query(`
+        SELECT t.id,t.transaction_date::text,t.amount::text,t.bank_reference,t.description
+        FROM bank_transactions t
+        WHERE t.company_id=$1 AND t.amount>0 AND t.currency_code='SAR' AND t.transaction_date>=$2
+          AND t.reconciliation_status<>'reconciled' AND t.manual_journal_binding_protected
+          AND NOT EXISTS (SELECT 1 FROM journal_lines l WHERE l.company_id=t.company_id AND l.bank_transaction_id=t.id)
+        ORDER BY t.transaction_date DESC,t.id LIMIT 200`,[company,earliest])).rows;
+      res.json({payments:payments.map(p=>({...p,reversible_amount:(Math.round((Number(p.amount)-Number(p.reversed_amount))*100)/100).toFixed(2)})),bank_transactions:banks});
+    } catch (error) { next(error); }
+  });
+
 bonusRouter.post('/employee-bonuses/:id/bank-reversals',
   requireSameOrigin, requireAuth, requireActiveCompany, requireCapability('employee.view'),
   requireCapability('employee_cost.salary.view'), requireCapability('employee_cost.payment.reverse'),

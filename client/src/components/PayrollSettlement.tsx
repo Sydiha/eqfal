@@ -12,7 +12,7 @@ type SodException={id:string;payroll_draft_id:string;liability_line_id:string;in
 const cents=(s:string):bigint|null=>{if(!/^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/.test(s))return null;const [a,b='']=s.split('.');return BigInt(a)*100n+BigInt(b.padEnd(2,'0'));};
 const money=(s:string)=><bdi className="payroll-amount" dir="ltr">{formatMoney(s,'0.00')} SAR</bdi>;
 export function PayrollSettlement({capabilities,onUnauthorized}:{capabilities:string[];onUnauthorized:()=>void}){
- const {t,i18n}=useTranslation();const lang=i18n.language;const l=(key:string)=>t(`payrollSettlement.${key}`);
+ const {t,i18n}=useTranslation();const lang=i18n.language;const l=(key?:string|null)=>key&&i18n.exists(`payrollSettlement.${key}`)?t(`payrollSettlement.${key}`):key?String(key):'—';
  const visible=capabilities.includes('payroll.view')&&capabilities.includes('payroll.settlement.view');
  const bankVisible=visible&&capabilities.includes('bank.view');
  const canCreate=bankVisible&&capabilities.includes('payroll.settlement.create');

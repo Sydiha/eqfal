@@ -19,6 +19,7 @@ import { AppShell, Page } from './components/AppShell';
 import { EqfalBrandLockup } from './components/EqfalBrand';
 import { Home } from './components/Home';
 import { Partners } from './components/Partners';
+import { RelatedParties } from './components/RelatedParties';
 import { Obligations } from './components/Obligations';
 import { MonthlyClose } from './components/MonthlyClose';
 import { Vat } from './components/Vat';
@@ -195,6 +196,7 @@ function CompanyContentForPage({ page, setPage, navigateToDiscovery, documentEnt
       onUnauthorized={handleUnauthorized}
     />}
     {page === 'partners' && <Partners canView={c.includes('partner.view')} canCreatePartner={c.includes('partner.create')} canEditPartner={c.includes('partner.edit')} canDisablePartner={c.includes('partner.disable')} canDeletePartner={c.includes('partner.delete')} canCreateOwnership={c.includes('partner.ownership.create')} canEditOwnership={c.includes('partner.ownership.edit')} canConfirmOwnership={c.includes('partner.ownership.confirm')} companyName={activeCompany?.name} capabilities={c} onUnauthorized={handleUnauthorized}/>}
+    {page === 'relatedParties' && <RelatedParties capabilities={c} onUnauthorized={handleUnauthorized}/>}
     {page === 'monthlyPayroll' && <MonthlyPayroll capabilities={c} onUnauthorized={handleUnauthorized} companyId={activeCompanyId} currentUserId={session.user.id}/>}
     {page === 'employeeCosts' && <EmployeeCostCenter capabilities={c} onUnauthorized={handleUnauthorized} currentUserId={session.user.id}/>}
     {page === 'historicalRecords' && <HistoricalRecords canManage={c.includes('historical.manage')} canApprove={c.includes('historical.approve')} onUnauthorized={handleUnauthorized}/>}

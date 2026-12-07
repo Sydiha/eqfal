@@ -36,8 +36,13 @@ type AdvanceRow = { id: string; employee_id: string; status: string; issue_date:
 
 const PLAN_COLUMNS = `id,company_id,advance_id,employee_id,method,fixed_amount::text,percentage::text,first_month::text,agreement_date::text,agreement_reference,agreement_document_id,
  supersedes_plan_id,status,idempotency_key,created_by,created_at::text,approved_by,approved_at::text,ended_by,ended_at::text,end_reason,xmin::text row_version`;
+/** Payroll recovery state of an installment, derived from the recovery lifecycle (never stored): posted > reserved > selected. */
+const RECOVERY_COLUMNS = `,(SELECT r.status FROM payroll_employee_advance_recoveries r WHERE r.company_id=i.company_id AND r.installment_id=i.id AND r.status IN('selected','reserved','posted')
+   ORDER BY CASE r.status WHEN 'posted' THEN 1 WHEN 'reserved' THEN 2 ELSE 3 END LIMIT 1) recovery_status,
+ (SELECT r.amount::text FROM payroll_employee_advance_recoveries r WHERE r.company_id=i.company_id AND r.installment_id=i.id AND r.status IN('selected','reserved','posted')
+   ORDER BY CASE r.status WHEN 'posted' THEN 1 WHEN 'reserved' THEN 2 ELSE 3 END LIMIT 1) recovery_amount`;
 const INSTALLMENT_COLUMNS = `i.id,i.plan_id,i.advance_id,i.employee_id,i.due_month::text,i.status,i.wage_base_amount::text,i.agreed_amount::text,i.policy_id,i.policy_cap_amount::text,
- i.net_available_amount::text,i.proposed_amount::text,i.limited_by,i.reason,i.created_by,i.created_at::text,i.updated_by,i.updated_at::text`;
+ i.net_available_amount::text,i.proposed_amount::text,i.limited_by,i.reason,i.created_by,i.created_at::text,i.updated_by,i.updated_at::text${RECOVERY_COLUMNS}`;
 /** Same freeze rule as guard_employee_advance_installment (138). */
 const NOT_FROZEN = `NOT EXISTS(SELECT 1 FROM payroll_employee_advance_recoveries r WHERE r.company_id=i.company_id AND r.installment_id=i.id AND r.status IN('reserved','posted'))
  AND NOT EXISTS(SELECT 1 FROM payroll_drafts d WHERE d.company_id=i.company_id AND d.period_month=i.due_month AND d.status<>'draft')`;
@@ -141,6 +146,31 @@ export class AdvanceInstallmentPlanService {
       [company, advanceId, advance.employee_id, input.method, input.fixedAmount, input.percentage, input.firstMonth, input.agreementDate, input.agreementReference, input.agreementDocumentId, input.supersedesPlanId, input.idempotencyKey, actor])).rows[0]!;
       await this.audit.logEvent({ company_id: company, actor_user_id: actor, action: 'employee_salary_advance.installment_plan.create', entity_type: 'employee_advance_installment_plan', entity_id: plan.id, after_data: { status: 'draft', advance_id: advanceId, ...terms(plan) } }, c);
       return { plan, replayed: false };
+    });
+  }
+
+  /**
+   * Edits the terms of a DRAFT plan in place (no cancel and recreate). Only drafts: an approved plan
+   * is changed through rescheduling. Same validation as create(); optimistic lock on row_version.
+   */
+  async updateDraft(company: string, actor: string, planId: string, rowVersion: string, input: Omit<PlanInput, 'idempotencyKey' | 'supersedesPlanId'>) {
+    return withInstallmentTx(this.db, async c => {
+      const peek = await this.plan(c, company, planId);
+      const advance = await this.advance(c, company, peek.advance_id, true);
+      const plan = await this.plan(c, company, planId, true);
+      if (plan.status !== 'draft' || plan.row_version !== rowVersion) throw stale();
+      if (advance.status !== 'issued') throw installmentError(409, 'ADVANCE_INSTALLMENT_ADVANCE_NOT_ISSUED', 'The salary advance must be issued first');
+      if (input.firstMonth < advance.issue_month) throw installmentError(409, 'ADVANCE_INSTALLMENT_FIRST_MONTH_BEFORE_ISSUE', 'The first installment month cannot precede the advance issue month');
+      if (!await this.policyFor(c, company, input.firstMonth)) throw installmentError(409, 'ADVANCE_INSTALLMENT_POLICY_REQUIRED', 'An approved payroll deduction policy covering the first month is required');
+      if (input.agreementDocumentId && !(await c.query('SELECT 1 FROM documents WHERE id=$1 AND company_id=$2', [input.agreementDocumentId, company])).rowCount) {
+        throw installmentError(404, 'ADVANCE_INSTALLMENT_AGREEMENT_DOCUMENT_NOT_FOUND', 'Agreement document not found in the active company');
+      }
+      const after = (await c.query<PlanRow>(`UPDATE employee_advance_installment_plans SET method=$3,fixed_amount=$4,percentage=$5,first_month=$6,agreement_date=$7,agreement_reference=$8,agreement_document_id=$9
+        WHERE id=$1 AND company_id=$2 AND status='draft' RETURNING ${PLAN_COLUMNS}`,
+      [planId, company, input.method, input.fixedAmount, input.percentage, input.firstMonth, input.agreementDate, input.agreementReference, input.agreementDocumentId])).rows[0];
+      if (!after) throw stale();
+      await this.audit.logEvent({ company_id: company, actor_user_id: actor, action: 'employee_salary_advance.installment_plan.update_draft', entity_type: 'employee_advance_installment_plan', entity_id: planId, before_data: terms(plan), after_data: terms(after) }, c);
+      return { plan: after };
     });
   }
 
@@ -310,6 +340,9 @@ export class AdvanceInstallmentPlanService {
       const plan = await this.plan(c, company, planId, true);
       if (plan.status !== 'approved') throw installmentError(409, 'ADVANCE_INSTALLMENT_PLAN_NOT_APPROVED', 'Only an approved plan can be deferred');
       if (dueMonth < plan.first_month) throw installmentError(409, 'ADVANCE_INSTALLMENT_MONTH_OUTSIDE_PLAN', 'The month is before the plan first month');
+      if ((await c.query("SELECT 1 FROM payroll_employee_advance_recoveries r JOIN employee_advance_installments i ON i.id=r.installment_id AND i.company_id=r.company_id WHERE r.company_id=$1 AND i.advance_id=$2 AND i.due_month=$3 AND r.status='posted'", [company, peek.advance_id, dueMonth])).rowCount) {
+        throw installmentError(409, 'ADVANCE_INSTALLMENT_ALREADY_RECOVERED', 'This installment was already recovered by posted payroll');
+      }
       if ((await c.query("SELECT 1 FROM payroll_drafts WHERE company_id=$1 AND period_month=$2 AND status<>'draft'", [company, dueMonth])).rowCount) {
         throw installmentError(409, 'ADVANCE_INSTALLMENT_FROZEN', 'Payroll for this month is no longer editable; return it to draft through payroll first');
       }
@@ -317,6 +350,7 @@ export class AdvanceInstallmentPlanService {
         if (row.plan_id !== planId) throw installmentError(409, 'ADVANCE_INSTALLMENT_MONTH_OUTSIDE_PLAN', 'This month belongs to another plan version');
         const rec = (await c.query<{ status: string }>("SELECT status FROM payroll_employee_advance_recoveries WHERE company_id=$1 AND installment_id=$2 AND status IN('selected','reserved','posted') LIMIT 1", [company, row.id])).rows[0];
         if (rec?.status === 'selected') throw installmentError(409, 'ADVANCE_INSTALLMENT_RECOVERY_SELECTED', 'Remove the selected payroll recovery for this month first');
+        if (rec?.status === 'posted') throw installmentError(409, 'ADVANCE_INSTALLMENT_ALREADY_RECOVERED', 'This installment was already recovered by posted payroll');
         if (rec) throw installmentError(409, 'ADVANCE_INSTALLMENT_FROZEN', 'This installment is frozen by payroll history');
         if (row.status === 'deferred') return { installment: (await c.query(`SELECT ${INSTALLMENT_COLUMNS} FROM employee_advance_installments i WHERE i.id=$1 AND i.company_id=$2`, [row.id, company])).rows[0], replayed: true };
         await c.query("UPDATE employee_advance_installments SET status='deferred',reason=$3,proposed_amount=NULL,limited_by=NULL,updated_by=$4 WHERE id=$1 AND company_id=$2", [row.id, company, reason, actor]);
