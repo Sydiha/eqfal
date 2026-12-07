@@ -1,5 +1,6 @@
 import { wave01En } from './localizationWave01';
 import { advanceInstallmentsEn } from './advanceInstallments';
+import { relatedPartiesEn } from './relatedParties';
 const en = {
   app: {
     title: 'Eqfal — Financial Close & Operations',
@@ -230,24 +231,31 @@ const en = {
     create: 'New transaction', editTitle: 'Edit transaction', loading: 'Loading partner transactions…', tabs: { transactions: 'Transactions', ledger: 'Partner ledger', mappings: 'Account mapping' },
     balancesCaption: 'Balances as of {{date}}', signNote: 'Positive = credit balance (the company holds or owes this for the partner). Negative = debit balance (the partner owes the company).',
     statusColumn: 'Status', allStatuses: 'All statuses', status: { draft: 'Draft', posted: 'Posted', reversed: 'Reversed' },
-    date: 'Date', type: 'Type', amount: 'Amount (SAR)', channel: 'Paid through', channels: { bank: 'Bank', cash: 'Cash' }, linkedBank: 'Linked to a bank transaction',
+    date: 'Date', type: 'Type', amount: 'Amount (SAR)', channel: 'Paid through', channels: { bank: 'Bank', cash: 'Cash', none: 'No cash movement' }, linkedBank: 'Linked to a bank transaction',
     empty: 'No partner transactions yet.', post: 'Post', delete: 'Delete', deleteDialogTitle: 'Delete draft transaction?', deleteConfirm: 'This draft transaction will be permanently removed. Continue?', reverse: 'Reverse', reverseTitle: 'Reverse partner transaction',
     reverseText: 'This creates a separate journal that cancels the {{type}} of {{amount}} dated {{date}}. The original entry is kept.', reversalDate: 'Reversal date', reversalOf: 'Reversal of',
-    types: { capital_contribution: 'Capital contribution', current_deposit: 'Current-account deposit', current_withdrawal: 'Withdrawal (current account)', loan_received: 'Loan from partner', loan_repayment: 'Loan repayment to partner' },
+    types: { capital_contribution: 'Capital contribution', current_deposit: 'Current-account deposit', current_withdrawal: 'Withdrawal (current account)', loan_received: 'Loan from partner', loan_repayment: 'Loan repayment to partner', capital_reduction: 'Capital reduction', dividend_declaration: 'Dividend declaration', dividend_payment: 'Dividend payment' },
     typeHelp: {
       capital_contribution: 'Partner pays money into the company as capital. Credits the partner capital account.',
       current_deposit: 'Partner pays money into the company without increasing capital. Credits the partner current account.',
       current_withdrawal: 'Ordinary withdrawal. Debits the partner individual current account. It is not a profit distribution or a capital reduction.',
       loan_received: 'Partner lends money to the company. Credits the partner loan account.',
       loan_repayment: 'Company repays a partner loan. Debits the partner loan account.',
+      capital_reduction: 'Company returns capital to the partner after the required authorization. Debits the partner capital account; needs a supporting resolution or approval reference.',
+      dividend_declaration: 'Records an approved dividend as owed to the partner. Debits the distribution account you mapped and credits the dividend payable. No cash moves. The system does not check distributable profit or reserves.',
+      dividend_payment: 'Pays a declared dividend. Debits the dividend payable and credits the bank or cash account.',
     },
-    classes: { capital: 'Capital', current: 'Current account', loan: 'Partner loan' }, choosePartner: 'Choose a partner', bankAccount: 'Bank account', chooseBank: 'Choose a bank account',
+    classes: { capital: 'Capital', current: 'Current account', loan: 'Partner loan', dividend: 'Dividends payable' }, choosePartner: 'Choose a partner', bankAccount: 'Bank account', chooseBank: 'Choose a bank account',
     bankTransaction: 'Bank statement transaction (optional)', noBankTransaction: 'Not linked to a bank statement', bankTransactionHelp: 'Only statement rows with the same account, date, amount and direction are listed. A bank statement is not required.',
     reference: 'Reference', openingBalance: 'Opening balance', personalPayment: 'Personal payment paid for the company', personalReimbursement: 'Reimbursement of personal payment', from: 'From', to: 'To', ledgerChoose: 'Choose a partner and a valid date range.', opening: 'Opening balance', increases: 'Increases', decreases: 'Decreases', closing: 'Closing balance',
     draftsExcluded: '{{count}} draft transaction(s) are not included until posted.', account: 'Account', movement: 'Movement', runningBalance: 'Balance', noMovements: 'No movements in this period.',
     mappingsHelp: 'Accounts are never chosen automatically. Map each partner’s capital, current and loan accounts, and the cash and bank accounts. A transaction cannot be posted until its accounts are mapped.',
-    notMapped: 'Not mapped', mappingInvalid: 'This account is inactive or no longer of an allowed type.', mapKeys: { capital: 'Capital account', current: 'Current account', loan: 'Loan account' }, cashAccounts: 'Cash and bank accounts',
+    notMapped: 'Not mapped', mappingInvalid: 'This account is inactive or no longer of an allowed type.', mapKeys: { capital: 'Capital account', current: 'Current account', loan: 'Loan account', distribution: 'Distribution account (equity)', dividend_payable: 'Dividend payable (liability)' }, cashAccounts: 'Cash and bank accounts',
     errors: {
+      PARTNER_REVERSAL_BREAKS_BALANCE: 'Reversing this would leave the dividend payable negative. Reverse the later payments first.',
+      PARTNER_CAPITAL_REDUCTION_EXCEEDS_BALANCE: 'The reduction exceeds the balance held in the mapped capital account.',
+      PARTNER_DISTRIBUTION_EXCEEDS_BALANCE: 'The dividend payment exceeds the declared dividend payable.',
+      PARTNER_SUPPORT_REFERENCE_REQUIRED: 'Capital and dividend operations need a supporting reference or document, for example the resolution or approval number.', PARTNER_CHANNEL_INVALID: 'A dividend declaration moves no cash; every other type must be paid through the bank or cash.',
       generic: 'The request could not be completed.', PARTNER_TRANSACTION_INVALID: 'Check the partner, date, amount and channel.',
       PARTNER_MAPPING_MISSING: 'Account mapping is missing or invalid for this transaction. Ask the accountant to complete it.', PARTNER_MAPPING_CONFLICT: 'The partner account and the cash/bank account must be different.',
       PARTNER_MAPPING_ACCOUNT_INVALID: 'The account was not found or is inactive.', PARTNER_MAPPING_ACCOUNT_TYPE: 'This account type is not allowed for this mapping.',
@@ -642,6 +650,7 @@ const en = {
   },
   whtReviews:{sourceTypes:{document:'Document',obligation:'Obligation',bank_transaction:'Bank transaction'},assessments:{unknown:'Unknown',resident:'Resident',non_resident:'Non-resident'},title:'Withholding tax review',boundary:'Readiness review only; no tax rate, liability, treaty outcome, filing, or posting is determined.',loadError:'Unable to load WHT reviews.',actionError:'The WHT review action failed.',sourceType:'Source type',sourceId:'Source ID',source:'Source',referenceUnavailable:'Reference unavailable',counterparty:'Counterparty',assessment:'Non-resident assessment',category:'Payment / service category',basis:'Evidence basis / reference',reviewRequired:'Professional review required',actions:'Actions',create:'Create review',edit:'Edit',save:'Save',cancel:'Cancel',submit:'Submit for review',notApplicable:'Review: not applicable',applicable:'Review: applicable',yes:'Yes',no:'No'},
   ...advanceInstallmentsEn,
+  ...relatedPartiesEn,
   ...wave01En,
 } as const;
 

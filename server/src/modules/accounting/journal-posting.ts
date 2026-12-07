@@ -17,6 +17,7 @@ import { verifyCarryforwardReview } from '../fiscal-years/fiscal-year-carryforwa
 import { assertLedgerSourceAuthority, assertFiscalYearNotInCutoverPath, assertCutoverPostingContext } from './ledger-source-authority';
 import { assertFiscalYearOpen, FiscalYearClosedError } from './fiscal-year-posting.guard';
 import { partnerJournalIsExact, partnerReversalJournalIsExact } from './partner-transaction-posting';
+import { relatedPartyJournalIsExact, relatedPartyReversalJournalIsExact } from './related-party-posting';
 import { isPersonalPaymentSourceType, personalPaymentJournalIsExact, personalReimbursementJournalIsExact, resolveBankLedgerAccount } from './personal-payment-posting';
 
 export { JournalPostingValidationError, JournalPostingNotFoundError, JournalPostingConflictError, OpeningBalanceJournalBlockedError, LedgerSourceAuthorityBlockedError };
@@ -41,7 +42,7 @@ type Journal = {
 };
 
 async function source(companyId: string, type: string, id: string, client: PoolClient) {
-  if (type !== 'periodic_adjustment' && type !== 'partner_transaction' && type !== 'partner_transaction_reversal' && !isPersonalPaymentSourceType(type) && !isOperationalSourceType(type)) {
+  if (type !== 'periodic_adjustment' && type !== 'partner_transaction' && type !== 'partner_transaction_reversal' && type !== 'related_party_transaction' && type !== 'related_party_transaction_reversal' && !isPersonalPaymentSourceType(type) && !isOperationalSourceType(type)) {
     throw new JournalPostingValidationError('Unsupported operational source type');
   }
   const row = (
@@ -330,6 +331,14 @@ export async function postJournalInTransaction(
 
     if (journal.source_type === 'partner_transaction' && !(await partnerJournalIsExact(client, companyId, id, operationalSource.context, operationalSource.amount))) {
       throw new JournalPostingValidationError('Partner transaction journal must use the configured partner and cash/bank accounts');
+    }
+
+    if (journal.source_type === 'related_party_transaction' && !(await relatedPartyJournalIsExact(client, companyId, id, operationalSource.context, operationalSource.amount))) {
+      throw new JournalPostingValidationError('Related-party transaction journal must use the configured related-party and cash/bank accounts');
+    }
+
+    if (journal.source_type === 'related_party_transaction_reversal' && !(await relatedPartyReversalJournalIsExact(client, companyId, id, operationalSource.context))) {
+      throw new JournalPostingValidationError('Related-party transaction reversal journal must mirror the original journal');
     }
 
     if (journal.source_type === 'personal_payment' && !(await personalPaymentJournalIsExact(client, companyId, id, operationalSource.context, operationalSource.amount))) {

@@ -3,6 +3,7 @@ import { Stack, Tabs } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import { Banking } from './Banking';
 import { BankTransactionsView } from './BankTransactionsView';
+import { BankClassificationPanel } from './BankClassificationPanel';
 import { SettlementPanel } from './SettlementPanel';
 import { CustodyPanel } from './CustodyPanel';
 import { BankStatementReconciliation } from './BankStatementReconciliation';
@@ -138,6 +139,7 @@ export function BankingWorkspace(props: Props) {
     <IndependentScopeNote page={scopeNotePage[section]}/>
 
     {section === 'transactions' && <BankTransactionsView canView={props.canView} canMatch={props.canMatch} canReconcile={props.canReconcile} canCreateManual={props.canCreateManual} onUnauthorized={props.onUnauthorized}/>} 
+    {section === 'transactions' && props.canView && <BankClassificationPanel canClassify={props.canMatch} canDraft={capabilities.includes('accounting.journal.create')} onUnauthorized={props.onUnauthorized}/>}
 
     {coreSection && <div className={`banking-core banking-core--${coreSection}`}>
       <Banking

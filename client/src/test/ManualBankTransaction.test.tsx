@@ -47,8 +47,8 @@ describe.each(['en', 'ar'] as const)('manual bank transactions (%s)', (lang) => 
     expect(posts).toHaveLength(0);
     fireEvent.click(within(dialog).getByRole('textbox', { name: /Category|التصنيف/ }));
     const names = lang === 'en'
-      ? { off: ['Cash deposit', 'Cash withdrawal', 'Incoming transfer', 'Outgoing transfer', 'Inter-account transfer', 'Bank fees', 'Refund'], on: ['Customer receipt', 'Supplier payment', 'Government payment', 'Other'] }
-      : { off: ['إيداع نقدي', 'سحب نقدي', 'تحويل وارد', 'تحويل صادر', 'تحويل بين حسابات الشركة', 'رسوم بنكية', 'استرداد'], on: ['تحصيل من عميل', 'سداد لمورد', 'دفعة حكومية', 'أخرى'] };
+      ? { off: ['Refund'], on: ['Customer receipt', 'Supplier payment', 'Government payment', 'Other', 'Cash deposit', 'Cash withdrawal', 'Incoming transfer', 'Outgoing transfer', 'Inter-account transfer', 'Bank fees'] }
+      : { off: ['استرداد'], on: ['تحصيل من عميل', 'سداد لمورد', 'دفعة حكومية', 'أخرى', 'إيداع نقدي', 'سحب نقدي', 'تحويل وارد', 'تحويل صادر', 'تحويل بين حسابات الشركة', 'رسوم بنكية'] };
     for (const name of names.off) expect(await screen.findByRole('option', { name: new RegExp(name), hidden: true }), name).toHaveAttribute('data-combobox-disabled', 'true');
     for (const name of names.on) expect(await screen.findByRole('option', { name: new RegExp(`^${name}$`), hidden: true }), name).not.toHaveAttribute('data-combobox-disabled');
   });
@@ -79,7 +79,7 @@ describe.each(['en', 'ar'] as const)('manual bank transactions (%s)', (lang) => 
     const dialog = await screen.findByRole('dialog');
     const category = within(dialog).getByRole('textbox', { name: /Category|التصنيف/ });
     fireEvent.click(category);
-    fireEvent.click(await screen.findByRole('option', { name: new RegExp(lang === 'en' ? 'Cash deposit' : 'إيداع نقدي'), hidden: true }));
+    fireEvent.click(await screen.findByRole('option', { name: new RegExp(lang === 'en' ? 'Refund' : 'استرداد'), hidden: true }));
     expect(category).toHaveValue('');
     fireEvent.click(category);
     fireEvent.click(await screen.findByRole('option', { name: lang === 'en' ? 'Customer receipt' : 'تحصيل من عميل', hidden: true }));

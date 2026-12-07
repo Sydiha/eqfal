@@ -12,6 +12,8 @@ import { documentSettlementRouter } from './modules/banking/document-settlement.
 import { custodyRouter } from './modules/banking/custody.router';
 import { partnerRouter } from './modules/partners/partner.router';
 import { partnerTransactionRouter } from './modules/partners/partner-transaction.router';
+import { relatedPartyRouter } from './modules/related-parties/related-party.router';
+import { bankClassificationRouter } from './modules/banking/bank-classification';
 import { personalPaymentRouter } from './modules/personal-payments/personal-payment.router';
 import { payrollRouter } from './modules/payroll/payroll.router';
 import { employeeCostRouter } from './modules/employee-costs/employee-cost.router';
@@ -87,6 +89,8 @@ app.use('/api', documentSettlementRouter);
 app.use('/api', custodyRouter);
 app.use('/api', partnerRouter);
 app.use('/api', partnerTransactionRouter);
+app.use('/api', relatedPartyRouter);
+app.use('/api', bankClassificationRouter);
 app.use('/api', personalPaymentRouter);
 app.use('/api', employeeCostRouter);
 app.use('/api', bonusRouter);

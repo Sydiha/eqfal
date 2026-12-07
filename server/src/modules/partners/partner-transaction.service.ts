@@ -3,8 +3,8 @@ import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import { postJournalInTransaction } from '../accounting/journal-posting';
 import { assertAccountingDateWritable } from '../monthly-close/accounting-period.guard';
 import {
-  PARTNER_MAPPING_ACCOUNT_TYPES, PartnerMappingKey, PartnerTransactionType, inflow, isPartnerMappingKey, isPartnerTransactionType,
-  journalSides, loadPartnerPostingAccounts, mappingKeyFor,
+  PARTNER_MAPPING_ACCOUNT_TYPES, PartnerMappingKey, PartnerTransactionType, REFERENCE_REQUIRED_TYPES, inflow, isNoCashType, isPartnerMappingKey, isPartnerTransactionType,
+  loadPartnerPostingAccounts,
 } from '../accounting/partner-transaction-posting';
 
 /** Stable, client-readable failure. `code` never changes; `message` is for logs and support. */
@@ -15,7 +15,7 @@ const invalid = (message: string, code = 'PARTNER_TRANSACTION_INVALID') => new P
 const conflict = (code: string, message: string) => new PartnerTransactionError(409, code, message);
 const notFound = (what = 'Not found') => new PartnerTransactionError(404, 'PARTNER_TRANSACTION_NOT_FOUND', what);
 
-export type Channel = 'bank' | 'cash';
+export type Channel = 'bank' | 'cash' | 'none';
 export type PartnerTransactionInput = {
   partnerId: string; type: PartnerTransactionType; date: string; amount: string; channel: Channel; bankAccountId: string | null;
   bankTransactionId: string | null; documentId: string | null; reference: string | null; description: string | null;
@@ -26,7 +26,7 @@ export type PartnerTransactionRow = {
   status: 'draft' | 'posted' | 'reversed'; journal_entry_id: string | null; reversal_journal_id: string | null; posted_at: string | null; reversed_at: string | null;
   reversal_date: string | null; reversal_reason: string | null; version: number; created_at: string;
 };
-type Class = PartnerMappingKey;
+type Class = 'capital' | 'current' | 'loan' | 'dividend';
 export type LedgerMovement = {
   date: string; kind: 'opening_balance' | 'transaction' | 'reversal' | 'personal_payment' | 'personal_reimbursement'; account_class: Class; transaction_id: string | null; transaction_type: PartnerTransactionType | null;
   effect: string; running_balance: string; reference: string | null; description: string | null; channel: Channel | null; journal_entry_id: string | null;
@@ -70,7 +70,7 @@ export class PartnerTransactionService {
   async mappings(companyId: string, includeAccounts = false) {
     const partnerRows = (await this.db.query(
       `SELECT m.partner_id, p.name partner_name, m.mapping_key, m.account_id, a.code account_code, a.name account_name, a.account_type, a.is_active,
-              (a.is_active AND a.account_type = ANY (CASE m.mapping_key WHEN 'capital' THEN ARRAY['equity'] WHEN 'current' THEN ARRAY['equity','liability'] ELSE ARRAY['liability'] END)) AS valid
+              (a.is_active AND a.account_type = ANY (CASE m.mapping_key WHEN 'capital' THEN ARRAY['equity'] WHEN 'distribution' THEN ARRAY['equity'] WHEN 'current' THEN ARRAY['equity','liability'] ELSE ARRAY['liability'] END)) AS valid
          FROM partner_account_mappings m JOIN partners p ON p.id=m.partner_id AND p.company_id=m.company_id JOIN accounts a ON a.id=m.account_id AND a.company_id=m.company_id
         WHERE m.company_id=$1 ORDER BY p.name, m.mapping_key`, [companyId])).rows;
     const cashRows = (await this.db.query(
@@ -157,6 +157,12 @@ export class PartnerTransactionService {
     if (years[0]!.status !== 'open') throw conflict('PARTNER_FISCAL_YEAR_CLOSED', 'The fiscal year of the transaction date is closed');
     await assertAccountingDateWritable(companyId, input.date, c);
 
+    if (isNoCashType(input.type) !== (input.channel === 'none')) {
+      throw invalid(isNoCashType(input.type) ? 'A dividend declaration moves no cash and must use the "none" channel' : 'This transaction moves cash; choose bank or cash', 'PARTNER_CHANNEL_INVALID');
+    }
+    if (REFERENCE_REQUIRED_TYPES.includes(input.type) && !input.reference && !input.documentId) {
+      throw invalid('Capital and dividend operations need a supporting reference or document (for example the resolution or approval number)', 'PARTNER_SUPPORT_REFERENCE_REQUIRED');
+    }
     if (input.channel === 'bank') {
       if (!input.bankAccountId) throw invalid('A bank transaction needs its bank account');
       const bank = (await c.query<{ is_active: boolean; currency_code: string }>('SELECT is_active, currency_code FROM bank_accounts WHERE id=$1 AND company_id=$2 FOR SHARE', [input.bankAccountId, companyId])).rows[0];
@@ -169,7 +175,7 @@ export class PartnerTransactionService {
         throw conflict('PARTNER_CURRENCY_MISMATCH', 'The bank account currency differs from the functional currency; foreign-currency partner transactions are not supported');
       }
     } else if (input.bankAccountId || input.bankTransactionId) {
-      throw invalid('A cash transaction cannot name a bank account or bank transaction');
+      throw invalid('A cash or no-cash transaction cannot name a bank account or bank transaction');
     }
 
     if (input.bankTransactionId) {
@@ -273,10 +279,18 @@ export class PartnerTransactionService {
       if (!partner) throw notFound('Partner not found');
       if (!partner.is_active) throw conflict('PARTNER_INACTIVE', 'The partner is inactive');
 
+      await this.assertDistributionBalance(c, companyId, row.partner_id, row.transaction_type, row.amount, 'post');
+      if (REFERENCE_REQUIRED_TYPES.includes(row.transaction_type) && !row.reference && !row.document_id) {
+        throw conflict('PARTNER_SUPPORT_REFERENCE_REQUIRED', 'Capital and dividend operations need a supporting reference or document before posting');
+      }
       const accounts = await loadPartnerPostingAccounts(c, companyId, row.partner_id, row.transaction_type, row.bank_account_id, true);
-      const missing = [...(accounts.partnerAccountId ? [] : [`partner:${mappingKeyFor(row.transaction_type)}`]), ...(accounts.cashAccountId ? [] : [row.bank_account_id ? 'bank_account' : 'cash'])];
-      if (missing.length) throw conflict('PARTNER_MAPPING_MISSING', `Missing or invalid account mappings: ${missing.join(', ')}`);
-      if (accounts.partnerAccountId === accounts.cashAccountId) throw conflict('PARTNER_MAPPING_CONFLICT', 'The partner account and the cash/bank account must differ');
+      if (accounts.missing.length) throw conflict('PARTNER_MAPPING_MISSING', `Missing or invalid account mappings: ${accounts.missing.join(', ')}`);
+      if (row.transaction_type === 'capital_reduction') {
+        // Account-level limit: a reduction can never exceed what the mapped capital account currently holds (posted journals only).
+        const held = (await c.query<{ b: string }>("SELECT (COALESCE(SUM(l.credit),0)-COALESCE(SUM(l.debit),0))::text b FROM journal_lines l JOIN journal_entries j ON j.id=l.journal_entry_id AND j.company_id=l.company_id WHERE l.company_id=$1 AND l.account_id=$2 AND j.status='posted' AND j.fiscal_year_id=(SELECT id FROM fiscal_years WHERE company_id=$1 AND $3::date BETWEEN start_date AND end_date)", [companyId, accounts.debitAccountId, row.transaction_date])).rows[0]!.b;
+        if (Math.round(Number(held) * 100) < Math.round(Number(row.amount) * 100)) throw conflict('PARTNER_CAPITAL_REDUCTION_EXCEEDS_BALANCE', 'The reduction exceeds the balance held in the mapped capital account');
+      }
+      if (accounts.debitAccountId === accounts.creditAccountId) throw conflict('PARTNER_MAPPING_CONFLICT', 'The debit and credit accounts must differ');
 
       const years = (await c.query<{ id: string }>('SELECT id FROM fiscal_years WHERE company_id=$1 AND $2::date BETWEEN start_date AND end_date', [companyId, row.transaction_date])).rows;
       if (years.length !== 1) throw conflict('PARTNER_FISCAL_YEAR_UNRESOLVED', years.length === 0 ? 'No fiscal year covers the transaction date' : 'More than one fiscal year covers the transaction date');
@@ -287,7 +301,7 @@ export class PartnerTransactionService {
         `INSERT INTO journal_entries(company_id,fiscal_year_id,accounting_date,description,reference,source_type,source_id,entry_type,status,created_by)
          VALUES($1,$2,$3,$4,$5,'partner_transaction',$6,'standard','draft',$7) RETURNING id`,
         [companyId, years[0]!.id, row.transaction_date, label, reference, id, actor])).rows[0]!;
-      const { debit, credit } = journalSides(row.transaction_type, accounts.partnerAccountId!, accounts.cashAccountId!);
+      const debit = accounts.debitAccountId!, credit = accounts.creditAccountId!;
       await c.query('INSERT INTO journal_lines(company_id,journal_entry_id,account_id,debit,credit,memo,sequence) VALUES($1,$2,$3,$4,0,$5,1),($1,$2,$6,0,$4,$5,2)',
         [companyId, journal.id, debit, row.amount, row.transaction_type, credit]);
       await postJournalInTransaction(c, companyId, actor, journal.id);
@@ -304,11 +318,36 @@ export class PartnerTransactionService {
   }
 
   /** Reverses a POSTED partner transaction with a separate, balanced, swapped journal (the original journal is never touched) and marks it reversed. */
+  /** Dividend payments cannot exceed the declared payable and reversing a declaration cannot leave it negative. Capital is not limited here because opening capital may predate partner transactions. Partner row lock serializes concurrent changes. */
+  private async assertDistributionBalance(c: PoolClient, companyId: string, partnerId: string, type: string, amount: string, op: 'post' | 'reverse') {
+    const plus: Record<string, string> = { dividend_declaration: 'dividend' };
+    const minus: Record<string, string> = { dividend_payment: 'dividend' };
+    const cls = plus[type] ?? minus[type];
+    if (!cls) return;
+    const reducing = type in minus;
+    if ((op === 'post') !== reducing) return;
+    await c.query('SELECT 1 FROM partners WHERE id=$1 AND company_id=$2 FOR UPDATE', [partnerId, companyId]);
+    const ups = 'dividend_declaration', downs = 'dividend_payment';
+    const bal = (await c.query<{ b: string }>("SELECT COALESCE(SUM(CASE WHEN transaction_type=$3 THEN amount ELSE -amount END),0)::text b FROM partner_transactions WHERE company_id=$1 AND partner_id=$2 AND status='posted' AND transaction_type IN ($3,$4)", [companyId, partnerId, ups, downs])).rows[0]!.b;
+    const remaining = Number(bal) * 100 - Number(amount) * 100;
+    if (Math.round(remaining) < 0) throw conflict(op === 'post' ? 'PARTNER_DISTRIBUTION_EXCEEDS_BALANCE' : 'PARTNER_REVERSAL_BREAKS_BALANCE', op === 'post' ? 'The amount exceeds the outstanding balance of this account' : 'Reversing this transaction would leave the account balance negative');
+  }
+
   async reverse(companyId: string, actor: string, id: string, input: { date: string; reason: string }) {
     return this.tx(async (c) => {
       const row = await this.lockRow(c, companyId, id);
       if (row.status !== 'posted') throw conflict('PARTNER_TRANSACTION_NOT_POSTED', 'Only a posted partner transaction can be reversed');
+      await this.assertDistributionBalance(c, companyId, row.partner_id, row.transaction_type, row.amount, 'reverse');
       if (input.date < row.transaction_date) throw invalid('Reversal date cannot precede the transaction date', 'PARTNER_REVERSAL_DATE_INVALID');
+      if (row.transaction_type === 'capital_contribution') {
+        // Reversing a contribution must not leave the capital account with a debit balance because a later reduction already used it.
+        const cap = (await c.query<{ account_id: string }>('SELECT account_id FROM journal_lines WHERE journal_entry_id=$1 AND company_id=$2 AND credit>0 ORDER BY sequence LIMIT 1', [row.journal_entry_id, companyId])).rows[0];
+        if (cap) {
+          await c.query('SELECT 1 FROM partners WHERE id=$1 AND company_id=$2 FOR UPDATE', [row.partner_id, companyId]);
+          const held = (await c.query<{ b: string }>("SELECT (COALESCE(SUM(l.credit),0)-COALESCE(SUM(l.debit),0))::text b FROM journal_lines l JOIN journal_entries j ON j.id=l.journal_entry_id AND j.company_id=l.company_id WHERE l.company_id=$1 AND l.account_id=$2 AND j.status='posted' AND j.fiscal_year_id=(SELECT id FROM fiscal_years WHERE company_id=$1 AND $3::date BETWEEN start_date AND end_date)", [companyId, cap.account_id, input.date])).rows[0]!.b;
+          if (Math.round(Number(held) * 100) < Math.round(Number(row.amount) * 100)) throw conflict('PARTNER_REVERSAL_BREAKS_BALANCE', 'Reversing this would leave the capital account negative; reverse the later capital reductions first');
+        }
+      }
       const years = (await c.query<{ id: string }>('SELECT id FROM fiscal_years WHERE company_id=$1 AND $2::date BETWEEN start_date AND end_date', [companyId, input.date])).rows;
       if (years.length !== 1) throw conflict('PARTNER_FISCAL_YEAR_UNRESOLVED', years.length === 0 ? 'No fiscal year covers the reversal date' : 'More than one fiscal year covers the reversal date');
       const lines = (await c.query<{ account_id: string; debit: string; credit: string; memo: string | null; sequence: number }>(
@@ -357,8 +396,8 @@ export class PartnerTransactionService {
           WHERE i.company_id=$1 AND ($2::uuid IS NULL OR i.partner_id=$2) AND i.partner_id IS NOT NULL AND i.category IN ('partner_capital','partner_current','partner_loan')
          UNION ALL
          SELECT t.partner_id, 'transaction', t.transaction_date::text,
-                (CASE t.transaction_type WHEN 'capital_contribution' THEN 'capital' WHEN 'loan_received' THEN 'loan' WHEN 'loan_repayment' THEN 'loan' ELSE 'current' END),
-                (CASE WHEN t.transaction_type IN ('capital_contribution','current_deposit','loan_received') THEN t.amount ELSE -t.amount END)::text, t.id, t.transaction_type,
+                (CASE t.transaction_type WHEN 'capital_contribution' THEN 'capital' WHEN 'capital_reduction' THEN 'capital' WHEN 'loan_received' THEN 'loan' WHEN 'loan_repayment' THEN 'loan' WHEN 'dividend_declaration' THEN 'dividend' WHEN 'dividend_payment' THEN 'dividend' ELSE 'current' END),
+                (CASE WHEN t.transaction_type IN ('capital_contribution','current_deposit','loan_received','dividend_declaration') THEN t.amount ELSE -t.amount END)::text, t.id, t.transaction_type,
                 t.reference, t.description, t.channel, t.journal_entry_id, t.bank_transaction_id, t.document_id, 1, t.created_at
            FROM partner_transactions t WHERE t.company_id=$1 AND ($2::uuid IS NULL OR t.partner_id=$2) AND t.status IN ('posted','reversed')
          UNION ALL
@@ -371,8 +410,8 @@ export class PartnerTransactionService {
           WHERE r.company_id=$1 AND r.journal_entry_id IS NOT NULL AND py.partner_id IS NOT NULL AND ($2::uuid IS NULL OR py.partner_id=$2)
          UNION ALL
          SELECT t.partner_id, 'reversal', t.reversal_date::text,
-                (CASE t.transaction_type WHEN 'capital_contribution' THEN 'capital' WHEN 'loan_received' THEN 'loan' WHEN 'loan_repayment' THEN 'loan' ELSE 'current' END),
-                (CASE WHEN t.transaction_type IN ('capital_contribution','current_deposit','loan_received') THEN -t.amount ELSE t.amount END)::text, t.id, t.transaction_type,
+                (CASE t.transaction_type WHEN 'capital_contribution' THEN 'capital' WHEN 'capital_reduction' THEN 'capital' WHEN 'loan_received' THEN 'loan' WHEN 'loan_repayment' THEN 'loan' WHEN 'dividend_declaration' THEN 'dividend' WHEN 'dividend_payment' THEN 'dividend' ELSE 'current' END),
+                (CASE WHEN t.transaction_type IN ('capital_contribution','current_deposit','loan_received','dividend_declaration') THEN -t.amount ELSE t.amount END)::text, t.id, t.transaction_type,
                 t.reference, t.reversal_reason, t.channel, t.reversal_journal_id, t.bank_transaction_id, t.document_id, 2, t.reversed_at
            FROM partner_transactions t WHERE t.company_id=$1 AND ($2::uuid IS NULL OR t.partner_id=$2) AND t.status='reversed'
        ) x WHERE x.eff_date <= $3 ORDER BY x.eff_date, x.ord, x.created_at`,
@@ -384,9 +423,9 @@ export class PartnerTransactionService {
     const partner = (await this.db.query<{ id: string; name: string; is_active: boolean }>('SELECT id,name,is_active FROM partners WHERE id=$1 AND company_id=$2', [partnerId, companyId])).rows[0];
     if (!partner) throw notFound('Partner not found');
     const rows = await this.movementRows(companyId, partnerId, to);
-    const running: Record<Class, bigint> = { capital: 0n, current: 0n, loan: 0n };
-    const opening: Record<Class, bigint> = { capital: 0n, current: 0n, loan: 0n };
-    const totals: Record<Class, { increase: bigint; decrease: bigint }> = { capital: { increase: 0n, decrease: 0n }, current: { increase: 0n, decrease: 0n }, loan: { increase: 0n, decrease: 0n } };
+    const running: Record<Class, bigint> = { capital: 0n, current: 0n, loan: 0n, dividend: 0n };
+    const opening: Record<Class, bigint> = { capital: 0n, current: 0n, loan: 0n, dividend: 0n };
+    const totals: Record<Class, { increase: bigint; decrease: bigint }> = { capital: { increase: 0n, decrease: 0n }, current: { increase: 0n, decrease: 0n }, loan: { increase: 0n, decrease: 0n }, dividend: { increase: 0n, decrease: 0n } };
     const movements: LedgerMovement[] = [];
     for (const r of rows) {
       const effect = toHalalas(r.effect);
@@ -400,7 +439,7 @@ export class PartnerTransactionService {
         bank_transaction_id: r.bank_transaction_id, document_id: r.document_id });
     }
     const drafts = Number((await this.db.query<{ n: string }>("SELECT COUNT(*)::text n FROM partner_transactions WHERE company_id=$1 AND partner_id=$2 AND status='draft' AND transaction_date<=$3", [companyId, partnerId, to])).rows[0]!.n);
-    const classes = Object.fromEntries((['capital', 'current', 'loan'] as Class[]).map((k) => [k, {
+    const classes = Object.fromEntries((['capital', 'current', 'loan', 'dividend'] as Class[]).map((k) => [k, {
       opening_balance: fromHalalas(opening[k]), increases: fromHalalas(totals[k].increase), decreases: fromHalalas(totals[k].decrease), closing_balance: fromHalalas(running[k]),
     }]));
     return { partner: { id: partner.id, name: partner.name, is_active: partner.is_active }, from, to, sign_convention: 'credit_positive', classes, movements, draft_transactions_excluded: drafts };
@@ -411,14 +450,14 @@ export class PartnerTransactionService {
     const rows = await this.movementRows(companyId, null, asOf);
     const by = new Map<string, Record<Class, bigint>>();
     for (const r of rows) {
-      const entry = by.get(r.partner_id) ?? { capital: 0n, current: 0n, loan: 0n };
+      const entry = by.get(r.partner_id) ?? { capital: 0n, current: 0n, loan: 0n, dividend: 0n };
       entry[r.account_class] += toHalalas(r.effect);
       by.set(r.partner_id, entry);
     }
     const partners = (await this.db.query<{ id: string; name: string }>('SELECT id,name FROM partners WHERE company_id=$1 ORDER BY name', [companyId])).rows;
     return {
       as_of: asOf, sign_convention: 'credit_positive',
-      partners: partners.filter((p) => by.has(p.id)).map((p) => { const b = by.get(p.id)!; return { partner_id: p.id, partner_name: p.name, capital: fromHalalas(b.capital), current: fromHalalas(b.current), loan: fromHalalas(b.loan) }; }),
+      partners: partners.filter((p) => by.has(p.id)).map((p) => { const b = by.get(p.id)!; return { partner_id: p.id, partner_name: p.name, capital: fromHalalas(b.capital), current: fromHalalas(b.current), loan: fromHalalas(b.loan), dividend: fromHalalas(b.dividend) }; }),
     };
   }
 }

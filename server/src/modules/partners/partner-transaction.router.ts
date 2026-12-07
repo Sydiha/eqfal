@@ -56,7 +56,7 @@ function parseInput(body: unknown): PartnerTransactionInput {
   const amount = typeof body['amount'] === 'number' ? String(body['amount']) : body['amount'];
   const channel = body['channel'];
   if (!partnerId || !isPartnerTransactionType(type) || !validDate(body['transaction_date']) || typeof amount !== 'string' || !MONEY.test(amount) || Number(amount) <= 0) throw bad();
-  if (channel !== 'bank' && channel !== 'cash') throw bad();
+  if (channel !== 'bank' && channel !== 'cash' && channel !== 'none') throw bad();
   const optionalUuid = (v: unknown) => { if (v === null || v === undefined || v === '') return null; const id = uuid(v); if (!id) throw bad(); return id; };
   return {
     partnerId, type, date: body['transaction_date'], amount: Number(amount).toFixed(2), channel: channel as Channel,
