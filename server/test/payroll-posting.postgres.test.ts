@@ -26,13 +26,13 @@ db('payroll posting (PostgreSQL)',()=>{
   const post=()=>poster.client.req('POST',`/payroll/drafts/${draft.id}/accounting-post`,{});
   return {owner,editor,approver,poster,outsider,co,other,fy,employee,accounts,draft,post};
  }
- async function recognizeSeparateAward(x:Awaited<ReturnType<typeof fixture>>, liability:string, amount:string, recognizer:Awaited<ReturnType<typeof h.user>>) {
+ async function recognizeSeparateAward(x:Awaited<ReturnType<typeof fixture>>, liability:string, amount:string, recognizer:Awaited<ReturnType<typeof h.user>>, awardCode='retention') {
   const [award]=await h.q<{id:string}>(`
     INSERT INTO employee_bonus_entitlements(company_id,employee_id,request_key,frequency,period_start,period_end,
       eligibility_condition,recognition_condition,calculation_method,calculation_value,basic_salary,
       applicable_allowances,created_by,approved_by,approved_at,award_code)
-    VALUES($1,$2,$3,'monthly','2026-03-01','2026-03-31','Eligible','Verified','fixed',$4,0,0,$5,$6,now(),'retention') RETURNING id
-  `,[x.co,x.employee,randomUUID(),amount,x.editor.id,x.approver.id]);
+    VALUES($1,$2,$3,'monthly','2026-03-01','2026-03-31','Eligible','Verified','fixed',$4,0,0,$5,$6,now(),$7) RETURNING id
+  `,[x.co,x.employee,randomUUID(),amount,x.editor.id,x.approver.id,awardCode]);
   const recognized=await recognizer.client.req('POST',`/employee-bonuses/${award!.id}/recognition`,{
     fulfilled_on:'2026-03-15',accounting_date:'2026-03-15',evidence:'Separate approved retention award',
     expense_account_id:x.accounts[0],liability_account_id:liability,
@@ -316,6 +316,111 @@ db('payroll posting (PostgreSQL)',()=>{
 
 
 
+ });
+ async function bonusIntegrityBank(x:Awaited<ReturnType<typeof fixture>>) {
+  const cash=await h.account(x.co,'BANK','asset','current_asset');
+  await h.q("UPDATE accounts SET cash_role='cash' WHERE id=$1",[cash]);
+  const [bank]=await h.q<{id:string}>("INSERT INTO bank_accounts(company_id,display_name,currency_code,created_by) VALUES($1,'Bank','SAR',$2) RETURNING id",[x.co,x.owner.id]);
+  await h.q("INSERT INTO bank_account_ledger_links(company_id,bank_account_id,account_id,valid_from,created_by) VALUES($1,$2,$3,'2026-01-01',$4)",[x.co,bank!.id,cash,x.owner.id]);
+  const tx=async(amount:string,date:string)=>(await h.q<{id:string}>(`INSERT INTO bank_transactions(company_id,bank_account_id,transaction_date,amount,currency_code,description,bank_reference,fingerprint,fingerprint_strength,source_kind,manual_category,created_by_user_id)
+    VALUES($1,$2,$3,$4,'SAR','Bonus',$5,$6,'strong','manual','other',$7) RETURNING id`,[x.co,bank!.id,date,amount,randomUUID(),randomUUID().replaceAll('-',''),x.owner.id]))[0]!.id;
+  return {cash,tx};
+ }
+ async function bonusIntegritySnapshot(co:string) {
+  return {
+    journals:await h.q("SELECT count(*)::int n FROM journal_entries WHERE company_id=$1",[co]),
+    lines:await h.q("SELECT count(*)::int n,COALESCE(sum(debit),0)::text d,COALESCE(sum(credit),0)::text c FROM journal_lines WHERE company_id=$1",[co]),
+    balances:await h.q("SELECT kind,count(*)::int n,sum(amount)::text amount FROM employee_bonus_balance_entries WHERE company_id=$1 GROUP BY kind ORDER BY kind",[co]),
+    audits:await h.q("SELECT count(*)::int n FROM audit_log WHERE company_id=$1 AND action LIKE 'employee_bonus.reverse%'",[co]),
+  };
+ }
+ it('rejects cumulative bank reversals above the original bonus payment, closed periods and same-actor reversal without changing balances or journals',async()=>{
+  const x=await fixture('bonus-rev-bank',false);
+  const liability=await h.account(x.co,'BONUS','liability','current_liability');
+  const {tx}=await bonusIntegrityBank(x);
+  const recognizer=await h.user('bonus-rev-bank-recognizer');
+  await h.member(x.co,recognizer.id,['employee.view','employee_cost.salary.view','employee_cost.approve','accounting.journal.post']);
+  await recognizer.client.login();
+  const award=await recognizeSeparateAward(x,liability,'1000.00',recognizer);
+  const cashier=await h.user('bonus-rev-bank-cashier');
+  await h.member(x.co,cashier.id,['payroll.view','payroll.settlement.create','bank.view','bank.reconcile','employee_cost.salary.view',
+    'employee.view','employee_cost.payment.reverse','accounting.journal.post']);
+  await cashier.client.login();
+  const [recognitionLine]=await h.q<{id:string}>('SELECT l.id FROM journal_lines l JOIN employee_bonus_recognitions r ON r.company_id=l.company_id AND r.journal_id=l.journal_entry_id WHERE r.entitlement_id=$1 AND l.credit>0',[award.entitlement_id]);
+  const paid=await cashier.client.req('POST','/payroll/settlements',{bank_transaction_id:await tx('-1000','2026-03-16'),liability_line_id:recognitionLine!.id,amount:'1000',idempotency_key:randomUUID()});
+  expect(paid.status,JSON.stringify(paid.json)).toBe(201);
+  const [payment]=await h.q<{id:string}>("SELECT id FROM employee_bonus_balance_entries WHERE company_id=$1 AND entitlement_id=$2 AND kind='bank'",[x.co,award.entitlement_id]);
+  const reverser=await h.user('bonus-rev-bank-reverser');
+  await h.member(x.co,reverser.id,['employee.view','employee_cost.salary.view','employee_cost.payment.reverse','accounting.journal.post','bank.view','bank.reconcile']);
+  await reverser.client.login();
+  const url=`/employee-bonuses/${award.entitlement_id}/bank-reversals`;
+  const body=async(amount:string,date='2026-03-20')=>({payment_id:payment!.id,bank_transaction_id:await tx(amount,date),amount,reason:'Verified employee refund',idempotency_key:randomUUID()});
+  const rejected=async(req:object,client:typeof reverser.client,status:number,code:string)=>{
+    const before=await bonusIntegritySnapshot(x.co);
+    const res=await client.req('POST',url,req);
+    expect(res.status,JSON.stringify(res.json)).toBe(status);
+    expect(res.json.code).toBe(code);
+    expect(await bonusIntegritySnapshot(x.co)).toEqual(before);
+    return res;
+  };
+  // Separation of duties: the user who recorded the payment cannot reverse it, even holding every capability.
+  await rejected(await body('100'),cashier.client,403,'BONUS_REVERSAL_SEPARATION_REQUIRED');
+  // Cumulative bank reversals: 600 is accepted, a further 500 would exceed the 1,000 original payment.
+  const first=await reverser.client.req('POST',url,await body('600'));
+  expect(first.status,JSON.stringify(first.json)).toBe(201);
+  await rejected(await body('500'),reverser.client,409,'BONUS_REVERSAL_BLOCKED');
+  expect((await reverser.client.req('POST',url,await body('400'))).status).toBe(201);
+  await rejected(await body('0.01'),reverser.client,409,'BONUS_REVERSAL_BLOCKED');
+  expect(await h.q("SELECT sum(amount)::text restored FROM employee_bonus_balance_entries WHERE company_id=$1 AND entitlement_id=$2 AND kind='reversal'",[x.co,award.entitlement_id])).toEqual([{restored:'1000.00'}]);
+  // Closed monthly period and closed fiscal year reject the reversal with nothing written.
+  await h.q("INSERT INTO monthly_close_periods(company_id,fiscal_year_id,period_start,period_end,status) VALUES($1,$2,'2026-04-01','2026-04-30','closed')",[x.co,x.fy]);
+  await rejected(await body('1','2026-04-05'),reverser.client,409,'BONUS_REVERSAL_BLOCKED');
+  await h.q("UPDATE fiscal_years SET status='closed' WHERE id=$1",[x.fy]);
+  await rejected(await body('1','2026-05-05'),reverser.client,409,'BONUS_PERIOD_INELIGIBLE');
+ });
+ it('rejects cumulative payroll-linked refunds above employee net pay across several bonuses without changing balances or journals',async()=>{
+  const x=await fixture('bonus-rev-payroll',false);
+  const liability=await h.account(x.co,'BONUS','liability','current_liability');
+  const {tx}=await bonusIntegrityBank(x);
+  const recognizer=await h.user('bonus-rev-payroll-recognizer');
+  await h.member(x.co,recognizer.id,['employee.view','employee_cost.salary.view','employee_cost.approve','accounting.journal.post']);
+  await recognizer.client.login();
+  const a=await recognizeSeparateAward(x,liability,'5000.00',recognizer);
+  const b=await recognizeSeparateAward(x,liability,'5000.00',recognizer,'attendance');
+  const path=`/payroll/drafts/${x.draft.id}`;
+  // Net pay is reduced by deductions so that the bonuses (10,000) exceed it.
+  expect((await x.editor.client.req('PUT',`${path}/employees/${x.employee}`,{...values,salary:'100.10',version:1,bonus:'10000.00',deductions:'4000.00'})).status).toBe(200);
+  expect((await approveDraft(x)).status).toBe(200);
+  const posted=await x.poster.client.req('POST',`${path}/accounting-post`,{bonus_allocations:[{entitlement_id:a.entitlement_id,amount:'5000'},{entitlement_id:b.entitlement_id,amount:'5000'}]});
+  expect(posted.status,JSON.stringify(posted.json)).toBe(201);
+  const [net]=await h.q<{id:string;credit:string}>("SELECT id,credit::text FROM journal_lines WHERE journal_entry_id=$1 AND memo='net_payroll_liability'",[posted.json.journal.id]);
+  const cashier=await h.user('bonus-rev-payroll-cashier');
+  await h.member(x.co,cashier.id,['payroll.view','payroll.settlement.create','bank.view','bank.reconcile','employee_cost.salary.view']);
+  await cashier.client.login();
+  const settled=await cashier.client.req('POST','/payroll/settlements',{bank_transaction_id:await tx(`-${net!.credit}`,'2026-03-16'),liability_line_id:net!.id,amount:net!.credit,idempotency_key:randomUUID()});
+  expect(settled.status,JSON.stringify(settled.json)).toBe(201);
+  const payrollEntry=async(id:string)=>(await h.q<{id:string}>("SELECT id FROM employee_bonus_balance_entries WHERE company_id=$1 AND entitlement_id=$2 AND kind='payroll'",[x.co,id]))[0]!.id;
+  const reverser=await h.user('bonus-rev-payroll-reverser');
+  await h.member(x.co,reverser.id,['employee.view','employee_cost.salary.view','employee_cost.payment.reverse','accounting.journal.post','bank.view','bank.reconcile']);
+  await reverser.client.login();
+  const refund=async(bonus:{entitlement_id:string},amount:string)=>reverser.client.req('POST',`/employee-bonuses/${bonus.entitlement_id}/bank-reversals`,{
+    payment_id:await payrollEntry(bonus.entitlement_id),bank_transaction_id:await tx(amount,'2026-03-20'),amount,reason:'Verified employee refund',idempotency_key:randomUUID(),
+  });
+  const netPay=Number(net!.credit);
+  expect(netPay).toBeLessThan(10000);
+  expect((await refund(a,'5000')).status).toBe(201);
+  const rest=(netPay-5000).toFixed(2);
+  const before=await bonusIntegritySnapshot(x.co);
+  const over=await refund(b,(netPay-5000+0.01).toFixed(2));
+  expect(over.status,JSON.stringify(over.json)).toBe(409);
+  expect(over.json.code).toBe('BONUS_REFUND_EXCEEDS_PAYROLL_NET');
+  expect(await bonusIntegritySnapshot(x.co)).toEqual(before);
+  expect((await refund(b,rest)).status).toBe(201);
+  const full=await bonusIntegritySnapshot(x.co);
+  const extra=await refund(a,'0.01');
+  expect(extra.status,JSON.stringify(extra.json)).toBe(409);
+  expect(extra.json.code).toBe('BONUS_REFUND_EXCEEDS_PAYROLL_NET');
+  expect(await bonusIntegritySnapshot(x.co)).toEqual(full);
  });
  async function issueAdvance(x:Awaited<ReturnType<typeof fixture>>, amount='25.25', issueDate='2026-03-10'){
   const tag=randomUUID().slice(0,8);
