@@ -487,7 +487,7 @@ describeDatabase('obligation settlement journal prefill and posting contract (Po
       expect((await post(co, ok.json.id)).status).toBe(400);
       expect((await setLines(co, ok.json.id, [[co.acc['payable']!, '100', '0'], [co.acc['bankGl']!, '0', '100']])).status).toBe(200);
       expect((await post(co, ok.json.id)).status).toBe(200);
-      expect(await net(co, co.acc['payable']!)).toBe('40.00'); // 100 settled against the 60 legacy credit on that account
+      expect(await net(co, co.acc['payable']!)).toBe('37.00'); // 100 settled against the legacy credits on that account (60 + 3 of the second obligation)
     });
   });
 });
