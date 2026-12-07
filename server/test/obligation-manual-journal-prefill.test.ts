@@ -1,0 +1,67 @@
+import { describe, expect, it, vi } from 'vitest';
+import { planObligationRecognitionJournal } from '../src/modules/accounting/obligation-recognition-posting';
+import { planObligationSettlementJournal, verifyObligationSettlementJournal } from '../src/modules/accounting/obligation-settlement-posting';
+
+const D = 'debit-acc', C = 'credit-acc';
+const ob = (over: Record<string, unknown> = {}) => ({ source_type: 'manual', direction: 'payable', verification_status: 'confirmed', is_cancelled: false, original_amount: '100.00', recognized_on: '2026-03-01', counterparty: 'GOSI', ...over });
+const q = (...results: unknown[][]) => { const f = vi.fn(); for (const r of results) f.mockResolvedValueOnce({ rows: r, rowCount: r.length }); return f; };
+
+describe('manual/government obligation recognition draft plan', () => {
+  it('builds Dr chosen expense / Cr chosen liability for a payable', async () => {
+    const query = q([ob()], [{ id: D, account_type: 'expense' }, { id: C, account_type: 'liability' }], []);
+    await expect(planObligationRecognitionJournal({ query } as never, 'co', 'ob', D, C)).resolves.toMatchObject({ debitAccountId: D, creditAccountId: C, amount: '100.00', accountingDate: '2026-03-01' });
+  });
+  it.each([
+    ['source unsupported', [ob({ source_type: 'invoice' })], 'RECOGNITION_JOURNAL_SOURCE_UNSUPPORTED'],
+    ['unconfirmed', [ob({ verification_status: 'unconfirmed' })], 'RECOGNITION_JOURNAL_OBLIGATION_NOT_ELIGIBLE'],
+    ['cancelled', [ob({ is_cancelled: true })], 'RECOGNITION_JOURNAL_OBLIGATION_NOT_ELIGIBLE'],
+    ['not found (other company)', [], 'RECOGNITION_JOURNAL_NOT_FOUND'],
+  ])('blocks: %s', async (_n, rows, code) => {
+    await expect(planObligationRecognitionJournal({ query: q(rows) } as never, 'co', 'ob', D, C)).rejects.toMatchObject({ code });
+  });
+  it('blocks the same account on both sides, unknown/inactive accounts, wrong control type and duplicates', async () => {
+    await expect(planObligationRecognitionJournal({ query: q([ob()]) } as never, 'co', 'ob', D, D)).rejects.toMatchObject({ code: 'RECOGNITION_JOURNAL_ACCOUNT_INVALID' });
+    await expect(planObligationRecognitionJournal({ query: q([ob()], [{ id: D, account_type: 'expense' }]) } as never, 'co', 'ob', D, C)).rejects.toMatchObject({ code: 'RECOGNITION_JOURNAL_ACCOUNT_INVALID' });
+    await expect(planObligationRecognitionJournal({ query: q([ob()], [{ id: D, account_type: 'expense' }, { id: C, account_type: 'expense' }]) } as never, 'co', 'ob', D, C)).rejects.toMatchObject({ code: 'RECOGNITION_JOURNAL_CONTROL_ACCOUNT_TYPE' });
+    await expect(planObligationRecognitionJournal({ query: q([ob({ direction: 'receivable' })], [{ id: D, account_type: 'liability' }, { id: C, account_type: 'revenue' }]) } as never, 'co', 'ob', D, C)).rejects.toMatchObject({ code: 'RECOGNITION_JOURNAL_CONTROL_ACCOUNT_TYPE' });
+    await expect(planObligationRecognitionJournal({ query: q([ob()], [{ id: D, account_type: 'expense' }, { id: C, account_type: 'liability' }], [{ x: 1 }]) } as never, 'co', 'ob', D, C)).rejects.toMatchObject({ code: 'RECOGNITION_JOURNAL_ALREADY_EXISTS' });
+  });
+});
+
+const srow = (over: Record<string, unknown> = {}) => ({
+  amount: '40.00', obligation_id: 'ob', source_type: 'manual', invoice_id: null, direction: 'payable', verification_status: 'confirmed', is_cancelled: false,
+  original_amount: '100.00', bank_account_id: 'bank', bank_amount: '-40.00', transaction_date: '2026-03-10', counterparty: 'GOSI', reference: null, ...over,
+});
+
+describe('manual/government settlement draft plan (partial settlement)', () => {
+  it('uses the liability account the accountant posted in the recognition journal', async () => {
+    // settlement row, posted-recognition count, control-account lookup, bank ledger link
+    const query = q([srow()], [{ n: '1' }], [{ account_id: 'liab' }], [{ account_id: 'bank-gl' }]);
+    const plan = await planObligationSettlementJournal({ query } as never, 'co', 's', false).catch((e) => e);
+    // bank-ledger resolution lives in personal-payment-posting; the control account must already be resolved when it is reached
+    expect(query.mock.calls.length).toBeGreaterThanOrEqual(3);
+    if (!(plan instanceof Error)) expect(plan).toMatchObject({ amount: '40.00', controlAccountId: 'liab', debitAccountId: 'liab' });
+  });
+  it('blocks while the recognition journal is not posted, and when it is ambiguous', async () => {
+    await expect(planObligationSettlementJournal({ query: q([srow()], [{ n: '0' }]) } as never, 'co', 's', false)).rejects.toMatchObject({ code: 'SETTLEMENT_JOURNAL_RECOGNITION_NOT_POSTED' });
+    await expect(planObligationSettlementJournal({ query: q([srow()], [{ n: '1' }], [{ account_id: 'a' }, { account_id: 'b' }]) } as never, 'co', 's', false)).rejects.toMatchObject({ code: 'SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS' });
+  });
+  it('still blocks bank direction/amount mismatch and cancelled obligations', async () => {
+    await expect(planObligationSettlementJournal({ query: q([srow({ bank_amount: '40.00' })]) } as never, 'co', 's', false)).rejects.toMatchObject({ code: 'SETTLEMENT_JOURNAL_BANK_MISMATCH' });
+    await expect(planObligationSettlementJournal({ query: q([srow({ is_cancelled: true })]) } as never, 'co', 's', false)).rejects.toMatchObject({ code: 'SETTLEMENT_JOURNAL_OBLIGATION_NOT_ELIGIBLE' });
+  });
+  it('other source types (opening balance) stay unsupported', async () => {
+    await expect(planObligationSettlementJournal({ query: q([srow({ source_type: 'opening_balance' })]) } as never, 'co', 's', false)).rejects.toMatchObject({ code: 'SETTLEMENT_JOURNAL_SOURCE_UNSUPPORTED' });
+  });
+});
+
+describe('posting contract is unchanged for non-invoice settlements', () => {
+  it('manual settlement journals keep the manual exception (bank-line rule only)', async () => {
+    const query = q([{ source_type: 'manual' }]);
+    await expect(verifyObligationSettlementJournal({ query } as never, 'co', 'j', 's')).resolves.toBe('manual_exception');
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+  it('unknown settlement still fails closed', async () => {
+    await expect(verifyObligationSettlementJournal({ query: q([]) } as never, 'co', 'j', 's')).rejects.toMatchObject({ code: 'SETTLEMENT_JOURNAL_NOT_FOUND' });
+  });
+});

@@ -20,6 +20,7 @@ export const SETTLEMENT_JOURNAL_ERROR_CODES = [
   'SETTLEMENT_JOURNAL_BANK_MISMATCH',
   'SETTLEMENT_JOURNAL_BANK_UNLINKED',
   'SETTLEMENT_JOURNAL_LINES_MISMATCH',
+  'SETTLEMENT_JOURNAL_RECOGNITION_NOT_POSTED',
 ] as const;
 export type SettlementJournalErrorCode = (typeof SETTLEMENT_JOURNAL_ERROR_CODES)[number];
 
@@ -57,16 +58,19 @@ export async function planObligationSettlementJournal(client: Pick<PoolClient, '
        JOIN bank_transactions t ON t.id=s.bank_transaction_id AND t.company_id=s.company_id
       WHERE s.id=$1 AND s.company_id=$2${lock ? ' FOR SHARE OF s, o' : ''}`, [settlementId, companyId])).rows[0];
   if (!row) throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_NOT_FOUND', 'Settlement not found');
-  if (row.source_type !== 'invoice' || !row.invoice_id) {
+  const manual = row.source_type === 'manual';
+  if (!manual && (row.source_type !== 'invoice' || !row.invoice_id)) {
     throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_SOURCE_UNSUPPORTED', 'Only settlements of invoice obligations can be prefilled; prepare this journal manually');
   }
   if (row.is_cancelled || row.verification_status !== 'confirmed') {
     throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_OBLIGATION_NOT_ELIGIBLE', 'The obligation is cancelled or not confirmed');
   }
-  const adjustments = (await client.query<{ n: string }>(
-    "SELECT COUNT(*)::text n FROM invoice_adjustments WHERE company_id=$1 AND original_invoice_id=$2 AND status<>'cancelled'", [companyId, row.invoice_id])).rows[0]!.n;
-  if (Number(adjustments) > 0) {
-    throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_ADJUSTMENTS_EXIST', 'The invoice has credit/debit notes; prepare this settlement journal manually');
+  if (!manual) {
+    const adjustments = (await client.query<{ n: string }>(
+      "SELECT COUNT(*)::text n FROM invoice_adjustments WHERE company_id=$1 AND original_invoice_id=$2 AND status<>'cancelled'", [companyId, row.invoice_id])).rows[0]!.n;
+    if (Number(adjustments) > 0) {
+      throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_ADJUSTMENTS_EXIST', 'The invoice has credit/debit notes; prepare this settlement journal manually');
+    }
   }
 
   const bankCents = toCents(row.bank_amount);
@@ -77,19 +81,26 @@ export async function planObligationSettlementJournal(client: Pick<PoolClient, '
     throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_BANK_MISMATCH', 'The bank transaction direction or amount does not match the settlement');
   }
 
-  const key = row.direction === 'payable' ? 'payable' : 'receivable';
-  const control = (await loadValidMappings(client as PoolClient, companyId))[key];
-  if (!control) {
-    throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_MAPPING_MISSING', `The ${key} account mapping is missing or invalid`, { missing_key: key });
-  }
-  // The control account must be the one the posted invoice journal actually used (a mapping changed after approval makes the treatment ambiguous).
-  const recognised = (await client.query<{ n: string }>(
-    `SELECT COUNT(*)::text n FROM journal_entries j JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id
-      WHERE j.company_id=$1 AND j.source_type='obligation' AND j.source_id=$2 AND j.status='posted' AND l.account_id=$3
-        AND ${row.direction === 'payable' ? 'l.credit' : 'l.debit'}=$4::numeric AND ${row.direction === 'payable' ? 'l.debit' : 'l.credit'}=0`,
-    [companyId, row.obligation_id, control, row.original_amount])).rows[0]!.n;
-  if (Number(recognised) !== 1) {
-    throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS', 'The posted invoice journal does not carry exactly one line on the mapped control account');
+  let control: string;
+  if (manual) {
+    // Manual / government obligation: no mapping is guessed. The control account is the one the accountant chose and POSTED in the recognition journal.
+    control = await resolveManualControlAccount(client, companyId, row.obligation_id, row.direction, row.original_amount);
+  } else {
+    const key = row.direction === 'payable' ? 'payable' : 'receivable';
+    const mapped = (await loadValidMappings(client as PoolClient, companyId))[key];
+    if (!mapped) {
+      throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_MAPPING_MISSING', `The ${key} account mapping is missing or invalid`, { missing_key: key });
+    }
+    // The control account must be the one the posted invoice journal actually used (a mapping changed after approval makes the treatment ambiguous).
+    const recognised = (await client.query<{ n: string }>(
+      `SELECT COUNT(*)::text n FROM journal_entries j JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id
+        WHERE j.company_id=$1 AND j.source_type='obligation' AND j.source_id=$2 AND j.status='posted' AND l.account_id=$3
+          AND ${row.direction === 'payable' ? 'l.credit' : 'l.debit'}=$4::numeric AND ${row.direction === 'payable' ? 'l.debit' : 'l.credit'}=0`,
+      [companyId, row.obligation_id, mapped, row.original_amount])).rows[0]!.n;
+    if (Number(recognised) !== 1) {
+      throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS', 'The posted invoice journal does not carry exactly one line on the mapped control account');
+    }
+    control = mapped;
   }
 
   const bankLedger = await resolveBankLedgerAccount(client, companyId, row.bank_account_id, row.transaction_date, lock);
@@ -105,6 +116,29 @@ export async function planObligationSettlementJournal(client: Pick<PoolClient, '
   };
 }
 
+/**
+ * Manual / government obligation: the control (liability or receivable) account is read from the obligation's own POSTED recognition journal, never guessed.
+ * Payable: exactly one posted liability line crediting the original amount. Receivable: exactly one posted asset line debiting it.
+ */
+async function resolveManualControlAccount(client: Pick<PoolClient, 'query'>, companyId: string, obligationId: string, direction: 'receivable' | 'payable', originalAmount: string): Promise<string> {
+  const posted = (await client.query<{ n: string }>(
+    "SELECT COUNT(*)::text n FROM journal_entries WHERE company_id=$1 AND source_type='obligation' AND source_id=$2 AND status='posted'", [companyId, obligationId])).rows[0]!.n;
+  if (Number(posted) === 0) {
+    throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_RECOGNITION_NOT_POSTED', 'The obligation recognition journal is not posted yet');
+  }
+  const payable = direction === 'payable';
+  const rows = (await client.query<{ account_id: string }>(
+    `SELECT l.account_id FROM journal_entries j JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id
+       JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id
+      WHERE j.company_id=$1 AND j.source_type='obligation' AND j.source_id=$2 AND j.status='posted' AND a.account_type=$3
+        AND ${payable ? 'l.credit' : 'l.debit'}=$4::numeric AND ${payable ? 'l.debit' : 'l.credit'}=0`,
+    [companyId, obligationId, payable ? 'liability' : 'asset', originalAmount])).rows;
+  if (rows.length !== 1) {
+    throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS', 'The posted recognition journal does not carry exactly one liability/receivable line for the full obligation amount');
+  }
+  return rows[0]!.account_id;
+}
+
 /** The only blocks that leave a controlled MANUAL exception at posting: no approved treatment exists for them, so a reviewed manual journal (bank-line rule still enforced) is the only way. */
 const MANUAL_EXCEPTION_CODES: ReadonlySet<SettlementJournalErrorCode> = new Set(['SETTLEMENT_JOURNAL_SOURCE_UNSUPPORTED', 'SETTLEMENT_JOURNAL_ADJUSTMENTS_EXIST']);
 
@@ -116,6 +150,12 @@ const MANUAL_EXCEPTION_CODES: ReadonlySet<SettlementJournalErrorCode> = new Set(
  * Returns 'exact' or 'manual_exception'; throws SettlementJournalBlockedError otherwise.
  */
 export async function verifyObligationSettlementJournal(client: PoolClient, companyId: string, journalId: string, settlementId: string): Promise<'exact' | 'manual_exception'> {
+  // Only invoice obligations are held to the exact plan at posting. Manual/government settlements are prefilled for convenience, but their posting
+  // contract is unchanged (bank-line rule only), so an accountant-edited journal (e.g. with bank charges) still posts.
+  const src = (await client.query<{ source_type: string }>(
+    'SELECT o.source_type FROM obligation_settlements s JOIN obligations o ON o.id=s.obligation_id AND o.company_id=s.company_id WHERE s.id=$1 AND s.company_id=$2', [settlementId, companyId])).rows[0];
+  if (!src) throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_NOT_FOUND', 'Settlement not found');
+  if (src.source_type !== 'invoice') return 'manual_exception';
   let plan: SettlementJournalPlan;
   try { plan = await planObligationSettlementJournal(client, companyId, settlementId, true); }
   catch (error) {

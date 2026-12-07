@@ -78,6 +78,7 @@ type OperationalSource = {
   amount: string;
   description: string;
   reference: string | null;
+  context?: Record<string, unknown>;
 };
 type Tab = "accounts" | "journals" | "sources" | "trial" | "ledger" | "financialPosition" | "profitOrLoss" | "changesInEquity" | "cashFlow";
 type AccountTypeFilter = "" | Account["account_type"];
@@ -266,6 +267,8 @@ export function Accounting({
   >(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Recognition draft for a manual/government obligation: the accountant picks both accounts; nothing is defaulted.
+  const [recognition, setRecognition] = useState<{ id: string; debit: string; credit: string } | null>(null);
   const [showAccountImport,setShowAccountImport]=useState(false);
   const [accountSearch, setAccountSearch] = useState("");
   const [accountTypeFilter, setAccountTypeFilter] = useState<AccountTypeFilter>("");
@@ -675,6 +678,29 @@ export function Accounting({
       const created = (await response.json()) as Journal & { lines?: JournalLineResponse[] };
       setSelected(created);
       setLines(created.lines?.length ? created.lines.map(journalLineToEditor) : [emptyLine(), emptyLine()]);
+      setTab("journals");
+      mutationSucceeded();
+      await load(true);
+    } catch (reason) {
+      failMutation(reason);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const createRecognitionDraft = async (source: OperationalSource) => {
+    if (!recognition || recognition.id !== source.source_id || !recognition.debit || !recognition.credit) return;
+    mutationStarted();
+    setSaving(true);
+    try {
+      const response = await api(
+        `/api/accounting/obligations/${source.source_id}/recognition-journal`,
+        json("POST", { debit_account_id: recognition.debit, credit_account_id: recognition.credit }),
+        onUnauthorized,
+      );
+      const created = (await response.json()) as Journal & { lines?: JournalLineResponse[] };
+      setSelected(created);
+      setLines(created.lines?.length ? created.lines.map(journalLineToEditor) : [emptyLine(), emptyLine()]);
+      setRecognition(null);
       setTab("journals");
       mutationSucceeded();
       await load(true);
@@ -1324,6 +1350,32 @@ export function Accounting({
                             >
                               {t("accounting.createDraft")}
                             </button>
+                          )}
+                          {canCreateJournal && source.source_type === "obligation" && source.context?.obligation_source_type === "manual" && (
+                            <>
+                              <button disabled={saving} onClick={() => setRecognition(recognition?.id === source.source_id ? null : { id: source.source_id, debit: "", credit: "" })}>
+                                {t("accounting.recognition.prepare")}
+                              </button>
+                              {recognition?.id === source.source_id && (
+                                <div className="ac-tab__recognition">
+                                  <p>{t(source.context?.direction === "payable" ? "accounting.recognition.hintPayable" : "accounting.recognition.hintReceivable")}</p>
+                                  {(["debit", "credit"] as const).map((side) => (
+                                    <label key={side}>
+                                      {t(side === "debit" ? "accounting.recognition.debitAccount" : "accounting.recognition.creditAccount")}
+                                      <select value={recognition[side]} onChange={(e) => setRecognition({ ...recognition, [side]: e.target.value })}>
+                                        <option value="">{t("accounting.recognition.chooseAccount")}</option>
+                                        {accounts.filter((a) => a.is_active).map((a) => (
+                                          <option key={a.id} value={a.id}>{a.code} — {accountName(a)}</option>
+                                        ))}
+                                      </select>
+                                    </label>
+                                  ))}
+                                  <button className="primary" disabled={saving || !recognition.debit || !recognition.credit} onClick={() => void createRecognitionDraft(source)}>
+                                    {t("accounting.recognition.createDraft")}
+                                  </button>
+                                </div>
+                              )}
+                            </>
                           )}
                           {canCreateJournal && source.source_type === "obligation_settlement" && (
                             <button
