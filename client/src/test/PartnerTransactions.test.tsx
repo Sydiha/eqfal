@@ -11,7 +11,8 @@ const balances = { as_of: '2026-10-18', partners: [{ partner_id: 'p1', partner_n
 const mappings = { partner_mappings: [], cash_mappings: [], bank_accounts: [{ id: 'b1', display_name: 'Main', currency_code: 'SAR', is_active: true }],
   accounts: [{ id: 'a1', code: '3100', name: 'Partner A capital', account_type: 'equity' }, { id: 'a2', code: '1100', name: 'Cash', account_type: 'asset' }, { id: 'a3', code: '2300', name: 'Loan', account_type: 'liability' }] };
 const ledger = { classes: { capital: { opening_balance: '50000.00', increases: '8000.00', decreases: '0.00', closing_balance: '58000.00' },
-  current: { opening_balance: '-3000.00', increases: '1400.00', decreases: '400.00', closing_balance: '-2000.00' }, loan: { opening_balance: '0.00', increases: '2000.00', decreases: '500.00', closing_balance: '1500.00' } },
+  current: { opening_balance: '-3000.00', increases: '1400.00', decreases: '400.00', closing_balance: '-2000.00' }, loan: { opening_balance: '0.00', increases: '2000.00', decreases: '500.00', closing_balance: '1500.00' },
+  dividend: { opening_balance: '0.00', increases: '0.00', decreases: '0.00', closing_balance: '0.00' } },
   movements: [{ date: '2026-02-01', kind: 'transaction', account_class: 'current', transaction_type: 'current_deposit', effect: '1000.00', running_balance: '-2000.00', reference: 'R1', description: null }], draft_transactions_excluded: 1 };
 
 const ALL = ['partner.transaction.view', 'partner.transaction.create', 'partner.transaction.post', 'partner.transaction.reverse', 'partner.account_mapping.manage'];

@@ -1,5 +1,6 @@
 import { wave01En } from './localizationWave01';
 import { advanceInstallmentsEn } from './advanceInstallments';
+import { relatedPartiesEn } from './relatedParties';
 const en = {
   app: {
     title: 'Eqfal — Financial Close & Operations',
@@ -646,6 +647,7 @@ const en = {
   },
   whtReviews:{sourceTypes:{document:'Document',obligation:'Obligation',bank_transaction:'Bank transaction'},assessments:{unknown:'Unknown',resident:'Resident',non_resident:'Non-resident'},title:'Withholding tax review',boundary:'Readiness review only; no tax rate, liability, treaty outcome, filing, or posting is determined.',loadError:'Unable to load WHT reviews.',actionError:'The WHT review action failed.',sourceType:'Source type',sourceId:'Source ID',source:'Source',referenceUnavailable:'Reference unavailable',counterparty:'Counterparty',assessment:'Non-resident assessment',category:'Payment / service category',basis:'Evidence basis / reference',reviewRequired:'Professional review required',actions:'Actions',create:'Create review',edit:'Edit',save:'Save',cancel:'Cancel',submit:'Submit for review',notApplicable:'Review: not applicable',applicable:'Review: applicable',yes:'Yes',no:'No'},
   ...advanceInstallmentsEn,
+  ...relatedPartiesEn,
   ...wave01En,
 } as const;
 

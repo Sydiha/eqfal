@@ -1,0 +1,9 @@
+.rp-view { margin-block-start: 1.5rem; }
+.rp-tabs { display: flex; flex-wrap: wrap; gap: .25rem; border-block-end: 1px solid var(--border, #d0d5dd); margin-block-end: 1rem; }
+.rp-tabs button { background: none; border: 0; padding: .5rem .75rem; cursor: pointer; border-block-end: 2px solid transparent; }
+.rp-tabs button.is-active { border-block-end-color: currentColor; font-weight: 600; }
+.rp-inline { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
+.rp-list { padding-inline-start: 1.25rem; display: grid; gap: .4rem; }
+.rp-view .ptx-table-wrap { overflow-x: auto; }
+@media (max-width: 640px) { .rp-inline { flex-direction: column; align-items: stretch; } }
+.rp-check{display:flex;align-items:center;gap:.5rem}

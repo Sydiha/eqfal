@@ -152,6 +152,12 @@ personal_payment.reimburse
 personal_payment.review
 personal_payment.submit
 personal_payment.view
+related_party.manage
+related_party.reconcile
+related_party.transaction.create
+related_party.transaction.post
+related_party.transaction.reverse
+related_party.view
 report.view
 source_authority.activate
 source_authority.manage
