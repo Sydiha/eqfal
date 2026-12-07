@@ -40,6 +40,8 @@ export type SettlementJournalPlan = {
   debitAccountId: string;
   creditAccountId: string;
   description: string;
+  /** 'recognition' = read from the posted recognition journal; 'review' = accountant-reviewed choice among the journal's own control-side accounts (audited). */
+  controlBasis: 'recognition' | 'review' | 'mapping';
 };
 
 type Row = {
@@ -48,7 +50,7 @@ type Row = {
 };
 
 /** Resolves the one journal an eligible settlement may carry, or throws SettlementJournalBlockedError. lock=true share-locks the rows it relies on. */
-export async function planObligationSettlementJournal(client: Pick<PoolClient, 'query'>, companyId: string, settlementId: string, lock: boolean): Promise<SettlementJournalPlan> {
+export async function planObligationSettlementJournal(client: Pick<PoolClient, 'query'>, companyId: string, settlementId: string, lock: boolean, reviewedControl?: string): Promise<SettlementJournalPlan> {
   const row = (await client.query<Row>(
     `SELECT s.amount::text, s.obligation_id, o.source_type, o.invoice_id, o.direction, o.verification_status, o.is_cancelled, o.original_amount::text,
             t.bank_account_id, t.amount::text bank_amount, t.transaction_date::text, c.name counterparty, t.bank_reference reference
@@ -82,9 +84,11 @@ export async function planObligationSettlementJournal(client: Pick<PoolClient, '
   }
 
   let control: string;
+  let controlBasis: SettlementJournalPlan['controlBasis'] = 'mapping';
   if (manual) {
     // Manual / government obligation: no mapping is guessed. The control account is the one the accountant chose and POSTED in the recognition journal.
-    control = await resolveManualControlAccount(client, companyId, row.obligation_id, row.direction, row.original_amount);
+    const resolved = await resolveManualControlAccount(client, companyId, row.obligation_id, settlementId, row.direction, row.original_amount, reviewedControl);
+    control = resolved.account; controlBasis = resolved.basis;
   } else {
     const key = row.direction === 'payable' ? 'payable' : 'receivable';
     const mapped = (await loadValidMappings(client as PoolClient, companyId))[key];
@@ -101,6 +105,7 @@ export async function planObligationSettlementJournal(client: Pick<PoolClient, '
       throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS', 'The posted invoice journal does not carry exactly one line on the mapped control account');
     }
     control = mapped;
+    controlBasis = 'recognition';
   }
 
   const bankLedger = await resolveBankLedgerAccount(client, companyId, row.bank_account_id, row.transaction_date, lock);
@@ -112,31 +117,46 @@ export async function planObligationSettlementJournal(client: Pick<PoolClient, '
     settlementId, obligationId: row.obligation_id, accountingDate: row.transaction_date, amount: row.amount, direction: row.direction,
     bankAccountId: row.bank_account_id, bankLedgerAccountId: bankLedger, controlAccountId: control,
     debitAccountId: payable ? control : bankLedger, creditAccountId: payable ? bankLedger : control,
-    description: `Obligation settlement: ${row.counterparty}`,
+    description: `Obligation settlement: ${row.counterparty}`, controlBasis,
   };
 }
 
+/** Audited accountant review of the control account of a settlement whose recognition journal is genuinely ambiguous (see resolveManualControlAccount). */
+export const CONTROL_REVIEW_AUDIT = { action: 'obligation_settlement.control_review', entity_type: 'obligation_settlement' } as const;
+
 /**
  * Manual / government obligation: the control (liability or receivable) account is read from the obligation's own POSTED recognition journal, never guessed.
- * Payable: exactly one posted liability line crediting the original amount. Receivable: exactly one posted asset line debiting it.
+ * The journal may have any number of lines (legacy): per account, the net on the control side (credit-debit for a payable, debit-credit for a receivable) is
+ * aggregated, and the account is reliable only when exactly one liability (payable) / asset (receivable) account carries a positive net equal to the full amount.
+ * Otherwise the case is genuinely ambiguous and only an audited accountant review (an account chosen from the journal's own control-side lines) can settle it.
  */
-async function resolveManualControlAccount(client: Pick<PoolClient, 'query'>, companyId: string, obligationId: string, direction: 'receivable' | 'payable', originalAmount: string): Promise<string> {
+async function resolveManualControlAccount(
+  client: Pick<PoolClient, 'query'>, companyId: string, obligationId: string, settlementId: string, direction: 'receivable' | 'payable', originalAmount: string, reviewedControl?: string,
+): Promise<{ account: string; basis: 'recognition' | 'review' }> {
   const posted = (await client.query<{ n: string }>(
     "SELECT COUNT(*)::text n FROM journal_entries WHERE company_id=$1 AND source_type='obligation' AND source_id=$2 AND status='posted'", [companyId, obligationId])).rows[0]!.n;
   if (Number(posted) === 0) {
     throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_RECOGNITION_NOT_POSTED', 'The obligation recognition journal is not posted yet');
   }
   const payable = direction === 'payable';
-  const rows = (await client.query<{ account_id: string }>(
-    `SELECT l.account_id FROM journal_entries j JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id
+  const candidates = (await client.query<{ account_id: string; net: string; account_type: string; full: boolean }>(
+    `SELECT l.account_id, SUM(${payable ? 'l.credit-l.debit' : 'l.debit-l.credit'})::text net, a.account_type,
+            SUM(${payable ? 'l.credit-l.debit' : 'l.debit-l.credit'})=$3::numeric full
+       FROM journal_entries j JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id
        JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id
-      WHERE j.company_id=$1 AND j.source_type='obligation' AND j.source_id=$2 AND j.status='posted' AND a.account_type=$3
-        AND ${payable ? 'l.credit' : 'l.debit'}=$4::numeric AND ${payable ? 'l.debit' : 'l.credit'}=0`,
-    [companyId, obligationId, payable ? 'liability' : 'asset', originalAmount])).rows;
-  if (rows.length !== 1) {
-    throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS', 'The posted recognition journal does not carry exactly one liability/receivable line for the full obligation amount');
-  }
-  return rows[0]!.account_id;
+      WHERE j.company_id=$1 AND j.source_type='obligation' AND j.source_id=$2 AND j.status='posted'
+      GROUP BY l.account_id, a.account_type
+     HAVING SUM(${payable ? 'l.credit-l.debit' : 'l.debit-l.credit'})>0`, [companyId, obligationId, originalAmount])).rows;
+  const typed = candidates.filter((c) => c.account_type === (payable ? 'liability' : 'asset'));
+  if (typed.length === 1 && candidates.length === 1 && typed[0]!.full) return { account: typed[0]!.account_id, basis: 'recognition' };
+
+  // Genuinely ambiguous: an audited review (made when the draft was prepared) may pick one of the journal's own control-side accounts.
+  const reviewed = reviewedControl ?? (await client.query<{ account: string | null }>(
+    `SELECT after_data->>'control_account_id' account FROM audit_log WHERE company_id=$1 AND entity_type=$2 AND entity_id=$3 AND action=$4 ORDER BY created_at DESC, id DESC LIMIT 1`,
+    [companyId, CONTROL_REVIEW_AUDIT.entity_type, settlementId, CONTROL_REVIEW_AUDIT.action])).rows[0]?.account ?? undefined;
+  const details = { candidates: candidates.map((c) => ({ account_id: c.account_id, net: c.net })) };
+  if (reviewed && candidates.some((c) => c.account_id === reviewed)) return { account: reviewed, basis: 'review' };
+  throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS', 'The posted recognition journal does not establish a single liability/receivable control account; an accountant review is required', details);
 }
 
 /** The only blocks that leave a controlled MANUAL exception at posting: no approved treatment exists for them, so a reviewed manual journal (bank-line rule still enforced) is the only way. */

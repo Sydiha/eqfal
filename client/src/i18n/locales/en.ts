@@ -187,7 +187,7 @@ const en = {
   carryforward: {
     open: 'Carry forward balances', title: 'Carry forward balances of {{name}}', prepare: 'Prepare opening balance', close: 'Close',
     intro: 'Prepares a DRAFT opening balance for the next fiscal year from this closed year\'s final balances. Nothing is posted: you review and approve it in Opening Balances. Profit or loss of the year is added to the retained-earnings account you choose.',
-    account: 'Retained-earnings account', chooseAccount: 'Choose an account', accountCol: 'Account', debit: 'Debit', credit: 'Credit', total: 'Total',
+    account: 'Retained-earnings account', reviewHint:'The posted recognition journal does not identify a single liability/receivable account. Choose the account it used and state your reason; the review is recorded in the audit log. Bank, amount, direction and period rules still apply.',reviewAccount:'Control account (from the recognition journal)',reviewReason:'Review reason',reviewSubmit:'Prepare reviewed draft',chooseAccount: 'Choose an account', accountCol: 'Account', debit: 'Debit', credit: 'Credit', total: 'Total',
     netResult: 'Net result of the year (profit positive): {{value}}', done: 'The draft opening balance was prepared. Review and approve it in Opening Balances.', error: 'The carry-forward could not be prepared. Try again.',
     blockers: {
       FISCAL_YEAR_NOT_CLOSED: 'The fiscal year must be closed first.', NEXT_FISCAL_YEAR_MISSING: 'No fiscal year starts the day after this one. Create the next fiscal year first.',

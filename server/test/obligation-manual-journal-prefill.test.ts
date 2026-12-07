@@ -36,7 +36,7 @@ const srow = (over: Record<string, unknown> = {}) => ({
 describe('manual/government settlement draft plan (partial settlement)', () => {
   it('uses the liability account the accountant posted in the recognition journal', async () => {
     // settlement row, posted-recognition count, control-account lookup, bank ledger link
-    const query = q([srow()], [{ n: '1' }], [{ account_id: 'liab' }], [{ account_id: 'bank-gl' }]);
+    const query = q([srow()], [{ n: '1' }], [{ account_id: 'liab', net: '100.00', account_type: 'liability', full: true }], [{ account_id: 'bank-gl' }]);
     const plan = await planObligationSettlementJournal({ query } as never, 'co', 's', false).catch((e) => e);
     // bank-ledger resolution lives in personal-payment-posting; the control account must already be resolved when it is reached
     expect(query.mock.calls.length).toBeGreaterThanOrEqual(3);
@@ -44,7 +44,14 @@ describe('manual/government settlement draft plan (partial settlement)', () => {
   });
   it('blocks while the recognition journal is not posted, and when it is ambiguous', async () => {
     await expect(planObligationSettlementJournal({ query: q([srow()], [{ n: '0' }]) } as never, 'co', 's', false)).rejects.toMatchObject({ code: 'SETTLEMENT_JOURNAL_RECOGNITION_NOT_POSTED' });
-    await expect(planObligationSettlementJournal({ query: q([srow()], [{ n: '1' }], [{ account_id: 'a' }, { account_id: 'b' }]) } as never, 'co', 's', false)).rejects.toMatchObject({ code: 'SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS' });
+    const two = [{ account_id: 'a', net: '60.00', account_type: 'liability', full: false }, { account_id: 'b', net: '40.00', account_type: 'liability', full: false }];
+    const err = await planObligationSettlementJournal({ query: q([srow()], [{ n: '1' }], two, []) } as never, 'co', 's', false).catch((e) => e);
+    expect(err).toMatchObject({ code: 'SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS', details: { candidates: [{ account_id: 'a' }, { account_id: 'b' }] } });
+    // a reviewed account that is not on the journal's control side is not accepted
+    await expect(planObligationSettlementJournal({ query: q([srow()], [{ n: '1' }], two) } as never, 'co', 's', false, 'zzz')).rejects.toMatchObject({ code: 'SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS' });
+    // a reviewed account taken from the journal passes the control stage (it then fails on the bank ledger link, not on the control account)
+    const reviewed = await planObligationSettlementJournal({ query: q([srow()], [{ n: '1' }], two, []) } as never, 'co', 's', false, 'a').catch((e) => e);
+    expect(reviewed?.code).not.toBe('SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS');
   });
   it('still blocks bank direction/amount mismatch and cancelled obligations', async () => {
     await expect(planObligationSettlementJournal({ query: q([srow({ bank_amount: '40.00' })]) } as never, 'co', 's', false)).rejects.toMatchObject({ code: 'SETTLEMENT_JOURNAL_BANK_MISMATCH' });

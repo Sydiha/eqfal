@@ -268,6 +268,8 @@ export function Accounting({
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   // Recognition draft for a manual/government obligation: the accountant picks both accounts; nothing is defaulted.
+  // Ambiguous legacy recognition: the accountant reviews and picks the control account among those the posted journal itself used (audited server-side).
+  const [review, setReview] = useState<{ id: string; candidates: string[]; account: string; reason: string } | null>(null);
   const [recognition, setRecognition] = useState<{ id: string; debit: string; credit: string } | null>(null);
   const [showAccountImport,setShowAccountImport]=useState(false);
   const [accountSearch, setAccountSearch] = useState("");
@@ -660,8 +662,10 @@ export function Accounting({
     setSaving(true);
     try {
       // Invoice settlements are prefilled by the server (two balanced lines); a blocked prefill shows its actionable error.
+      const reviewBody = review && review.id === source.source_id && review.account && review.reason.trim()
+        ? { control_account_id: review.account, review_reason: review.reason.trim() } : {};
       const response = source.source_type === "obligation_settlement" && !blank
-        ? await api(`/api/accounting/obligation-settlements/${source.source_id}/journal`, json("POST", {}), onUnauthorized)
+        ? await api(`/api/accounting/obligation-settlements/${source.source_id}/journal`, json("POST", reviewBody), onUnauthorized)
         : await api(
         "/api/journals",
         json("POST", {
@@ -682,6 +686,10 @@ export function Accounting({
       mutationSucceeded();
       await load(true);
     } catch (reason) {
+      if (source.source_type === "obligation_settlement" && reason instanceof ApiError && reason.code === "SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS") {
+        const found = (reason.details as { candidates?: Array<{ account_id: string }> } | null)?.candidates ?? [];
+        if (found.length) setReview({ id: source.source_id, candidates: found.map((c) => c.account_id), account: "", reason: "" });
+      }
       failMutation(reason);
     } finally {
       setSaving(false);
@@ -1376,6 +1384,27 @@ export function Accounting({
                                 </div>
                               )}
                             </>
+                          )}
+                          {canCreateJournal && review?.id === source.source_id && (
+                            <div className="ac-tab__recognition">
+                              <p>{t("accounting.recognition.reviewHint")}</p>
+                              <label>
+                                {t("accounting.recognition.reviewAccount")}
+                                <select value={review.account} onChange={(e) => setReview({ ...review, account: e.target.value })}>
+                                  <option value="">{t("accounting.recognition.chooseAccount")}</option>
+                                  {accounts.filter((a) => review.candidates.includes(a.id)).map((a) => (
+                                    <option key={a.id} value={a.id}>{a.code} — {accountName(a)}</option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label>
+                                {t("accounting.recognition.reviewReason")}
+                                <input value={review.reason} maxLength={500} onChange={(e) => setReview({ ...review, reason: e.target.value })} />
+                              </label>
+                              <button className="primary" disabled={saving || !review.account || !review.reason.trim()} onClick={() => void createSourceJournal(source)}>
+                                {t("accounting.recognition.reviewSubmit")}
+                              </button>
+                            </div>
                           )}
                           {canCreateJournal && source.source_type === "obligation_settlement" && (
                             <button
