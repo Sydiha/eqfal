@@ -19,7 +19,7 @@ Reconcile PROJECT_STATE.md and SESSION_HANDOFF.md with main and the roadmaps aft
 ## Open Items
 - Pending for release readiness: PostgreSQL verification; full AR/EN desktop/mobile UAT; manual Cutover error verification.
 - Missing implementation: G6 Zakat calculation (accountant gates), G7 inventory, external auditor access (unassessed), mode 3 (098) deferred.
-- Migrations 089–095, 104–138 unknown on every environment; 138 not applied per project notes.
+- Migrations 089–095 and 104–137 unknown on every environment. Migration 138: Current application status unverified; last historical report says not applied.
 
 ## Next Exact Step
 Owner reviews the docs PR and decides on applying migrations 104–138 to Replit TEST; then Phase F UAT at one SHA (payroll and bonuses first). No merge by Claude.

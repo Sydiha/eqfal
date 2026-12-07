@@ -39,7 +39,7 @@ Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical repor
 | 099–103 | G5, R9, Q5, monthly close policy, G8 | Verified on TEST (Owner, 2026-10-30) |
 | 089–095 | Personal payments … user display_name | Unknown |
 | 104–137 | Drafts, Zakat, bank/cash, employee cost, payroll, authorization, advances, bonuses | Unknown (files present) |
-| 138 | Employee advance installments (ADVANCE-PLAN-01 PR-A) | Not applied anywhere per project notes (historical report); not verified here |
+| 138 | Employee advance installments (ADVANCE-PLAN-01 PR-A) | Current application status unverified; last historical report says not applied. |
 Other environments (Production/Staging): Unknown for all. Server start applies pending migrations, so applying anywhere needs Owner approval. Known: 059/060 failed on an empty DB (historical report).
 
 ## Release Blockers (pending verification)
