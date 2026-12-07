@@ -1,34 +1,32 @@
 # EQFAL Session Handoff
 
-**Date:** 2026-12-06
-**Session:** Wave 02 final acceptance (B1–B6) + acceptance fixes #3/#4 (PR open, not merged)
+**Date:** 2026-12-07
+**Session:** Documentation reconciliation against main `2dd9c0e` (docs only)
 
 ## Current Objective
-Close Wave 02: acceptance review on main `9a741b1`, then fix acceptance items #3 and #4 in one PR.
+Reconcile PROJECT_STATE.md and SESSION_HANDOFF.md with main and the roadmaps after Wave 02.
 
 ## Completed This Session
-- Wave 02 B1 #633, B2 #634, B3 #635, B4 #636, B5 #638, B6 #639 and #637 (flaky-test fixes) are MERGED (main `9a741b1`; #639 merged by ChatGPT with explicit Owner authorization). Not deployed.
-- Acceptance review on `9a741b1` (report: project files audits/wave02-final-acceptance-2026-12-06/):
-  - PASS: Accounting.chart-edit-mode 10/10 isolated runs + 2 full runs; client 1433/1433; server 2136 passed, 935 PG skipped, 0 failed; typecheck passed.
-  - FAIL → fixed in this PR: #3 monthly report before cutover showed a generic error; #4 reversed journal date range showed a silent empty table.
-  - BLOCKED: visual UAT 1440/390 AR/EN; PostgreSQL verification (no DATABASE_URL in the cloud session).
-- Fix #3 (client only): AccountingCore handles 409 `EXTERNAL_PERIOD_REPORT_UNAVAILABLE` and `CASH_FLOW_EXTERNAL_PERIOD` (ApiError now keeps top-level `cutover_date`); AR/EN message with the cutover date; YTD recommended only when the YTD range is accepted, otherwise the first accepted month (components/report-external-period.ts).
-- Fix #4 (client only): reversed effective journal range (manual, header, or mixed) shows an AR/EN validation message, aria-invalid on the manual field, no results and no request.
-- Tests: src/test/Wave02AcceptanceFixes.test.tsx (12). Client 1445/1445, typecheck and build passed.
+- Read-only reconciliation of PROJECT_STATE, SESSION_HANDOFF, TODO, docs/EXECUTION_ROADMAP.md, docs/EQFAL_MASTER_ROADMAP.md against the migration list and merged PR history on main.
+- Recorded Wave 02 (B1–B6, #633–#640) as development-complete with conditional acceptance; Owner manual UAT recorded as Owner-stated evidence only.
+- Migration inventory extended through 138; 098 absent by design; verified vs historical vs unknown separated.
+- No code, test, migration, server, deploy, or cost change.
 
 ## Current Decisions
-- No server, API, guard, schema, accounting or permission change. Suggestions mirror the existing server guards (cut-over start = fiscal-year start, enforced at activation).
+- Wave 02 conditionally accepted by the Owner. Owner-confirmed UAT is not test evidence.
+- Documentation-only PR; merge is the Owner's decision.
 
 ## Open Items
-- Visual UAT 1440/390 AR/EN for B1–B6 and the two fixes (Owner, synthetic data).
-- PostgreSQL verification via Replit Shell (commands in the acceptance report; dev database only).
-- Owner review and merge decision on the acceptance-fix PR.
+- Pending for release readiness: PostgreSQL verification; full AR/EN desktop/mobile UAT; manual Cutover error verification.
+- Missing implementation: G6 Zakat calculation (accountant gates), G7 inventory, external auditor access (unassessed), mode 3 (098) deferred.
+- Migrations 089–095, 104–138 unknown on every environment; 138 not applied per project notes.
 
 ## Next Exact Step
-Owner reviews the acceptance-fix PR and runs the Replit PG commands. No merge by Claude.
+Owner reviews the docs PR and decides on applying migrations 104–138 to Replit TEST; then Phase F UAT at one SHA (payroll and bonuses first). No merge by Claude.
 
 ## Do Not Repeat
-- Do not redo the Wave 02 acceptance review or the B1–B6 implementation.
-- Do not treat Owner-confirmed UAT as test evidence.
+- Do not redo Wave 02 implementation or acceptance review.
+- Do not treat Owner-confirmed UAT or merged CI as functional verification.
+- Do not apply migrations or add features without Owner approval.
 
-**Last updated:** 2026-12-06
+**Last updated:** 2026-12-07
