@@ -16,7 +16,7 @@ describe('advance installment API contracts',()=>{
   }
  });
  it('guards every write with capabilities, same-origin, company scope and independent approval',()=>{
-  expect(router.match(/.(post|put|patch)('/g)!.length).toBe(10);
+  expect(router.match(/\.(post|put|patch)\('/g)!.length).toBe(10);
   expect(router.match(/\.\.\.write/g)!.length).toBe(10);
   for(const cap of ['payroll.deduction_policy.manage','payroll.deduction_policy.approve','employee_salary_advance.installment.manage','employee_salary_advance.installment.approve']) expect(router).toContain(`requireCapability('${cap}')`);
   expect(plan).toContain('hasPrivilegedFinancialAuthority');expect(policy).toContain('hasPrivilegedFinancialAuthority');
