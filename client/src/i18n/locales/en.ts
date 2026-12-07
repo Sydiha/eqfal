@@ -252,6 +252,8 @@ const en = {
     mappingsHelp: 'Accounts are never chosen automatically. Map each partner’s capital, current and loan accounts, and the cash and bank accounts. A transaction cannot be posted until its accounts are mapped.',
     notMapped: 'Not mapped', mappingInvalid: 'This account is inactive or no longer of an allowed type.', mapKeys: { capital: 'Capital account', current: 'Current account', loan: 'Loan account', distribution: 'Distribution account (equity)', dividend_payable: 'Dividend payable (liability)' }, cashAccounts: 'Cash and bank accounts',
     errors: {
+      PARTNER_REVERSAL_BREAKS_BALANCE: 'Reversing this would leave the dividend payable negative. Reverse the later payments first.',
+      PARTNER_DISTRIBUTION_EXCEEDS_BALANCE: 'The dividend payment exceeds the declared dividend payable.',
       PARTNER_SUPPORT_REFERENCE_REQUIRED: 'Capital and dividend operations need a supporting reference or document, for example the resolution or approval number.', PARTNER_CHANNEL_INVALID: 'A dividend declaration moves no cash; every other type must be paid through the bank or cash.',
       generic: 'The request could not be completed.', PARTNER_TRANSACTION_INVALID: 'Check the partner, date, amount and channel.',
       PARTNER_MAPPING_MISSING: 'Account mapping is missing or invalid for this transaction. Ask the accountant to complete it.', PARTNER_MAPPING_CONFLICT: 'The partner account and the cash/bank account must be different.',

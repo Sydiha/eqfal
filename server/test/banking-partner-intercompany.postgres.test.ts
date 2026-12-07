@@ -224,6 +224,27 @@ describeDatabase('banking classifications, partner distributions and related par
     expect(await h.count("SELECT COUNT(*)::text n FROM journal_entries WHERE company_id<>$1 AND source_type='related_party_transaction'", [co.id])).toBeGreaterThanOrEqual(0);
   });
 
+  it('limits repayments and dividend payments to the outstanding balance and protects balances on reversal', async () => {
+    const co = await setup('limits'); const p = (await party(co, 'Limit Sub')).json.id; await mapParty(co, p);
+    await co.acct.client.req('PUT', '/related-parties/cash-account-mappings/cash', { account_id: co.a.cashGl });
+    const mk = async (type: string, amount: string) => (await co.acct.client.req('POST', '/related-parties/transactions', { related_party_id: p, transaction_type: type, transaction_date: '2026-08-01', amount, channel: 'cash', reference: `L-${type}-${amount}` })).json;
+    const loan = await mk('loan_given', '100.00'); await co.acct.client.req('POST', `/related-parties/transactions/${loan.id}/post`, {});
+    const over = await mk('loan_repayment_received', '100.01');
+    expect((await co.acct.client.req('POST', `/related-parties/transactions/${over.id}/post`, {})).json.code).toBe('RELATED_PARTY_REPAYMENT_EXCEEDS_BALANCE');
+    const ok = await mk('loan_repayment_received', '60.00'); expect((await co.acct.client.req('POST', `/related-parties/transactions/${ok.id}/post`, {})).status).toBe(200);
+    const rev = await co.acct.client.req('POST', `/related-parties/transactions/${loan.id}/reverse`, { reversal_date: '2026-08-02', reason: 'test' });
+    expect(rev.json.code).toBe('RELATED_PARTY_REVERSAL_BREAKS_BALANCE');
+    // partner dividends
+    await mapPartner(co);
+    const decl = (await co.acct.client.req('POST', '/partners/transactions', { partner_id: co.partner, transaction_type: 'dividend_declaration', transaction_date: '2026-08-01', amount: '500.00', channel: 'none', reference: 'GM-1' })).json;
+    await co.acct.client.req('POST', `/partners/transactions/${decl.id}/post`, {});
+    const pay = (await co.acct.client.req('POST', '/partners/transactions', { partner_id: co.partner, transaction_type: 'dividend_payment', transaction_date: '2026-08-05', amount: '600.00', channel: 'cash', reference: 'PAY-1' })).json;
+    expect((await co.acct.client.req('POST', `/partners/transactions/${pay.id}/post`, {})).json.code).toBe('PARTNER_DISTRIBUTION_EXCEEDS_BALANCE');
+    const pay2 = (await co.acct.client.req('POST', '/partners/transactions', { partner_id: co.partner, transaction_type: 'dividend_payment', transaction_date: '2026-08-05', amount: '500.00', channel: 'cash', reference: 'PAY-2' })).json;
+    expect((await co.acct.client.req('POST', `/partners/transactions/${pay2.id}/post`, {})).status).toBe(200);
+    expect((await co.acct.client.req('POST', `/partners/transactions/${decl.id}/reverse`, { reversal_date: '2026-08-06', reason: 'x' })).json.code).toBe('PARTNER_REVERSAL_BREAKS_BALANCE');
+  });
+
   it('blocks posting without mappings, rejects wrong account types, and a revoked mapping cannot be bypassed', async () => {
     const co = await setup('rpmap'); const p = (await party(co, 'Sub M')).json.id;
     const d = (await co.acct.client.req('POST', '/related-parties/transactions', { related_party_id: p, transaction_type: 'loan_given', transaction_date: '2026-07-01', amount: '10.00', channel: 'cash', reference: 'X' })).json;

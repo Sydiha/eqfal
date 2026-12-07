@@ -279,6 +279,7 @@ export class PartnerTransactionService {
       if (!partner) throw notFound('Partner not found');
       if (!partner.is_active) throw conflict('PARTNER_INACTIVE', 'The partner is inactive');
 
+      await this.assertDistributionBalance(c, companyId, row.partner_id, row.transaction_type, row.amount, 'post');
       if (REFERENCE_REQUIRED_TYPES.includes(row.transaction_type) && !row.reference && !row.document_id) {
         throw conflict('PARTNER_SUPPORT_REFERENCE_REQUIRED', 'Capital and dividend operations need a supporting reference or document before posting');
       }
@@ -312,10 +313,26 @@ export class PartnerTransactionService {
   }
 
   /** Reverses a POSTED partner transaction with a separate, balanced, swapped journal (the original journal is never touched) and marks it reversed. */
+  /** Dividend payments cannot exceed the declared payable and reversing a declaration cannot leave it negative. Capital is not limited here because opening capital may predate partner transactions. Partner row lock serializes concurrent changes. */
+  private async assertDistributionBalance(c: PoolClient, companyId: string, partnerId: string, type: string, amount: string, op: 'post' | 'reverse') {
+    const plus: Record<string, string> = { dividend_declaration: 'dividend' };
+    const minus: Record<string, string> = { dividend_payment: 'dividend' };
+    const cls = plus[type] ?? minus[type];
+    if (!cls) return;
+    const reducing = type in minus;
+    if ((op === 'post') !== reducing) return;
+    await c.query('SELECT 1 FROM partners WHERE id=$1 AND company_id=$2 FOR UPDATE', [partnerId, companyId]);
+    const ups = 'dividend_declaration', downs = 'dividend_payment';
+    const bal = (await c.query<{ b: string }>("SELECT COALESCE(SUM(CASE WHEN transaction_type=$3 THEN amount ELSE -amount END),0)::text b FROM partner_transactions WHERE company_id=$1 AND partner_id=$2 AND status='posted' AND transaction_type IN ($3,$4)", [companyId, partnerId, ups, downs])).rows[0]!.b;
+    const remaining = Number(bal) * 100 - Number(amount) * 100;
+    if (Math.round(remaining) < 0) throw conflict(op === 'post' ? 'PARTNER_DISTRIBUTION_EXCEEDS_BALANCE' : 'PARTNER_REVERSAL_BREAKS_BALANCE', op === 'post' ? 'The amount exceeds the outstanding balance of this account' : 'Reversing this transaction would leave the account balance negative');
+  }
+
   async reverse(companyId: string, actor: string, id: string, input: { date: string; reason: string }) {
     return this.tx(async (c) => {
       const row = await this.lockRow(c, companyId, id);
       if (row.status !== 'posted') throw conflict('PARTNER_TRANSACTION_NOT_POSTED', 'Only a posted partner transaction can be reversed');
+      await this.assertDistributionBalance(c, companyId, row.partner_id, row.transaction_type, row.amount, 'reverse');
       if (input.date < row.transaction_date) throw invalid('Reversal date cannot precede the transaction date', 'PARTNER_REVERSAL_DATE_INVALID');
       const years = (await c.query<{ id: string }>('SELECT id FROM fiscal_years WHERE company_id=$1 AND $2::date BETWEEN start_date AND end_date', [companyId, input.date])).rows;
       if (years.length !== 1) throw conflict('PARTNER_FISCAL_YEAR_UNRESOLVED', years.length === 0 ? 'No fiscal year covers the reversal date' : 'More than one fiscal year covers the reversal date');

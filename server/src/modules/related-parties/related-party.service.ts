@@ -233,9 +233,10 @@ export class RelatedPartyService {
       const row = await this.lockRow(c, companyId, id);
       if (row.status === 'posted') return { transaction: await this.get(companyId, id, c), replayed: true };
       if (row.status === 'reversed') throw conflict('RELATED_PARTY_TRANSACTION_REVERSED', 'A reversed transaction cannot be posted again');
-      const party = (await c.query<{ is_active: boolean; name: string }>('SELECT is_active, name FROM related_parties WHERE id=$1 AND company_id=$2 FOR SHARE', [row.related_party_id, companyId])).rows[0];
+      const party = (await c.query<{ is_active: boolean; name: string }>('SELECT is_active, name FROM related_parties WHERE id=$1 AND company_id=$2 FOR UPDATE', [row.related_party_id, companyId])).rows[0];
       if (!party) throw notFound('Related party not found');
       if (!party.is_active) throw conflict('RELATED_PARTY_INACTIVE', 'The related party is inactive');
+      await this.assertBalanceAllows(c, companyId, row.related_party_id, row.transaction_type, row.amount, 'post');
       if (!row.reference && !row.document_id) throw conflict('RELATED_PARTY_SUPPORT_REQUIRED', 'A supporting reference or document is required before posting');
       const accounts = await loadRelatedPartyPostingAccounts(c, companyId, row.related_party_id, row.transaction_type, row.bank_account_id, true);
       if (accounts.missing.length) throw conflict('RELATED_PARTY_MAPPING_MISSING', `Missing or invalid account mappings: ${accounts.missing.join(', ')}`);
@@ -258,10 +259,27 @@ export class RelatedPartyService {
     });
   }
 
+  /** A repayment, collection or recovery can never exceed what is outstanding on that account class, and a reversal can never leave the class negative. */
+  private async assertBalanceAllows(c: PoolClient, companyId: string, partyId: string, type: RelatedPartyType, amount: string, op: 'post' | 'reverse') {
+    const eff = BALANCE_EFFECT[type];
+    const reducing = eff.sign < 0;
+    if (op === 'post' && !reducing) return;
+    if (op === 'reverse' && reducing) return;
+    if (eff.cls === 'dividends_received' || eff.cls === 'dividends_paid') return;
+    const rows = (await c.query<{ transaction_type: RelatedPartyType; amount: string }>("SELECT transaction_type, amount::text FROM related_party_transactions WHERE company_id=$1 AND related_party_id=$2 AND status='posted'", [companyId, partyId])).rows;
+    let bal = 0n;
+    for (const r of rows) { const e = BALANCE_EFFECT[r.transaction_type]; if (e.cls === eff.cls) bal += e.sign > 0 ? cents(r.amount) : -cents(r.amount); }
+    const next = op === 'post' ? bal - cents(amount) : bal - cents(amount);
+    if (next < 0n) throw conflict(op === 'post' ? 'RELATED_PARTY_REPAYMENT_EXCEEDS_BALANCE' : 'RELATED_PARTY_REVERSAL_BREAKS_BALANCE',
+      op === 'post' ? 'The amount exceeds the outstanding balance of this account' : 'Reversing this transaction would leave the account balance negative');
+  }
+
   async reverse(companyId: string, actor: string, id: string, input: { date: string; reason: string }) {
     return this.tx(async (c) => {
       const row = await this.lockRow(c, companyId, id);
       if (row.status !== 'posted') throw conflict('RELATED_PARTY_TRANSACTION_NOT_POSTED', 'Only a posted transaction can be reversed');
+      await c.query('SELECT 1 FROM related_parties WHERE id=$1 AND company_id=$2 FOR UPDATE', [row.related_party_id, companyId]);
+      await this.assertBalanceAllows(c, companyId, row.related_party_id, row.transaction_type, row.amount, 'reverse');
       if (input.date < row.transaction_date) throw invalid('Reversal date cannot precede the transaction date', 'RELATED_PARTY_REVERSAL_DATE_INVALID');
       // A reversal would silently break a reciprocal match. The linked record must be handled first (kept visible, never auto-changed).
       if ((await c.query('SELECT 1 FROM related_party_links WHERE company_id=$1 AND transaction_id=$2', [companyId, id])).rowCount) {

@@ -41,6 +41,8 @@ const errors = {
   RELATED_PARTY_INACTIVE: ['The related party is inactive.', 'الطرف ذو العلاقة غير نشط.'],
   RELATED_PARTY_BANK_TRANSACTION_MISMATCH: ['The bank transaction does not match the account, date, amount or direction.', 'الحركة البنكية لا تطابق الحساب أو التاريخ أو المبلغ أو الاتجاه.'],
   RELATED_PARTY_BANK_TRANSACTION_ALREADY_EXPLAINED: ['This bank transaction is already linked or explained by another record.', 'هذه الحركة البنكية مرتبطة أو مفسَّرة بسجل آخر.'],
+  RELATED_PARTY_REPAYMENT_EXCEEDS_BALANCE: ['The amount exceeds the outstanding balance of this account.', 'المبلغ يتجاوز الرصيد القائم لهذا الحساب.'],
+  RELATED_PARTY_REVERSAL_BREAKS_BALANCE: ['Reversing this would leave the account balance negative. Reverse the later repayments first.', 'العكس سيجعل رصيد الحساب سالبًا. اعكس السدادات اللاحقة أولًا.'],
   RELATED_PARTY_FISCAL_YEAR_CLOSED: ['The fiscal year of this date is closed.', 'السنة المالية لهذا التاريخ مقفلة.'], RELATED_PARTY_PERIOD_CLOSED: ['The accounting month of this date is closed.', 'الشهر المحاسبي لهذا التاريخ مقفل.'],
   RELATED_PARTY_VERSION_CONFLICT: ['Someone else changed this record. Reload and try again.', 'غيّر مستخدم آخر هذا السجل. أعد التحميل وحاول مجددًا.'],
   RELATED_PARTY_LINKED_CANNOT_REVERSE: ['This transaction is matched with the other entity. The other entity must reverse its own record first; the match is kept as evidence.', 'هذه المعاملة مطابقة مع الكيان الآخر. على الكيان الآخر عكس سجله أولًا، ويبقى سجل المطابقة كدليل.'],
