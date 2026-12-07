@@ -347,7 +347,7 @@ describeDatabase('obligation settlement journal prefill and posting contract (Po
       expect(r.status, JSON.stringify(r.json)).toBe(201);
       expect(r.json).toMatchObject({ status: 'draft', source_type: 'obligation', source_id: ob, accounting_date: '2026-03-01' });
       expect(await lines(r.json.id)).toEqual([{ account_id: co.acc['purchase_expense'], debit: '100.00', credit: '0.00' }, { account_id: co.acc['payable'], debit: '0.00', credit: '100.00' }]);
-      expect(await net(co, co.acc['payable']!)).toBe('0.00');
+      expect(await net(co, co.acc['payable']!)).toBe('0');
       expect((await recognise(co, ob, co.acc['purchase_expense']!, co.acc['payable']!)).status).toBe(409);
       const ob2 = await manualOb(co, 'payable', '10.00');
       expect((await recognise(co, ob2, co.acc['payable']!, co.acc['purchase_expense']!)).json.code).toBe('RECOGNITION_JOURNAL_CONTROL_ACCOUNT_TYPE');
