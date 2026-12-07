@@ -126,6 +126,7 @@ const rp = (i: 0 | 1) => ({
   mappingsHelp: ['Accounts are never chosen automatically. Map each related party’s accounts and the cash and bank accounts. A transaction cannot be posted until its accounts are mapped.', 'لا تُختار الحسابات تلقائيًا. اربط حسابات كل طرف وحسابات النقد والبنك. لا تُرحَّل المعاملة قبل ربط حساباتها.'][i],
   notMapped: ['Not mapped', 'غير مربوط'][i], chooseAccount: ['Choose an account', 'اختر حسابًا'][i], cashAccounts: ['Cash and bank accounts', 'حسابات النقد والبنك'][i], cashAccount: ['Cash on hand', 'النقد'][i],
   types: pick(types, i), typeHelp: pick(typeHelp, i), relationships: pick(rel, i), classes: pick(classes, i), mapKeys: pick(mapKeys, i), errors: pick(errors, i),
+  fieldErrors: { party: ['Choose the related party.', 'اختر الطرف ذا العلاقة.'][i], type: ['Choose the transaction type.', 'اختر نوع المعاملة.'][i], amount: ['Enter an amount greater than zero, up to two decimals.', 'أدخل مبلغًا أكبر من صفر بمنزلتين عشريتين كحد أقصى.'][i], date: ['Enter the transaction date.', 'أدخل تاريخ المعاملة.'][i], reason: ['Enter the reason for the reversal.', 'أدخل سبب العكس.'][i], name: ['Enter a name.', 'أدخل الاسم.'][i] },
   noAccess: ['You do not have permission to view related parties.', 'ليست لديك صلاحية عرض الأطراف ذات العلاقة.'][i],
 });
 const cl = (i: 0 | 1) => ({

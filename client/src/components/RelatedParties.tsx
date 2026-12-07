@@ -104,7 +104,7 @@ function PartiesTab({ parties, canManage, act, onUnauthorized, err }: { parties:
   const [name, setName] = useState(''); const [rel, setRel] = useState<Rel>('other'); const [fieldErr, setFieldErr] = useState<string | null>(null);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) { setFieldErr(t('relatedParties.errors.RELATED_PARTY_INVALID')); return; }
+    if (!name.trim()) { setFieldErr(t('relatedParties.fieldErrors.name')); return; }
     setFieldErr(null);
     try { await api('/api/related-parties', jsonInit('POST', { name: name.trim(), relationship_type: rel }), onUnauthorized); setName(''); await act(async () => undefined); } catch (x) { setFieldErr(err(x)); }
   };
@@ -113,7 +113,7 @@ function PartiesTab({ parties, canManage, act, onUnauthorized, err }: { parties:
       <label>{t('relatedParties.name')}<input value={name} maxLength={200} aria-invalid={!!fieldErr} onChange={(e) => setName(e.target.value)} /></label>
       <label>{t('relatedParties.relationship')}<select value={rel} onChange={(e) => setRel(e.target.value as Rel)}>{RELS.map((r) => <option key={r} value={r}>{t(`relatedParties.relationships.${r}`)}</option>)}</select></label>
       <p className="pt-muted">{t('relatedParties.linkedCompanyHelp')}</p>
-      {fieldErr && <p className="pt-alert" role="alert">{fieldErr}</p>}
+      {fieldErr && <p className="rp-error" role="alert">{fieldErr}</p>}
       <button type="submit" className="pt-primary">{t('relatedParties.add')}</button>
     </form>}
     {parties.length === 0 ? <WorkspaceState>{t('relatedParties.empty')}</WorkspaceState> : <div className="ptx-table-wrap"><table className="ptx-table"><thead><tr><th>{t('relatedParties.name')}</th><th>{t('relatedParties.relationship')}</th><th>{t('relatedParties.kind')}</th><th>{t('relatedParties.status')}</th></tr></thead><tbody>
@@ -127,13 +127,14 @@ function TxForm({ tx, parties, onClose, onSave, err }: { tx: Tx | null; parties:
   const [v, setV] = useState({ related_party_id: tx?.related_party_id ?? '', transaction_type: tx?.transaction_type ?? '', transaction_date: tx?.transaction_date ?? today(), amount: tx?.amount ?? '', channel: tx?.channel ?? 'bank', bank_account_id: tx?.bank_account_id ?? '', reference: tx?.reference ?? '', description: tx?.description ?? '' });
   const [errors, setErrors] = useState<Record<string, string>>({}); const [top, setTop] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const [banks, setBanks] = useState<{ id: string; display_name: string; currency_code: string }[]>([]);
-  useEffect(() => { fetch('/api/partners/account-mappings', { credentials: 'same-origin' }).then((r) => r.ok ? r.json() : null).then((j) => setBanks(j?.bank_accounts ?? [])).catch(() => setBanks([])); }, []);
+  useEffect(() => { fetch('/api/bank-accounts', { credentials: 'same-origin' }).then((r) => r.ok ? r.json() : null).then((j) => setBanks(((j?.accounts ?? []) as { id: string; display_name: string; currency_code: string; is_active?: boolean }[]).filter((a) => a.is_active !== false))).catch(() => setBanks([])); }, []);
   const set = (k: keyof typeof v, x: string) => setV((s) => ({ ...s, [k]: x }));
   const submit = async (e: FormEvent) => {
     e.preventDefault(); const er: Record<string, string> = {};
-    if (!v.related_party_id) er.related_party_id = t('relatedParties.errors.RELATED_PARTY_INVALID');
-    if (!v.transaction_type) er.transaction_type = t('relatedParties.errors.RELATED_PARTY_INVALID');
-    if (!/^\d{1,13}(\.\d{1,2})?$/.test(v.amount) || Number(v.amount) <= 0) er.amount = t('relatedParties.errors.RELATED_PARTY_INVALID');
+    if (!v.related_party_id) er.related_party_id = t('relatedParties.fieldErrors.party');
+    if (!v.transaction_type) er.transaction_type = t('relatedParties.fieldErrors.type');
+    if (!v.transaction_date) er.transaction_date = t('relatedParties.fieldErrors.date');
+    if (!/^\d{1,13}(\.\d{1,2})?$/.test(v.amount) || Number(v.amount) <= 0) er.amount = t('relatedParties.fieldErrors.amount');
     if (!v.reference.trim()) er.reference = t('relatedParties.errors.RELATED_PARTY_SUPPORT_REQUIRED');
     if (v.channel === 'bank' && !v.bank_account_id) er.bank_account_id = t('relatedParties.chooseBank');
     setErrors(er); if (Object.keys(er).length) return;
@@ -142,17 +143,17 @@ function TxForm({ tx, parties, onClose, onSave, err }: { tx: Tx | null; parties:
   };
   const help = v.transaction_type ? t(`relatedParties.typeHelp.${v.transaction_type}`) : null;
   return <Dialog title={t('relatedParties.newTx')} onClose={onClose}><form className="pt-form" onSubmit={(e) => void submit(e)} noValidate>
-    {top && <p className="pt-alert" role="alert">{top}</p>}
-    <PartyPicker parties={parties} value={v.related_party_id} onChange={(x) => set('related_party_id', x)} />{errors.related_party_id && <p className="pt-alert" role="alert">{errors.related_party_id}</p>}
+    {top && <p className="rp-error" role="alert">{top}</p>}
+    <PartyPicker parties={parties} value={v.related_party_id} onChange={(x) => set('related_party_id', x)} />{errors.related_party_id && <p className="rp-error" role="alert">{errors.related_party_id}</p>}
     <label>{t('relatedParties.type')}<select value={v.transaction_type} onChange={(e) => set('transaction_type', e.target.value)}><option value="">—</option>{RP_TYPES.map((k) => <option key={k} value={k}>{t(`relatedParties.types.${k}`)}</option>)}</select></label>
-    {errors.transaction_type && <p className="pt-alert" role="alert">{errors.transaction_type}</p>}{help && <p className="pt-muted">{help}</p>}
-    <label>{t('relatedParties.date')}<input type="date" value={v.transaction_date} onChange={(e) => set('transaction_date', e.target.value)} /></label>
-    <label>{t('relatedParties.amount')}<input inputMode="decimal" dir="ltr" value={v.amount} aria-invalid={!!errors.amount} onChange={(e) => set('amount', e.target.value)} /></label>{errors.amount && <p className="pt-alert" role="alert">{errors.amount}</p>}
+    {errors.transaction_type && <p className="rp-error" role="alert">{errors.transaction_type}</p>}{help && <p className="pt-muted">{help}</p>}
+    <label>{t('relatedParties.date')}<input type="date" value={v.transaction_date} onChange={(e) => set('transaction_date', e.target.value)} /></label>{errors.transaction_date && <p className="rp-error" role="alert">{errors.transaction_date}</p>}
+    <label>{t('relatedParties.amount')}<input inputMode="decimal" dir="ltr" value={v.amount} aria-invalid={!!errors.amount} onChange={(e) => set('amount', e.target.value)} /></label>{errors.amount && <p className="rp-error" role="alert">{errors.amount}</p>}
     <label>{t('relatedParties.channel')}<select value={v.channel} onChange={(e) => set('channel', e.target.value)}><option value="bank">{t('relatedParties.bank')}</option><option value="cash">{t('relatedParties.cash')}</option></select></label>
     {v.channel === 'bank' && <label>{t('relatedParties.bankAccount')}<select value={v.bank_account_id} onChange={(e) => set('bank_account_id', e.target.value)}><option value="">{t('relatedParties.chooseBank')}</option>{banks.map((b) => <option key={b.id} value={b.id}>{b.display_name} ({b.currency_code})</option>)}</select></label>}
-    {errors.bank_account_id && <p className="pt-alert" role="alert">{errors.bank_account_id}</p>}
+    {errors.bank_account_id && <p className="rp-error" role="alert">{errors.bank_account_id}</p>}
     <label>{t('relatedParties.reference')}<input value={v.reference} maxLength={200} aria-invalid={!!errors.reference} onChange={(e) => set('reference', e.target.value)} /></label><p className="pt-muted">{t('relatedParties.referenceHelp')}</p>
-    {errors.reference && <p className="pt-alert" role="alert">{errors.reference}</p>}
+    {errors.reference && <p className="rp-error" role="alert">{errors.reference}</p>}
     <label>{t('relatedParties.description2')}<textarea value={v.description} maxLength={1000} onChange={(e) => set('description', e.target.value)} /></label>
     <div className="pt-actions"><button type="button" onClick={onClose}>{t('relatedParties.cancel')}</button><button type="submit" className="pt-primary" disabled={busy}>{t('relatedParties.save')}</button></div>
   </form></Dialog>;
@@ -160,8 +161,8 @@ function TxForm({ tx, parties, onClose, onSave, err }: { tx: Tx | null; parties:
 
 function ReverseDialog({ onClose, onConfirm, err }: { onClose: () => void; onConfirm: (d: string, r: string) => Promise<void>; err: (e: unknown) => string }) {
   const { t } = useTranslation(); const [d, setD] = useState(today()); const [r, setR] = useState(''); const [m, setM] = useState<string | null>(null);
-  return <Dialog title={t('relatedParties.reverseTitle')} onClose={onClose}><form className="pt-form" noValidate onSubmit={(e) => { e.preventDefault(); if (!r.trim()) { setM(t('relatedParties.reason')); return; } onConfirm(d, r.trim()).catch((x) => setM(err(x))); }}>
-    {m && <p className="pt-alert" role="alert">{m}</p>}
+  return <Dialog title={t('relatedParties.reverseTitle')} onClose={onClose}><form className="pt-form" noValidate onSubmit={(e) => { e.preventDefault(); if (!r.trim()) { setM(t('relatedParties.fieldErrors.reason')); return; } onConfirm(d, r.trim()).catch((x) => setM(err(x))); }}>
+    {m && <p className="rp-error" role="alert">{m}</p>}
     <label>{t('relatedParties.reversalDate')}<input type="date" value={d} onChange={(e) => setD(e.target.value)} /></label>
     <label>{t('relatedParties.reason')}<textarea value={r} maxLength={500} onChange={(e) => setR(e.target.value)} /></label>
     <div className="pt-actions"><button type="button" onClick={onClose}>{t('relatedParties.cancel')}</button><button type="submit" className="pt-primary">{t('relatedParties.reverse')}</button></div></form></Dialog>;
