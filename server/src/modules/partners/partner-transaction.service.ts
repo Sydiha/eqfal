@@ -287,7 +287,7 @@ export class PartnerTransactionService {
       if (accounts.missing.length) throw conflict('PARTNER_MAPPING_MISSING', `Missing or invalid account mappings: ${accounts.missing.join(', ')}`);
       if (row.transaction_type === 'capital_reduction') {
         // Account-level limit: a reduction can never exceed what the mapped capital account currently holds (posted journals only).
-        const held = (await c.query<{ b: string }>("SELECT (COALESCE(SUM(l.credit),0)-COALESCE(SUM(l.debit),0))::text b FROM journal_lines l JOIN journal_entries j ON j.id=l.journal_entry_id AND j.company_id=l.company_id WHERE l.company_id=$1 AND l.account_id=$2 AND j.status='posted'", [companyId, accounts.debitAccountId])).rows[0]!.b;
+        const held = (await c.query<{ b: string }>("SELECT (COALESCE(SUM(l.credit),0)-COALESCE(SUM(l.debit),0))::text b FROM journal_lines l JOIN journal_entries j ON j.id=l.journal_entry_id AND j.company_id=l.company_id WHERE l.company_id=$1 AND l.account_id=$2 AND j.status='posted' AND j.fiscal_year_id=(SELECT id FROM fiscal_years WHERE company_id=$1 AND $3::date BETWEEN start_date AND end_date)", [companyId, accounts.debitAccountId, row.transaction_date])).rows[0]!.b;
         if (Math.round(Number(held) * 100) < Math.round(Number(row.amount) * 100)) throw conflict('PARTNER_CAPITAL_REDUCTION_EXCEEDS_BALANCE', 'The reduction exceeds the balance held in the mapped capital account');
       }
       if (accounts.debitAccountId === accounts.creditAccountId) throw conflict('PARTNER_MAPPING_CONFLICT', 'The debit and credit accounts must differ');
@@ -344,7 +344,7 @@ export class PartnerTransactionService {
         const cap = (await c.query<{ account_id: string }>('SELECT account_id FROM journal_lines WHERE journal_entry_id=$1 AND company_id=$2 AND credit>0 ORDER BY sequence LIMIT 1', [row.journal_entry_id, companyId])).rows[0];
         if (cap) {
           await c.query('SELECT 1 FROM partners WHERE id=$1 AND company_id=$2 FOR UPDATE', [row.partner_id, companyId]);
-          const held = (await c.query<{ b: string }>("SELECT (COALESCE(SUM(l.credit),0)-COALESCE(SUM(l.debit),0))::text b FROM journal_lines l JOIN journal_entries j ON j.id=l.journal_entry_id AND j.company_id=l.company_id WHERE l.company_id=$1 AND l.account_id=$2 AND j.status='posted'", [companyId, cap.account_id])).rows[0]!.b;
+          const held = (await c.query<{ b: string }>("SELECT (COALESCE(SUM(l.credit),0)-COALESCE(SUM(l.debit),0))::text b FROM journal_lines l JOIN journal_entries j ON j.id=l.journal_entry_id AND j.company_id=l.company_id WHERE l.company_id=$1 AND l.account_id=$2 AND j.status='posted' AND j.fiscal_year_id=(SELECT id FROM fiscal_years WHERE company_id=$1 AND $3::date BETWEEN start_date AND end_date)", [companyId, cap.account_id, input.date])).rows[0]!.b;
           if (Math.round(Number(held) * 100) < Math.round(Number(row.amount) * 100)) throw conflict('PARTNER_REVERSAL_BREAKS_BALANCE', 'Reversing this would leave the capital account negative; reverse the later capital reductions first');
         }
       }

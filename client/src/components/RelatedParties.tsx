@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from './Dialog';
+import { useCompany } from '../context/CompanyContext';
 import { StatusBadge, WorkspaceState } from './SharedUI';
 import './PartnerTransactions.css';
 import './RelatedParties.css';
@@ -101,17 +102,19 @@ function PartyPicker({ parties, value, onChange }: { parties: Party[]; value: st
 
 function PartiesTab({ parties, canManage, act, onUnauthorized, err }: { parties: Party[]; canManage: boolean; act: (f: () => Promise<unknown>) => Promise<void>; onUnauthorized: () => void; err: (e: unknown) => string }) {
   const { t } = useTranslation();
-  const [name, setName] = useState(''); const [rel, setRel] = useState<Rel>('other'); const [fieldErr, setFieldErr] = useState<string | null>(null);
+  const { allowedCompanies, activeCompanyId } = useCompany();
+  const [name, setName] = useState(''); const [rel, setRel] = useState<Rel>('other'); const [linked, setLinked] = useState(''); const [fieldErr, setFieldErr] = useState<string | null>(null);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!name.trim()) { setFieldErr(t('relatedParties.fieldErrors.name')); return; }
     setFieldErr(null);
-    try { await api('/api/related-parties', jsonInit('POST', { name: name.trim(), relationship_type: rel }), onUnauthorized); setName(''); await act(async () => undefined); } catch (x) { setFieldErr(err(x)); }
+    try { await api('/api/related-parties', jsonInit('POST', { name: name.trim(), relationship_type: rel, ...(linked ? { linked_company_id: linked } : {}) }), onUnauthorized); setName(''); setLinked(''); await act(async () => undefined); } catch (x) { setFieldErr(err(x)); }
   };
   return <div>
     {canManage && <form className="pt-form rp-inline" onSubmit={(e) => void submit(e)} noValidate>
       <label>{t('relatedParties.name')}<input value={name} maxLength={200} aria-invalid={!!fieldErr} onChange={(e) => setName(e.target.value)} /></label>
       <label>{t('relatedParties.relationship')}<select value={rel} onChange={(e) => setRel(e.target.value as Rel)}>{RELS.map((r) => <option key={r} value={r}>{t(`relatedParties.relationships.${r}`)}</option>)}</select></label>
+      <label>{t('relatedParties.linkedCompany')}<select value={linked} onChange={(e) => setLinked(e.target.value)}><option value="">{t('relatedParties.externalOption')}</option>{allowedCompanies.filter((c) => c.id !== activeCompanyId).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
       <p className="pt-muted">{t('relatedParties.linkedCompanyHelp')}</p>
       {fieldErr && <p className="rp-error" role="alert">{fieldErr}</p>}
       <button type="submit" className="pt-primary">{t('relatedParties.add')}</button>
