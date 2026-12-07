@@ -11,13 +11,15 @@ const NEW_CAPABILITIES = ['partner.transaction.view', 'partner.transaction.creat
 
 describe('partner transactions: accounting contract', () => {
   it('maps every type to exactly one partner-side class and the policy direction', () => {
-    expect(PARTNER_TRANSACTION_TYPES).toEqual(['capital_contribution', 'current_deposit', 'current_withdrawal', 'loan_received', 'loan_repayment']);
-    expect(PARTNER_TRANSACTION_TYPES.map(mappingKeyFor)).toEqual(['capital', 'current', 'current', 'loan', 'loan']);
+    expect(PARTNER_TRANSACTION_TYPES).toEqual(['capital_contribution', 'current_deposit', 'current_withdrawal', 'loan_received', 'loan_repayment', 'capital_reduction', 'dividend_declaration', 'dividend_payment']);
+    expect(PARTNER_TRANSACTION_TYPES.map(mappingKeyFor)).toEqual(['capital', 'current', 'current', 'loan', 'loan', 'capital', 'distribution', 'dividend_payable']);
     // Owner policy: an ordinary withdrawal debits the individual CURRENT account, never capital and never a distribution.
     expect(mappingKeyFor('current_withdrawal')).toBe('current');
     expect(isPartnerTransactionType('distribution')).toBe(false);
-    expect(isPartnerTransactionType('capital_reduction')).toBe(false);
-    expect(isPartnerMappingKey('distribution')).toBe(false);
+    // Migration 139 (Owner policy 2026-12-07): capital reduction and dividends are their own, reference-backed types; a plain withdrawal is still never one of them.
+    expect(isPartnerTransactionType('capital_reduction')).toBe(true);
+    expect(isPartnerMappingKey('distribution')).toBe(true);
+    expect(isPartnerMappingKey('retained_earnings')).toBe(false);
   });
 
   it('produces balanced two-sided journals with the partner account on the correct side', () => {
@@ -27,6 +29,8 @@ describe('partner transactions: accounting contract', () => {
     expect(journalSides('current_withdrawal', 'P', 'C')).toEqual({ debit: 'P', credit: 'C' });
     expect(journalSides('loan_repayment', 'P', 'C')).toEqual({ debit: 'P', credit: 'C' });
     expect(PARTNER_TRANSACTION_TYPES.filter(inflow)).toEqual(['capital_contribution', 'current_deposit', 'loan_received']);
+    expect(journalSides('capital_reduction', 'P', 'C')).toEqual({ debit: 'P', credit: 'C' });
+    expect(journalSides('dividend_payment', 'P', 'C')).toEqual({ debit: 'P', credit: 'C' });
   });
 
   it('keeps capital, current accounts and loans separately classified', () => {
