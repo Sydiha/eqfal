@@ -50,16 +50,17 @@ describeDatabase('manual bank transactions (PostgreSQL)', () => {
     const co = await setup('val');
     expect((await create(co, { direction: 'outgoing' })).json.code).toBe('DIRECTION_CATEGORY_MISMATCH');
     expect((await create(co, { direction: 'incoming', category: 'supplier_payment' })).json.code).toBe('DIRECTION_CATEGORY_MISMATCH');
-    const deferred = await create(co, { category: 'inter_account_transfer' });
-    expect(deferred.status).toBe(422);
-    expect(deferred.json.code).toBe('PAIRED_TRANSFER_DEFERRED');
+    // Migration 139: transfers, cash movements and bank fees are accepted as manual rows (no automatic accounting); direction is validated per category.
+    { const r = await create(co, { category: 'inter_account_transfer', direction: 'outgoing', amount: '77.00', transaction_date: '2026-03-11' }); expect(r.status, JSON.stringify(r.json)).toBe(201); }
+    expect((await create(co, { category: 'cash_deposit', direction: 'outgoing', description: 'x1' })).json.code).toBe('DIRECTION_CATEGORY_MISMATCH');
+    expect((await create(co, { category: 'bank_fees', direction: 'incoming', description: 'x2' })).json.code).toBe('DIRECTION_CATEGORY_MISMATCH');
     for (const amount of ['0', '-5', 'abc', '1.234']) expect((await create(co, { amount })).status).toBe(400);
     expect((await create(co, { description: '  ' })).status).toBe(400);
     expect((await create(co, { transaction_date: '2026-02-30' })).status).toBe(400);
     expect((await create(co, { extra: 1 })).status).toBe(400);
     expect((await create(co, { bank_account_id: randomUUID() })).status).toBe(404);
     expect((await create(co, { supporting_document_id: randomUUID() })).status).toBe(404);
-    expect(await h.count("SELECT COUNT(*)::text n FROM bank_transactions WHERE company_id=$1", [co.id])).toBe(0);
+    expect(await h.count("SELECT COUNT(*)::text n FROM bank_transactions WHERE company_id=$1", [co.id])).toBe(1);
     expect((await create(co, { direction: 'outgoing', category: 'other', description: 'misc' })).status).toBe(201);
     expect((await create(co, { direction: 'incoming', category: 'other', description: 'misc in', amount: '9.00' })).status).toBe(201);
   });
@@ -78,9 +79,9 @@ describeDatabase('manual bank transactions (PostgreSQL)', () => {
     expect((await create(co, { supporting_document_id: mine })).status).toBe(201);
     // DB rules
     expect(await dbError("INSERT INTO bank_transactions(company_id,bank_account_id,transaction_date,amount,currency_code,fingerprint,fingerprint_strength,source_kind,manual_category,created_by_user_id) VALUES($1,$2,'2026-03-01',-5,'SAR','x','weak','manual','customer_receipt',$3)", [co.id, co.bank, co.owner.id])).toMatch(/manual_category_check/);
-    expect(await dbError("INSERT INTO bank_transactions(company_id,bank_account_id,transaction_date,amount,currency_code,fingerprint,fingerprint_strength,source_kind,manual_category,created_by_user_id) VALUES($1,$2,'2026-03-01',5,'SAR','y','weak','manual','inter_account_transfer',$3)", [co.id, co.bank, co.owner.id])).toMatch(/manual_category_check/);
+    expect(await dbError("INSERT INTO bank_transactions(company_id,bank_account_id,transaction_date,amount,currency_code,fingerprint,fingerprint_strength,source_kind,manual_category,created_by_user_id) VALUES($1,$2,'2026-03-01',5,'SAR','y','weak','manual','bank_fees',$3)", [co.id, co.bank, co.owner.id])).toMatch(/manual_category_check/);
     expect(await dbError("INSERT INTO bank_transactions(company_id,bank_account_id,transaction_date,amount,currency_code,fingerprint,fingerprint_strength) VALUES($1,$2,'2026-03-01',5,'SAR','z','weak')", [co.id, co.bank])).toMatch(/source_shape_check/);
-    expect(await dbError("INSERT INTO bank_transactions(company_id,bank_account_id,transaction_date,amount,currency_code,fingerprint,fingerprint_strength,source_kind,manual_category,created_by_user_id) VALUES($1,$2,'2026-03-01',5,'SAR','w','weak','manual','cash_deposit',$3)", [co.id, co.bank, co.owner.id])).toMatch(/manual_category_check/);
+    expect(await dbError("INSERT INTO bank_transactions(company_id,bank_account_id,transaction_date,amount,currency_code,fingerprint,fingerprint_strength,source_kind,manual_category,created_by_user_id) VALUES($1,$2,'2026-03-01',-5,'SAR','w','weak','manual','cash_deposit',$3)", [co.id, co.bank, co.owner.id])).toMatch(/manual_category_check/);
     const id = (await create(co, { description: 'immutable', amount: '3.33' })).json.transaction.id;
     expect(await dbError('UPDATE bank_transactions SET amount=1 WHERE id=$1', [id])).toMatch(/immutable/);
     expect(await dbError("UPDATE bank_transactions SET source_kind='import' WHERE id=$1", [id])).toMatch(/source cannot change/);
@@ -133,7 +134,7 @@ describeDatabase('manual bank transactions (PostgreSQL)', () => {
 
   it('rejects every category that has no supported resolution workflow, in the API and in the database', async () => {
     const co = await setup('uns');
-    const unsupported: Array<[string, string]> = [['cash_deposit', 'incoming'], ['cash_withdrawal', 'outgoing'], ['incoming_transfer', 'incoming'], ['outgoing_transfer', 'outgoing'], ['bank_fees', 'outgoing'], ['refund', 'incoming'], ['refund', 'outgoing']];
+    const unsupported: Array<[string, string]> = [['refund', 'incoming'], ['refund', 'outgoing']];
     for (const [category, direction] of unsupported) {
       const r = await create(co, { category, direction });
       expect(r.status, `${category}/${direction}`).toBe(422);
@@ -141,7 +142,6 @@ describeDatabase('manual bank transactions (PostgreSQL)', () => {
       const amount = direction === 'incoming' ? 5 : -5;
       expect(await dbError("INSERT INTO bank_transactions(company_id,bank_account_id,transaction_date,amount,currency_code,fingerprint,fingerprint_strength,source_kind,manual_category,created_by_user_id) VALUES($1,$2,'2026-03-01',$3,'SAR',$4,'weak','manual',$5,$6)", [co.id, co.bank, amount, `u-${randomUUID()}`, category, co.owner.id])).toMatch(/manual_category_check/);
     }
-    expect((await create(co, { category: 'inter_account_transfer' })).json.code).toBe('PAIRED_TRANSFER_DEFERRED');
     expect(await h.count('SELECT COUNT(*)::text n FROM bank_transactions WHERE company_id=$1', [co.id])).toBe(0);
   });
 

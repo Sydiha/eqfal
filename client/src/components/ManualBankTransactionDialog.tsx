@@ -14,9 +14,12 @@ type Candidate = { id: string; source_kind: string };
 /** Mirrors the server rules (manual-bank-transaction.ts + migration 106). The server stays authoritative. */
 export const MANUAL_CATEGORIES: ReadonlyArray<{ value: string; only?: Direction; deferred?: boolean }> = [
   { value: 'customer_receipt', only: 'incoming' }, { value: 'supplier_payment', only: 'outgoing' }, { value: 'government_payment', only: 'outgoing' }, { value: 'other' },
-  // Disabled until a supported accounting-resolution workflow exists (they would stay unresolved and block closing).
-  { value: 'cash_deposit', deferred: true }, { value: 'cash_withdrawal', deferred: true }, { value: 'incoming_transfer', deferred: true }, { value: 'outgoing_transfer', deferred: true },
-  { value: 'inter_account_transfer', deferred: true }, { value: 'bank_fees', deferred: true }, { value: 'refund', deferred: true },
+  // Cash movements, transfers and bank fees (migration 139): entered as manual rows with NO automatic accounting; an accountant resolves them
+  // through a reviewed journal draft (Bank transactions > classification) or another reviewed workflow.
+  { value: 'cash_deposit', only: 'incoming' }, { value: 'cash_withdrawal', only: 'outgoing' }, { value: 'incoming_transfer', only: 'incoming' }, { value: 'outgoing_transfer', only: 'outgoing' },
+  { value: 'inter_account_transfer' }, { value: 'bank_fees', only: 'outgoing' },
+  // Still disabled: no supported accounting-resolution workflow yet.
+  { value: 'refund', deferred: true },
 ];
 /** The shared Dialog backdrop sits at z-index 1000, above Mantine's default popover layer (300), which hid every dropdown behind it. */
 export const DIALOG_DROPDOWN_PROPS = { withinPortal: true, zIndex: 1100 } as const;

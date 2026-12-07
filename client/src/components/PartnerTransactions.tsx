@@ -8,24 +8,25 @@ import './PartnerTransactions.css';
 // Presentation only: every accounting rule (mapping validation, balanced journal, closed periods, idempotency) is enforced by the server.
 
 export type PartnerOption = { id: string; name: string; is_active: boolean };
-type TxType = 'capital_contribution' | 'current_deposit' | 'current_withdrawal' | 'loan_received' | 'loan_repayment';
+type TxType = 'capital_contribution' | 'current_deposit' | 'current_withdrawal' | 'loan_received' | 'loan_repayment' | 'capital_reduction' | 'dividend_declaration' | 'dividend_payment';
 type TxStatus = 'draft' | 'posted' | 'reversed';
-type AccountClass = 'capital' | 'current' | 'loan';
+type AccountClass = 'capital' | 'current' | 'loan' | 'dividend';
+type MappingKey = 'capital' | 'current' | 'loan' | 'distribution' | 'dividend_payable';
 type Tx = {
-  id: string; partner_id: string; partner_name?: string; transaction_type: TxType; transaction_date: string; amount: string; channel: 'bank' | 'cash';
+  id: string; partner_id: string; partner_name?: string; transaction_type: TxType; transaction_date: string; amount: string; channel: 'bank' | 'cash' | 'none';
   bank_account_id: string | null; bank_transaction_id: string | null; document_id: string | null; reference: string | null; description: string | null;
   status: TxStatus; journal_entry_id: string | null; reversal_date: string | null; reversal_reason: string | null; version: number;
 };
 type BankAccount = { id: string; display_name: string; currency_code: string; is_active: boolean };
 type BankTx = { id: string; bank_account_id: string; transaction_date: string; amount: string; description: string | null };
 type AccountOption = { id: string; code: string; name: string; account_type: string };
-type PartnerMapping = { partner_id: string; partner_name: string; mapping_key: AccountClass; account_id: string; account_code: string; account_name: string; valid: boolean };
+type PartnerMapping = { partner_id: string; partner_name: string; mapping_key: MappingKey; account_id: string; account_code: string; account_name: string; valid: boolean };
 type CashMapping = { bank_account_id: string | null; bank_account_name: string | null; account_id: string; account_code: string; account_name: string; valid: boolean };
 type Mappings = { partner_mappings: PartnerMapping[]; cash_mappings: CashMapping[]; bank_accounts: BankAccount[]; accounts?: AccountOption[] };
 type ClassSummary = { opening_balance: string; increases: string; decreases: string; closing_balance: string };
 type Movement = { date: string; kind: 'opening_balance' | 'transaction' | 'reversal' | 'personal_payment' | 'personal_reimbursement'; account_class: AccountClass; transaction_type: TxType | null; effect: string; running_balance: string; reference: string | null; description: string | null };
 type Ledger = { classes: Record<AccountClass, ClassSummary>; movements: Movement[]; draft_transactions_excluded: number };
-type Balances = { as_of: string; partners: Array<{ partner_id: string; partner_name: string; capital: string; current: string; loan: string }> };
+type Balances = { as_of: string; partners: Array<{ partner_id: string; partner_name: string; capital: string; current: string; loan: string; dividend?: string }> };
 
 export type PartnerTransactionsProps = {
   partners: PartnerOption[];
@@ -34,9 +35,13 @@ export type PartnerTransactionsProps = {
   onUnauthorized: () => void;
 };
 
-const TYPES: TxType[] = ['capital_contribution', 'current_deposit', 'current_withdrawal', 'loan_received', 'loan_repayment'];
-const CLASSES: AccountClass[] = ['capital', 'current', 'loan'];
+const TYPES: TxType[] = ['capital_contribution', 'current_deposit', 'current_withdrawal', 'loan_received', 'loan_repayment', 'capital_reduction', 'dividend_declaration', 'dividend_payment'];
+const CLASSES: AccountClass[] = ['capital', 'current', 'loan', 'dividend'];
+const MAPPING_KEYS: MappingKey[] = ['capital', 'current', 'loan', 'distribution', 'dividend_payable'];
+/** Capital reductions and dividends need a supporting reference; a declaration moves no cash. */
+const NEEDS_REFERENCE: TxType[] = ['capital_reduction', 'dividend_declaration', 'dividend_payment'];
 const INFLOW: TxType[] = ['capital_contribution', 'current_deposit', 'loan_received'];
+const NO_CASH: TxType[] = ['dividend_declaration'];
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
 class ApiError extends Error { constructor(public status: number, public code: string | null) { super(code ?? String(status)); } }
@@ -133,7 +138,7 @@ export function PartnerTransactions({ partners, selectedPartnerId, capabilities,
           <table>
             <caption>{t('partnerTx.balancesCaption', { date: balances.as_of })}</caption>
             <thead><tr><th>{t('partners.name')}</th>{CLASSES.map((c) => <th key={c}>{t(`partnerTx.classes.${c}`)}</th>)}</tr></thead>
-            <tbody>{balances.partners.map((p) => <tr key={p.partner_id}><td>{p.partner_name}</td>{CLASSES.map((c) => <td key={c}>{money(p[c])}</td>)}</tr>)}</tbody>
+            <tbody>{balances.partners.map((p) => <tr key={p.partner_id}><td>{p.partner_name}</td>{CLASSES.map((c) => <td key={c}>{money(p[c] ?? '0.00')}</td>)}</tr>)}</tbody>
           </table>
         </div>}
         <p className="pt-muted">{t('partnerTx.signNote')}</p>
@@ -195,7 +200,7 @@ function TxForm({ tx, partners, bankAccounts, initialPartner, busy, onClose, onS
   const [type, setType] = useState<TxType>(tx?.transaction_type ?? 'current_withdrawal');
   const [date, setDate] = useState(tx?.transaction_date ?? todayIso());
   const [amount, setAmount] = useState(tx?.amount ?? '');
-  const [channel, setChannel] = useState<'bank' | 'cash'>(tx?.channel ?? 'cash');
+  const [channel, setChannel] = useState<'bank' | 'cash' | 'none'>(tx?.channel ?? 'cash');
   const [bankAccountId, setBankAccountId] = useState(tx?.bank_account_id ?? '');
   const [bankTxId, setBankTxId] = useState(tx?.bank_transaction_id ?? '');
   const [bankTxs, setBankTxs] = useState<BankTx[]>([]);
@@ -219,6 +224,7 @@ function TxForm({ tx, partners, bankAccounts, initialPartner, busy, onClose, onS
     const text = (name: string) => String(form.get(name) ?? '').trim() || null;
     const partnerId = String(form.get('partner_id') ?? '');
     if (!partnerId || !/^(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0 || (channel === 'bank' && !bankAccountId)) { setProblem(t('partnerTx.errors.PARTNER_TRANSACTION_INVALID')); return; }
+    if (NEEDS_REFERENCE.includes(type) && !text('reference') && !tx?.document_id) { setProblem(t('partnerTx.errors.PARTNER_SUPPORT_REFERENCE_REQUIRED')); return; }
     setProblem(null);
     try {
       await onSave({
@@ -239,7 +245,7 @@ function TxForm({ tx, partners, bankAccounts, initialPartner, busy, onClose, onS
         </select>
       </label>
       <label>{t('partnerTx.type')}
-        <select value={type} onChange={(e) => setType(e.target.value as TxType)}>
+        <select value={type} onChange={(e) => { const next = e.target.value as TxType; setType(next); setBankTxId(''); setChannel((c) => (NO_CASH.includes(next) ? 'none' : c === 'none' ? 'cash' : c)); }}>
           {TYPES.map((x) => <option key={x} value={x}>{t(`partnerTx.types.${x}`)}</option>)}
         </select>
         <span className="pt-note">{t(`partnerTx.typeHelp.${type}`)}</span>
@@ -248,12 +254,14 @@ function TxForm({ tx, partners, bankAccounts, initialPartner, busy, onClose, onS
         <label>{t('partnerTx.date')}<input type="date" value={date} required onChange={(e) => setDate(e.target.value)} /></label>
         <label>{t('partnerTx.amount')}<input inputMode="decimal" dir="ltr" value={amount} required placeholder="0.00" onChange={(e) => setAmount(e.target.value.trim())} /></label>
       </div>
-      <label>{t('partnerTx.channel')}
-        <select value={channel} onChange={(e) => { setChannel(e.target.value as 'bank' | 'cash'); setBankTxId(''); }}>
-          <option value="cash">{t('partnerTx.channels.cash')}</option>
-          <option value="bank">{t('partnerTx.channels.bank')}</option>
-        </select>
-      </label>
+      {NO_CASH.includes(type)
+        ? <p className="pt-note">{t('partnerTx.channels.none')}</p>
+        : <label>{t('partnerTx.channel')}
+          <select value={channel} onChange={(e) => { setChannel(e.target.value as 'bank' | 'cash'); setBankTxId(''); }}>
+            <option value="cash">{t('partnerTx.channels.cash')}</option>
+            <option value="bank">{t('partnerTx.channels.bank')}</option>
+          </select>
+        </label>}
       {channel === 'bank' && <>
         <label>{t('partnerTx.bankAccount')}
           <select value={bankAccountId} required onChange={(e) => { setBankAccountId(e.target.value); setBankTxId(''); }}>
@@ -375,9 +383,9 @@ function MappingsTab({ mappings, partners, canMap, onUnauthorized, message, onCh
   const [saving, setSaving] = useState(false);
   if (!mappings) return <WorkspaceState>{t('partnerTx.loading')}</WorkspaceState>;
   const accounts = mappings.accounts ?? [];
-  const typesFor = (key: AccountClass | 'cash') => (key === 'capital' ? ['equity'] : key === 'loan' ? ['liability'] : key === 'current' ? ['equity', 'liability'] : ['asset']);
-  const optionsFor = (key: AccountClass | 'cash') => accounts.filter((a) => typesFor(key).includes(a.account_type));
-  const current = (partnerId: string, key: AccountClass) => mappings.partner_mappings.find((m) => m.partner_id === partnerId && m.mapping_key === key);
+  const typesFor = (key: MappingKey | 'cash') => (key === 'capital' || key === 'distribution' ? ['equity'] : key === 'loan' || key === 'dividend_payable' ? ['liability'] : key === 'current' ? ['equity', 'liability'] : ['asset']);
+  const optionsFor = (key: MappingKey | 'cash') => accounts.filter((a) => typesFor(key).includes(a.account_type));
+  const current = (partnerId: string, key: MappingKey) => mappings.partner_mappings.find((m) => m.partner_id === partnerId && m.mapping_key === key);
   const cash = (bankId: string | null) => mappings.cash_mappings.find((m) => m.bank_account_id === bankId);
 
   const change = async (url: string, accountId: string) => {
@@ -390,7 +398,7 @@ function MappingsTab({ mappings, partners, canMap, onUnauthorized, message, onCh
       onChanged(next);
     } catch (e) { setProblem(message(e)); } finally { setSaving(false); }
   };
-  const picker = (label: string, value: { account_id: string; valid: boolean } | undefined, key: AccountClass | 'cash', url: string) => (
+  const picker = (label: string, value: { account_id: string; valid: boolean } | undefined, key: MappingKey | 'cash', url: string) => (
     <label className="ptx-map-row">
       <span>{label}</span>
       {canMap
@@ -409,7 +417,7 @@ function MappingsTab({ mappings, partners, canMap, onUnauthorized, message, onCh
     {problem && <WorkspaceState tone="error">{problem}</WorkspaceState>}
     {partners.map((p) => <fieldset key={p.id} className="ptx-map-group">
       <legend>{p.name}</legend>
-      {CLASSES.map((c) => <div key={c}>{picker(t(`partnerTx.mapKeys.${c}`), current(p.id, c), c, `/api/partners/${p.id}/account-mappings/${c}`)}</div>)}
+      {MAPPING_KEYS.map((c) => <div key={c}>{picker(t(`partnerTx.mapKeys.${c}`), current(p.id, c), c, `/api/partners/${p.id}/account-mappings/${c}`)}</div>)}
     </fieldset>)}
     <fieldset className="ptx-map-group">
       <legend>{t('partnerTx.cashAccounts')}</legend>

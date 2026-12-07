@@ -79,7 +79,7 @@ describe.each(['en', 'ar'] as const)('manual bank transactions (%s)', (lang) => 
     const dialog = await screen.findByRole('dialog');
     const category = within(dialog).getByRole('textbox', { name: /Category|التصنيف/ });
     fireEvent.click(category);
-    fireEvent.click(await screen.findByRole('option', { name: new RegExp(lang === 'en' ? 'Cash deposit' : 'إيداع نقدي'), hidden: true }));
+    fireEvent.click(await screen.findByRole('option', { name: new RegExp(lang === 'en' ? 'Refund' : 'استرداد'), hidden: true }));
     expect(category).toHaveValue('');
     fireEvent.click(category);
     fireEvent.click(await screen.findByRole('option', { name: lang === 'en' ? 'Customer receipt' : 'تحصيل من عميل', hidden: true }));
