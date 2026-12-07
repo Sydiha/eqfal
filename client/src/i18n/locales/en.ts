@@ -403,6 +403,7 @@ const en = {
     RECOGNITION_JOURNAL_OBLIGATION_NOT_ELIGIBLE: 'The obligation is cancelled or not confirmed, so a recognition journal cannot be prepared.',
     RECOGNITION_JOURNAL_ACCOUNT_INVALID: 'Choose two different active accounts of this company.',
     RECOGNITION_JOURNAL_CONTROL_ACCOUNT_TYPE: 'For a payable, the credit account must be a liability account. For a receivable, the debit account must be an asset account.',
+    RECOGNITION_JOURNAL_LINES_MISMATCH: 'The recognition journal must have exactly two lines for the full obligation amount: debit one account, credit another, with a liability account credited for a payable (an asset account debited for a receivable). Correct the draft.',
     RECOGNITION_JOURNAL_ALREADY_EXISTS: 'This obligation already has a recognition journal. Open it from the journal register instead of creating another.',
     SETTLEMENT_JOURNAL_BANK_UNLINKED: 'The bank account is not linked to a ledger account on the transaction date. Link it in bank ledger links, then try again.',
     OBLIGATION_NOT_POSTED: 'The invoice journal for this obligation is not posted yet. Post the journal first, then record the settlement.',

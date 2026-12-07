@@ -140,6 +140,7 @@ async function resolveManualControlAccount(client: Pick<PoolClient, 'query'>, co
 }
 
 /** The only blocks that leave a controlled MANUAL exception at posting: no approved treatment exists for them, so a reviewed manual journal (bank-line rule still enforced) is the only way. */
+// SOURCE_UNSUPPORTED only occurs for sources outside invoice/manual; ADJUSTMENTS_EXIST is invoice-only (legacy correction path).
 const MANUAL_EXCEPTION_CODES: ReadonlySet<SettlementJournalErrorCode> = new Set(['SETTLEMENT_JOURNAL_SOURCE_UNSUPPORTED', 'SETTLEMENT_JOURNAL_ADJUSTMENTS_EXIST']);
 
 /**
@@ -150,12 +151,12 @@ const MANUAL_EXCEPTION_CODES: ReadonlySet<SettlementJournalErrorCode> = new Set(
  * Returns 'exact' or 'manual_exception'; throws SettlementJournalBlockedError otherwise.
  */
 export async function verifyObligationSettlementJournal(client: PoolClient, companyId: string, journalId: string, settlementId: string): Promise<'exact' | 'manual_exception'> {
-  // Only invoice obligations are held to the exact plan at posting. Manual/government settlements are prefilled for convenience, but their posting
-  // contract is unchanged (bank-line rule only), so an accountant-edited journal (e.g. with bank charges) still posts.
+  // Invoice and manual/government obligations are held to the exact plan at posting (no manual exception; bank fees are a separate journal).
+  // Other sources (opening balance, ...) keep the legacy controlled manual exception.
   const src = (await client.query<{ source_type: string }>(
     'SELECT o.source_type FROM obligation_settlements s JOIN obligations o ON o.id=s.obligation_id AND o.company_id=s.company_id WHERE s.id=$1 AND s.company_id=$2', [settlementId, companyId])).rows[0];
   if (!src) throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_NOT_FOUND', 'Settlement not found');
-  if (src.source_type !== 'invoice') return 'manual_exception';
+  if (src.source_type !== 'invoice' && src.source_type !== 'manual') return 'manual_exception';
   let plan: SettlementJournalPlan;
   try { plan = await planObligationSettlementJournal(client, companyId, settlementId, true); }
   catch (error) {

@@ -13,6 +13,7 @@ export const RECOGNITION_JOURNAL_ERROR_CODES = [
   'RECOGNITION_JOURNAL_ACCOUNT_INVALID',
   'RECOGNITION_JOURNAL_CONTROL_ACCOUNT_TYPE',
   'RECOGNITION_JOURNAL_ALREADY_EXISTS',
+  'RECOGNITION_JOURNAL_LINES_MISMATCH',
 ] as const;
 export type RecognitionJournalErrorCode = (typeof RECOGNITION_JOURNAL_ERROR_CODES)[number];
 
@@ -59,4 +60,27 @@ export async function planObligationRecognitionJournal(
     throw new RecognitionJournalBlockedError('RECOGNITION_JOURNAL_ALREADY_EXISTS', 'The obligation already has a recognition journal');
   }
   return { obligationId, accountingDate: o.recognized_on, amount: o.original_amount, direction: o.direction, debitAccountId, creditAccountId, description: `Obligation: ${o.counterparty}` };
+}
+
+/**
+ * Posting-time contract of a manual/government recognition journal: exactly two lines on two different accounts, each for the full confirmed obligation amount,
+ * the control side (credit of a payable, debit of a receivable) on an account of the right type. Anything else is rejected; the accountant corrects the draft.
+ */
+export async function verifyManualObligationRecognitionJournal(
+  client: Pick<PoolClient, 'query'>, companyId: string, journalId: string, direction: unknown, amount: string,
+): Promise<void> {
+  if (direction !== 'payable' && direction !== 'receivable') {
+    throw new RecognitionJournalBlockedError('RECOGNITION_JOURNAL_LINES_MISMATCH', 'The obligation direction is unknown');
+  }
+  const payable = direction === 'payable';
+  const row = (await client.query<{ valid: boolean }>(
+    `SELECT COUNT(*)=2 AND COUNT(DISTINCT l.account_id)=2
+            AND COUNT(*) FILTER (WHERE l.debit=$3::numeric AND l.credit=0)=1 AND COUNT(*) FILTER (WHERE l.credit=$3::numeric AND l.debit=0)=1
+            AND COUNT(*) FILTER (WHERE ${payable ? 'l.credit=$3::numeric AND l.debit=0 AND a.account_type=\'liability\'' : 'l.debit=$3::numeric AND l.credit=0 AND a.account_type=\'asset\''})=1 valid
+       FROM journal_lines l JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id
+      WHERE l.journal_entry_id=$1 AND l.company_id=$2`, [journalId, companyId, amount])).rows[0];
+  if (row?.valid !== true) {
+    throw new RecognitionJournalBlockedError('RECOGNITION_JOURNAL_LINES_MISMATCH',
+      payable ? 'Recognition must be one debit and one credit of the obligation amount, with a liability account credited' : 'Recognition must be one debit and one credit of the obligation amount, with an asset account debited');
+  }
 }

@@ -76,7 +76,12 @@ describeDatabase('FY2026 annual close end-to-end (PostgreSQL)', () => {
     const ob = await req('POST', '/obligations', { direction: 'payable', counterparty_id: cp, original_amount: '25000.00', recognized_on: '2026-12-01', verification_status: 'confirmed', source_type: 'manual' });
     expect(ob.status, JSON.stringify(ob.json)).toBe(201);
     obligationId = ob.json.id;
-    await manualJournal('2026-12-01', [{ account_id: a.zexp, debit: '25000.00', credit: '0' }, { account_id: a.zpay, debit: '0', credit: '25000.00' }], { reference: 'ZATCA-ASSESSMENT-2026', source_type: 'obligation', source_id: obligationId });
+    // Recognition is PREPARED from the two accounts the accountant chose (draft only), then reviewed and posted explicitly.
+    const rec = await req('POST', `/accounting/obligations/${obligationId}/recognition-journal`, { debit_account_id: a.zexp, credit_account_id: a.zpay });
+    expect(rec.status, JSON.stringify(rec.json)).toBe(201); expect(rec.json.status).toBe('draft');
+    expect((await req('POST', `/accounting/obligations/${obligationId}/recognition-journal`, { debit_account_id: a.zexp, credit_account_id: a.zpay })).status).toBe(409); // no duplicate recognition
+    const posted = await req('POST', `/journals/${rec.json.id}/post`, {});
+    expect(posted.status, JSON.stringify(posted.json)).toBe(200);
     const t = await tb(fy26);
     expect(bal(t, a.zexp)).toBe(25000); expect(bal(t, a.zpay)).toBe(-25000);
     expect(await h.count('SELECT COUNT(*) n FROM zakat_worksheets WHERE company_id=$1', [co])).toBe(0); // no Zakat engine / worksheet involved
@@ -92,8 +97,8 @@ describeDatabase('FY2026 annual close end-to-end (PostgreSQL)', () => {
     };
     const p1 = await pay('2026-12-03', '10000.00');
     const prefill = await req('POST', `/accounting/obligation-settlements/${p1.st}/journal`, {});
-    expect(prefill.status).toBe(409); expect(prefill.json.code).toBe('SETTLEMENT_JOURNAL_SOURCE_UNSUPPORTED'); // manual government obligations have no automatic prefill
-    await manualJournal('2026-12-03', [{ account_id: a.zpay, debit: '10000.00', credit: '0' }, { account_id: a.bank, debit: '0', credit: '10000.00' }], { source_type: 'obligation_settlement', source_id: p1.st });
+    expect(prefill.status, JSON.stringify(prefill.json)).toBe(201); expect(prefill.json.status).toBe('draft'); // control account derived from the posted recognition
+    expect((await req('POST', `/journals/${prefill.json.id}/post`, {})).status).toBe(200);
     let t = await tb(fy26);
     expect(bal(t, a.zpay)).toBe(-15000); // outstanding after the partial payment
     const tx2 = await bankTx('2026-12-05', '-15000.00');
@@ -101,7 +106,9 @@ describeDatabase('FY2026 annual close end-to-end (PostgreSQL)', () => {
     expect(over.status).toBe(409); expect(over.json.code).toBe('OBLIGATION_SETTLEMENT_AMOUNT_MISMATCH'); // settlement amount must equal the bank transaction amount
     const st2 = await req('POST', `/obligations/${obligationId}/settlements`, { bank_transaction_id: tx2, amount: '15000.00', payment_reference: 'SADAD-2' });
     expect(st2.status, JSON.stringify(st2.json)).toBe(201);
-        await manualJournal('2026-12-05', [{ account_id: a.zpay, debit: '15000.00', credit: '0' }, { account_id: a.bank, debit: '0', credit: '15000.00' }], { source_type: 'obligation_settlement', source_id: st2.json.id });
+    const prefill2 = await req('POST', `/accounting/obligation-settlements/${st2.json.id}/journal`, {});
+    expect(prefill2.status, JSON.stringify(prefill2.json)).toBe(201);
+    expect((await req('POST', `/journals/${prefill2.json.id}/post`, {})).status).toBe(200);
     t = await tb(fy26);
     expect(bal(t, a.zpay)).toBe(0); expect(bal(t, a.zexp)).toBe(25000); expect(bal(t, a.bank)).toBe(115000);
     const list = (await req('GET', '/obligations')).json.obligations.find((x: any) => x.id === obligationId);

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { planObligationRecognitionJournal } from '../src/modules/accounting/obligation-recognition-posting';
+import { planObligationRecognitionJournal, verifyManualObligationRecognitionJournal } from '../src/modules/accounting/obligation-recognition-posting';
 import { planObligationSettlementJournal, verifyObligationSettlementJournal } from '../src/modules/accounting/obligation-settlement-posting';
 
 const D = 'debit-acc', C = 'credit-acc';
@@ -55,13 +55,21 @@ describe('manual/government settlement draft plan (partial settlement)', () => {
   });
 });
 
-describe('posting contract is unchanged for non-invoice settlements', () => {
-  it('manual settlement journals keep the manual exception (bank-line rule only)', async () => {
-    const query = q([{ source_type: 'manual' }]);
+describe('posting contract', () => {
+  it('opening-balance settlement journals keep the legacy manual exception; manual/government ones do not', async () => {
+    const query = q([{ source_type: 'opening_balance' }]);
     await expect(verifyObligationSettlementJournal({ query } as never, 'co', 'j', 's')).resolves.toBe('manual_exception');
-    expect(query).toHaveBeenCalledTimes(1);
+    // manual source is held to the exact plan: the plan's own blocks (here: recognition not posted) reject the posting
+    await expect(verifyObligationSettlementJournal({ query: q([{ source_type: 'manual' }], [srow()], [{ n: '0' }]) } as never, 'co', 'j', 's'))
+      .rejects.toMatchObject({ code: 'SETTLEMENT_JOURNAL_RECOGNITION_NOT_POSTED' });
   });
   it('unknown settlement still fails closed', async () => {
     await expect(verifyObligationSettlementJournal({ query: q([]) } as never, 'co', 'j', 's')).rejects.toMatchObject({ code: 'SETTLEMENT_JOURNAL_NOT_FOUND' });
+  });
+  it('recognition journal must be the exact two-line entry', async () => {
+    await expect(verifyManualObligationRecognitionJournal({ query: q([{ valid: true }]) } as never, 'co', 'j', 'payable', '100.00')).resolves.toBeUndefined();
+    await expect(verifyManualObligationRecognitionJournal({ query: q([{ valid: false }]) } as never, 'co', 'j', 'payable', '100.00')).rejects.toMatchObject({ code: 'RECOGNITION_JOURNAL_LINES_MISMATCH' });
+    await expect(verifyManualObligationRecognitionJournal({ query: q([]) } as never, 'co', 'j', 'receivable', '1.00')).rejects.toMatchObject({ code: 'RECOGNITION_JOURNAL_LINES_MISMATCH' });
+    await expect(verifyManualObligationRecognitionJournal({ query: q() } as never, 'co', 'j', undefined, '1.00')).rejects.toMatchObject({ code: 'RECOGNITION_JOURNAL_LINES_MISMATCH' });
   });
 });
