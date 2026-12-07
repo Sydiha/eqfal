@@ -164,6 +164,14 @@ export class BankClassificationService {
                       OR EXISTS(SELECT 1 FROM obligation_settlements WHERE company_id=$1 AND bank_transaction_id=$2) OR EXISTS(SELECT 1 FROM partner_transactions WHERE company_id=$1 AND bank_transaction_id=$2 AND status IN('draft','posted'))`, [companyId, l.id]);
         if (claimed.rowCount) throw conflict('BANK_TRANSACTION_ALREADY_RESOLVED', 'The bank transaction is already linked to another accounting record');
       }
+      for (const l of legs) {
+        const cur = (await c.query<{ currency_code: string; functional_currency: string | null }>(
+          `SELECT b.currency_code, (SELECT p.functional_currency FROM company_accounting_profiles p WHERE p.company_id=b.company_id AND p.workflow_status='approved' AND p.effective_from<=$3::date AND (p.effective_to IS NULL OR p.effective_to>=$3::date) ORDER BY p.version_no DESC LIMIT 1) functional_currency
+             FROM bank_accounts b WHERE b.id=$1 AND b.company_id=$2`, [l.bank_account_id, companyId, l.transaction_date])).rows[0];
+        if (cur?.functional_currency && cur.functional_currency.trim() !== cur.currency_code.trim()) {
+          throw conflict('BANK_CURRENCY_MISMATCH', 'The bank account currency differs from the functional currency; foreign-currency journal drafts are not supported');
+        }
+      }
       const date = legs[0]!.transaction_date;
       let lines: { account: string; debit: bigint; credit: bigint; bank: string | null }[];
       if (input.pairedBankTransactionId) {

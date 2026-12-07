@@ -99,6 +99,7 @@ const classify = {
     BANK_TRANSACTION_ALREADY_RESOLVED: ['This bank transaction is already explained by an accounting record.', 'هذه الحركة البنكية مفسَّرة بسجل محاسبي بالفعل.'],
     BANK_TRANSFER_PAIR_INVALID: ['The two legs must have the same amount, opposite directions and different bank accounts.', 'يجب أن يتساوى مبلغ الطرفين وتتعاكس جهتاهما ويختلف الحساب البنكي.'],
     BANK_TRANSFER_DATES_DIFFER: ['The two legs have different dates. Prepare each leg against a transit account instead.', 'تاريخا الطرفين مختلفان. جهّز كل طرف مقابل حساب وسيط بدلًا من ذلك.'],
+    BANK_CURRENCY_MISMATCH: ['The bank account currency differs from the company currency; foreign-currency journal drafts are not supported.', 'عملة الحساب البنكي تختلف عن عملة الشركة؛ مسودات القيود بعملة أجنبية غير مدعومة.'],
     BANK_FISCAL_YEAR_CLOSED: ['The fiscal year of this date is closed.', 'السنة المالية لهذا التاريخ مقفلة.'], BANK_PERIOD_CLOSED: ['The accounting month of this date is closed.', 'الشهر المحاسبي لهذا التاريخ مقفل.'],
   },
 } as const;

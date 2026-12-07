@@ -147,6 +147,18 @@ describeDatabase('banking classifications, partner distributions and related par
     expect((await co.acct.client.req('GET', '/bank-classifications/catalog')).json.classifications.length).toBe(32);
   });
 
+  it('refuses journal drafts for a bank account whose currency differs from the functional currency', async () => {
+    const co = await setup('fx');
+    await h.q(`INSERT INTO company_accounting_profiles(company_id,version_no,workflow_status,accounting_framework,functional_currency,reporting_currency,first_live_accounting_date,vat_status,tax_treatment,ownership_context,wht_profile,has_non_resident_dealings,effective_from,prepared_by_user_id,approved_by_user_id,approved_at)
+      VALUES($1,1,'approved','IFRS','SAR','SAR','2025-01-01','not_registered','zakat_applicable','saudi_gcc_only','not_currently_applicable','no','2025-01-01',$2,$2,NOW())`, [co.id, co.owner.id]);
+    await h.q("UPDATE bank_accounts SET currency_code='USD' WHERE id=$1", [co.bank]);
+    const tx = await bankTx(co, '2026-03-05', '-25.00');
+    await co.acct.client.req('PUT', `/bank-transactions/${tx}/classification`, { classification: 'bank_charge' });
+    const r = await co.acct.client.req('POST', `/bank-transactions/${tx}/journal-draft`, { counter_account_id: co.a.expense });
+    expect(r.status).toBe(409); expect(r.json.code).toBe('BANK_CURRENCY_MISMATCH');
+    expect(await h.count("SELECT COUNT(*)::text n FROM journal_entries WHERE company_id=$1", [co.id])).toBe(0);
+  });
+
   it('prepares a reviewed draft journal for a bank charge; the accountant posts it and the row resolves once', async () => {
     const co = await setup('fee');
     const tx = await bankTx(co, '2026-03-05', '-25.50');
@@ -246,6 +258,29 @@ describeDatabase('banking classifications, partner distributions and related par
     const pay2 = (await co.acct.client.req('POST', '/partners/transactions', { partner_id: co.partner, transaction_type: 'dividend_payment', transaction_date: '2026-08-05', amount: '500.00', channel: 'cash', reference: 'PAY-2' })).json;
     expect((await co.acct.client.req('POST', `/partners/transactions/${pay2.id}/post`, {})).status).toBe(200);
     expect((await co.acct.client.req('POST', `/partners/transactions/${decl.id}/reverse`, { reversal_date: '2026-08-06', reason: 'x' })).json.code).toBe('PARTNER_REVERSAL_BREAKS_BALANCE');
+  });
+
+  it('blocks monthly and annual close while partner or related-party drafts exist, and releases them once resolved', async () => {
+    const co = await setup('closeblk'); const p = (await party(co, 'Close Sub')).json.id; await mapParty(co, p);
+    const c = co.acct.client; const owner = co.owner.client;
+    const per = await owner.req('POST', '/monthly-close-periods', { fiscal_year_id: co.fy, period_start: '2026-09-01', period_end: '2026-09-30' });
+    expect(per.status).toBe(201); const period = per.json.id as string;
+    const ledgerBlockers = async () => ((await owner.req('GET', '/monthly-close-periods')).json.periods.find((x: { id: string }) => x.id === period).blockers?.ledger ?? 0) as number;
+    const annual = async () => (await owner.req('GET', `/annual-closing/${co.fy}`)).json.domains.partners;
+    const baseline = await annual();
+    expect(await ledgerBlockers()).toBe(0);
+    const pt = (await c.req('POST', '/partners/transactions', { partner_id: co.partner, transaction_type: 'dividend_declaration', transaction_date: '2026-09-10', amount: '100.00', channel: 'none', reference: 'GM-X' })).json;
+    const rp = (await c.req('POST', '/related-parties/transactions', { related_party_id: p, transaction_type: 'loan_given', transaction_date: '2026-09-11', amount: '50.00', channel: 'cash', reference: 'L-X' })).json;
+    expect(await ledgerBlockers()).toBe(2);
+    expect((await owner.req('POST', `/monthly-close-periods/${period}/close`)).json.code).toBe('MONTHLY_CLOSE_BLOCKED');
+    const blockedYear = await annual();
+    expect(blockedYear.blocker_count).toBe(baseline.blocker_count + 2);
+    // resolving the drafts (delete one, post... the other is deleted too) removes the blockers
+    expect((await c.req('DELETE', `/partners/transactions/${pt.id}?version=${pt.version}`)).status).toBe(204);
+    expect(await ledgerBlockers()).toBe(1);
+    expect((await c.req('DELETE', `/related-parties/transactions/${rp.id}?version=${rp.version}`)).status).toBe(204);
+    expect(await ledgerBlockers()).toBe(0);
+    expect((await annual()).blocker_count).toBe(baseline.blocker_count);
   });
 
   it('blocks posting without mappings, rejects wrong account types, and a revoked mapping cannot be bypassed', async () => {
@@ -354,5 +389,7 @@ describeDatabase('banking classifications, partner distributions and related par
     expect(await h.count('SELECT COUNT(*)::text n FROM related_party_links WHERE company_id=$1', [A.id])).toBe(1);
     const reversed = (await both.client.req('GET', `/related-parties/${pa}/reconciliation?as_of=2026-12-31`)).json;
     expect(reversed.discrepancies.find((d: { mine_class: string }) => d.mine_class === 'loan_receivable')).toMatchObject({ mine: '0.00', theirs: '995.00' });
+    // the dividend pair is compared in both directions
+    expect(reversed.discrepancies.map((d: { mine_class: string }) => d.mine_class)).toEqual(expect.arrayContaining(['dividends_received', 'dividends_paid']));
   });
 });

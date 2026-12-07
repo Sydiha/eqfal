@@ -399,7 +399,7 @@ export class RelatedPartyService {
     if (!other.party) return { status: 'reciprocal_party_missing', as_of: asOf, message: 'The other company has not registered this company as a related party', discrepancies: [], unmatched_mine: [], unmatched_theirs: [], suggestions: [] };
     const mine = (await this.statement(companyId, partyId, '1900-01-01', asOf)).classes as unknown as Record<Cls, { closing_balance: string }>;
     const theirs = (await this.statement(other.companyId, other.party.id, '1900-01-01', asOf)).classes as unknown as Record<Cls, { closing_balance: string }>;
-    const pairs: [Cls, Cls][] = [['loan_receivable', 'loan_payable'], ['loan_payable', 'loan_receivable'], ['current_receivable', 'current_payable'], ['current_payable', 'current_receivable'], ['dividends_received', 'dividends_paid']];
+    const pairs: [Cls, Cls][] = [['loan_receivable', 'loan_payable'], ['loan_payable', 'loan_receivable'], ['current_receivable', 'current_payable'], ['current_payable', 'current_receivable'], ['dividends_received', 'dividends_paid'], ['dividends_paid', 'dividends_received']];
     const discrepancies = pairs.map(([a, b]) => ({ mine_class: a, theirs_class: b, mine: mine[a].closing_balance, theirs: theirs[b].closing_balance, difference: money(cents(mine[a].closing_balance) - cents(theirs[b].closing_balance)) }));
     const unmatched = async (co: string, party: string) => (await this.db.query(
       `SELECT t.id, t.transaction_type, t.transaction_date::text, t.amount::text, t.reference FROM related_party_transactions t
