@@ -45,13 +45,25 @@ describe('manual/government settlement draft plan (partial settlement)', () => {
   it('blocks while the recognition journal is not posted, and when it is ambiguous', async () => {
     await expect(planObligationSettlementJournal({ query: q([srow()], [{ n: '0' }]) } as never, 'co', 's', false)).rejects.toMatchObject({ code: 'SETTLEMENT_JOURNAL_RECOGNITION_NOT_POSTED' });
     const two = [{ account_id: 'a', net: '60.00', account_type: 'liability', full: false }, { account_id: 'b', net: '40.00', account_type: 'liability', full: false }];
-    const err = await planObligationSettlementJournal({ query: q([srow()], [{ n: '1' }], two, []) } as never, 'co', 's', false).catch((e) => e);
-    expect(err).toMatchObject({ code: 'SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS', details: { candidates: [{ account_id: 'a' }, { account_id: 'b' }] } });
-    // a reviewed account that is not on the journal's control side is not accepted
-    await expect(planObligationSettlementJournal({ query: q([srow()], [{ n: '1' }], two) } as never, 'co', 's', false, 'zzz')).rejects.toMatchObject({ code: 'SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS' });
-    // a reviewed account taken from the journal passes the control stage (it then fails on the bank ledger link, not on the control account)
-    const reviewed = await planObligationSettlementJournal({ query: q([srow()], [{ n: '1' }], two, []) } as never, 'co', 's', false, 'a').catch((e) => e);
-    expect(reviewed?.code).not.toBe('SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS');
+    const lock = [{ x: 1 }]; const none: unknown[] = [];
+    // unreviewed: ambiguous, with typed candidates and remaining balances
+    const err = await planObligationSettlementJournal({ query: q([srow()], [{ n: '1' }], two, lock, none, none) } as never, 'co', 's', false).catch((e) => e);
+    expect(err).toMatchObject({ code: 'SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS', details: { candidates: [{ account_id: 'a', remaining: '60.00' }, { account_id: 'b', remaining: '40.00' }] } });
+    // a non-liability account is never a candidate
+    const mixed = [...two, { account_id: 'eq', net: '10.00', account_type: 'equity', full: false }];
+    const e2 = await planObligationSettlementJournal({ query: q([srow()], [{ n: '1' }], mixed, lock, none, none) } as never, 'co', 's', false).catch((e) => e);
+    expect(e2.details.candidates.map((c: { account_id: string }) => c.account_id)).toEqual(['a', 'b']);
+    // allocation rules: exact total, per-account remaining balance (previous posted settlements deducted), known/unique accounts
+    const plan = (alloc: Array<[string, string]>, settled: unknown[] = none) => planObligationSettlementJournal({ query: q([srow({ amount: '40.00', bank_amount: '-40.00' })], [{ n: '1' }], two, lock, settled) } as never, 'co', 's', false,
+      alloc.map(([control_account_id, amount]) => ({ control_account_id, amount }))).catch((e) => e);
+    expect((await plan([['a', '30.00'], ['b', '9.99']])).code).toBe('SETTLEMENT_JOURNAL_ALLOCATION_TOTAL_MISMATCH');
+    expect((await plan([['a', '61.00']])).code).toBe('SETTLEMENT_JOURNAL_ALLOCATION_EXCEEDS_BALANCE');
+    expect((await plan([['a', '30.00'], ['a', '10.00']])).code).toBe('SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS');
+    expect((await plan([['zzz', '40.00']])).code).toBe('SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS');
+    // a previous POSTED settlement of 50 on 'a' leaves 10: 20 no longer fits
+    expect((await plan([['a', '20.00'], ['b', '20.00']], [{ account_id: 'a', settled: '50.00' }])).code).toBe('SETTLEMENT_JOURNAL_ALLOCATION_EXCEEDS_BALANCE');
+    // a valid allocation passes the control stage (it then fails on the bank ledger link, not on the control accounts)
+    expect((await plan([['a', '25.00'], ['b', '15.00']]))?.code).not.toBe('SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS');
   });
   it('still blocks bank direction/amount mismatch and cancelled obligations', async () => {
     await expect(planObligationSettlementJournal({ query: q([srow({ bank_amount: '40.00' })]) } as never, 'co', 's', false)).rejects.toMatchObject({ code: 'SETTLEMENT_JOURNAL_BANK_MISMATCH' });

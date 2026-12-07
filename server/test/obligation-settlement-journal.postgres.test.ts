@@ -460,34 +460,67 @@ describeDatabase('obligation settlement journal prefill and posting contract (Po
       expect(await net(co, co.acc['payable']!)).toBe('0.00');
     });
 
-    it('genuinely ambiguous legacy recognition: needs an audited accountant review; no generic bypass', async () => {
+    it('split 60/40 liability: audited allocation, per-account balances across partial and full settlement, over-allocation rejected, review bound to its draft', async () => {
       const co = await setup('leg2');
       const { ob, fy25 } = await legacy(co, [[co.acc['purchase_expense']!, '100', '0'], [co.acc['payable']!, '0', '60'], [co.acc['vat_output']!, '0', '40']], '100.00');
-      const s = await settle(co, ob, await bankTx(co, '2026-03-10', '-100.00'), '100.00');
-      const blocked = await prefill(co, s);
+      const P = co.acc['payable']!, V = co.acc['vat_output']!;
+      const alloc = (s: string, allocations: Array<[string, string]>, reason = 'Legacy split recognition; allocated per original liability') =>
+        co.owner.client.req('POST', `/accounting/obligation-settlements/${s}/journal`, { allocations: allocations.map(([control_account_id, amount]) => ({ control_account_id, amount })), review_reason: reason });
+      const s1 = await settle(co, ob, await bankTx(co, '2026-03-10', '-50.00'), '50.00');
+
+      // unreviewed: refused with typed candidates and their remaining balances
+      const blocked = await prefill(co, s1);
       expect(blocked.status).toBe(409);
       expect(blocked.json.code).toBe('SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS');
-      expect(blocked.json.details.candidates.map((c: { account_id: string }) => c.account_id).sort()).toEqual([co.acc['payable']!, co.acc['vat_output']!].sort());
-      const review = (body: Record<string, unknown>) => co.owner.client.req('POST', `/accounting/obligation-settlements/${s}/journal`, body);
-      expect((await review({ control_account_id: co.acc['payable'] })).status).toBe(400); // reason required
-      expect((await review({ control_account_id: co.acc['bankGl'], review_reason: 'x' })).json.code).toBe('SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS'); // not a control-side account of the journal
-      // a blank (generic) journal cannot be posted for an unreviewed ambiguous settlement either (separate obligation, no review made)
-      const second = await legacy(co, [[co.acc['purchase_expense']!, '5', '0'], [co.acc['payable']!, '0', '3'], [co.acc['vat_output']!, '0', '2']], '5.00', fy25);
-      const s2 = await settle(co, second.ob, await bankTx(co, '2026-03-11', '-5.00'), '5.00');
-      const blank = await co.owner.client.req('POST', '/journals', { fiscal_year_id: co.fy, accounting_date: '2026-03-11', description: 'x', source_type: 'obligation_settlement', source_id: s2 });
+      expect(blocked.json.details.candidates.map((c: { account_id: string; remaining: string }) => [c.account_id, c.remaining]).sort())
+        .toEqual([[P, '60.00'], [V, '40.00']].sort());
+      // input validation, wrong accounts, wrong totals
+      expect((await co.owner.client.req('POST', `/accounting/obligation-settlements/${s1}/journal`, { allocations: [{ control_account_id: P, amount: '50.00' }] })).status).toBe(400); // reason required
+      expect((await alloc(s1, [[co.acc['bankGl']!, '50.00']])).json.code).toBe('SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS'); // not a control account of the journal
+      expect((await alloc(s1, [[P, '30.00'], [P, '20.00']])).json.code).toBe('SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS'); // repeated account
+      expect((await alloc(s1, [[P, '30.00'], [V, '19.99']])).json.code).toBe('SETTLEMENT_JOURNAL_ALLOCATION_TOTAL_MISMATCH');
+      expect((await alloc(s1, [[P, '30.00'], [V, '20.01']])).json.code).toBe('SETTLEMENT_JOURNAL_ALLOCATION_TOTAL_MISMATCH');
+      expect((await alloc(s1, [[V, '41.00'], [P, '9.00']])).json.code).toBe('SETTLEMENT_JOURNAL_ALLOCATION_EXCEEDS_BALANCE');
+
+      // partial settlement: 50 allocated 30 payable / 20 vat_output
+      const d1 = await alloc(s1, [[P, '30.00'], [V, '20.00']]);
+      expect(d1.status, JSON.stringify(d1.json)).toBe(201);
+      expect(await lines(d1.json.id)).toEqual([
+        { account_id: P, debit: '30.00', credit: '0.00' }, { account_id: V, debit: '20.00', credit: '0.00' }, { account_id: co.acc['bankGl'], debit: '0.00', credit: '50.00' }]);
+      expect(await h.count("SELECT COUNT(*)::text n FROM audit_log WHERE company_id=$1 AND action='obligation_settlement.control_review' AND entity_id=$2 AND after_data->>'journal_entry_id'=$3 AND reason IS NOT NULL", [co.id, s1, d1.json.id])).toBe(1);
+      // the reviewed journal is still held to its exact lines: an edit is rejected at posting, restoring it posts
+      expect((await setLines(co, d1.json.id, [[P, '35', '0'], [V, '15', '0'], [co.acc['bankGl']!, '0', '50']])).status).toBe(200);
+      expect((await post(co, d1.json.id)).status).toBe(400);
+      expect((await setLines(co, d1.json.id, [[P, '30', '0'], [V, '20', '0'], [co.acc['bankGl']!, '0', '50']])).status).toBe(200);
+      expect((await post(co, d1.json.id)).status).toBe(200);
+
+      // remaining balances now: payable 30, vat_output 20. Second settlement 50: over-allocating an account is rejected, the exact remainder posts
+      const s2 = await settle(co, ob, await bankTx(co, '2026-03-12', '-50.00'), '50.00');
+      expect((await alloc(s2, [[P, '31.00'], [V, '19.00']])).json.code).toBe('SETTLEMENT_JOURNAL_ALLOCATION_EXCEEDS_BALANCE');
+      expect((await alloc(s2, [[P, '10.00'], [V, '40.00']])).json.code).toBe('SETTLEMENT_JOURNAL_ALLOCATION_EXCEEDS_BALANCE');
+      const d2 = await alloc(s2, [[P, '30.00'], [V, '20.00']]);
+      expect(d2.status, JSON.stringify(d2.json)).toBe(201);
+      // stale review: the draft is discarded and a generic journal with the very same lines is created; the audit is bound to the discarded draft
+      await h.q('DELETE FROM journal_entries WHERE id=$1', [d2.json.id]);
+      const generic = await co.owner.client.req('POST', '/journals', { fiscal_year_id: co.fy, accounting_date: '2026-03-12', description: 'x', source_type: 'obligation_settlement', source_id: s2 });
+      expect(generic.status).toBe(201);
+      expect((await setLines(co, generic.json.id, [[P, '30', '0'], [V, '20', '0'], [co.acc['bankGl']!, '0', '50']])).status).toBe(200);
+      expect((await post(co, generic.json.id)).status).toBe(400);
+      await h.q('DELETE FROM journal_entries WHERE id=$1', [generic.json.id]);
+      const d2b = await alloc(s2, [[P, '30.00'], [V, '20.00']]);
+      expect(d2b.status, JSON.stringify(d2b.json)).toBe(201);
+      expect((await post(co, d2b.json.id)).status).toBe(200);
+      expect(await net(co, P)).toBe('0.00'); expect(await net(co, V)).toBe('0.00');
+      expect((await co.owner.client.req('GET', '/obligations')).json.obligations.find((o: { id: string }) => o.id === ob)).toMatchObject({ state: 'settled', remaining_amount: '0.00' });
+      expect((await co.owner.client.req('POST', `/obligations/${ob}/settlements`, { bank_transaction_id: await bankTx(co, '2026-03-13', '-1.00'), amount: '1.00' })).status).toBe(409); // over-settlement
+
+      // a generic journal for an unreviewed ambiguous settlement of another obligation cannot post either
+      const second = await legacy(co, [[co.acc['purchase_expense']!, '5', '0'], [P, '0', '3'], [V, '0', '2']], '5.00', fy25);
+      const s3 = await settle(co, second.ob, await bankTx(co, '2026-03-11', '-5.00'), '5.00');
+      const blank = await co.owner.client.req('POST', '/journals', { fiscal_year_id: co.fy, accounting_date: '2026-03-11', description: 'x', source_type: 'obligation_settlement', source_id: s3 });
       expect(blank.status).toBe(201);
-      expect((await setLines(co, blank.json.id, [[co.acc['payable']!, '5', '0'], [co.acc['bankGl']!, '0', '5']])).status).toBe(200);
+      expect((await setLines(co, blank.json.id, [[P, '5', '0'], [co.acc['bankGl']!, '0', '5']])).status).toBe(200);
       expect((await post(co, blank.json.id)).status).toBe(400);
-      const ok = await review({ control_account_id: co.acc['payable'], review_reason: 'Legacy split recognition; payable is the supplier control account' });
-      expect(ok.status, JSON.stringify(ok.json)).toBe(201);
-      expect(await lines(ok.json.id)).toEqual([{ account_id: co.acc['payable'], debit: '100.00', credit: '0.00' }, { account_id: co.acc['bankGl'], debit: '0.00', credit: '100.00' }]);
-      expect(await h.count("SELECT COUNT(*)::text n FROM audit_log WHERE company_id=$1 AND action='obligation_settlement.control_review' AND entity_id=$2 AND reason IS NOT NULL", [co.id, s])).toBe(1);
-      // the reviewed journal is still held to the exact plan: an edited amount or account is rejected
-      expect((await setLines(co, ok.json.id, [[co.acc['payable']!, '99', '0'], [co.acc['bankGl']!, '0', '99']])).status).toBe(200);
-      expect((await post(co, ok.json.id)).status).toBe(400);
-      expect((await setLines(co, ok.json.id, [[co.acc['payable']!, '100', '0'], [co.acc['bankGl']!, '0', '100']])).status).toBe(200);
-      expect((await post(co, ok.json.id)).status).toBe(200);
-      expect(await net(co, co.acc['payable']!)).toBe('37.00'); // 100 settled against the legacy credits on that account (60 + 3 of the second obligation)
     });
   });
 });

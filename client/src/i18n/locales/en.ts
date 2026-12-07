@@ -187,7 +187,7 @@ const en = {
   carryforward: {
     open: 'Carry forward balances', title: 'Carry forward balances of {{name}}', prepare: 'Prepare opening balance', close: 'Close',
     intro: 'Prepares a DRAFT opening balance for the next fiscal year from this closed year\'s final balances. Nothing is posted: you review and approve it in Opening Balances. Profit or loss of the year is added to the retained-earnings account you choose.',
-    account: 'Retained-earnings account', reviewHint:'The posted recognition journal does not identify a single liability/receivable account. Choose the account it used and state your reason; the review is recorded in the audit log. Bank, amount, direction and period rules still apply.',reviewAccount:'Control account (from the recognition journal)',reviewReason:'Review reason',reviewSubmit:'Prepare reviewed draft',chooseAccount: 'Choose an account', accountCol: 'Account', debit: 'Debit', credit: 'Credit', total: 'Total',
+    account: 'Retained-earnings account', remaining:'remaining',reviewHint:'The posted recognition journal does not identify a single liability/receivable account. Split the settlement amount across the accounts it used (each within its remaining balance, total equal to the settlement) and state your reason; the review is recorded in the audit log for this draft. Bank, amount, direction and period rules still apply.',reviewAccount:'Control account (from the recognition journal)',reviewReason:'Review reason',reviewSubmit:'Prepare reviewed draft',chooseAccount: 'Choose an account', accountCol: 'Account', debit: 'Debit', credit: 'Credit', total: 'Total',
     netResult: 'Net result of the year (profit positive): {{value}}', done: 'The draft opening balance was prepared. Review and approve it in Opening Balances.', error: 'The carry-forward could not be prepared. Try again.',
     blockers: {
       FISCAL_YEAR_NOT_CLOSED: 'The fiscal year must be closed first.', NEXT_FISCAL_YEAR_MISSING: 'No fiscal year starts the day after this one. Create the next fiscal year first.',
@@ -397,6 +397,8 @@ const en = {
     SETTLEMENT_JOURNAL_MAPPING_MISSING: 'The receivable or payable account mapping is missing or inactive. Set it in invoice account mappings, then try again.',
     SETTLEMENT_JOURNAL_RECOGNITION_AMBIGUOUS: 'The posted invoice journal does not clearly use the mapped receivable or payable account. Review the invoice journal and prepare this journal manually.',
     SETTLEMENT_JOURNAL_BANK_MISMATCH: 'The bank transaction direction or amount does not match the settlement. Review the settlement.',
+    SETTLEMENT_JOURNAL_ALLOCATION_EXCEEDS_BALANCE: 'An allocation is more than the remaining recognised balance of that account (previous posted settlements are deducted). Reduce it.',
+    SETTLEMENT_JOURNAL_ALLOCATION_TOTAL_MISMATCH: 'The allocations must add up exactly to the settlement amount.',
     SETTLEMENT_JOURNAL_RECOGNITION_NOT_POSTED: 'The recognition journal of this obligation is not posted yet. Prepare and post it first, then prepare the settlement journal.',
     RECOGNITION_JOURNAL_NOT_FOUND: 'This obligation no longer exists. Refresh the page.',
     RECOGNITION_JOURNAL_SOURCE_UNSUPPORTED: 'Only manual or government obligations can be recognised here. Invoice and document obligations are recognised by their own journals.',
