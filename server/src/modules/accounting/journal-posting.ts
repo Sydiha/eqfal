@@ -6,6 +6,7 @@ import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import { assertAccountingDateWritable } from '../monthly-close/accounting-period.guard';
 import { assertCustodyJournalControls } from './custody-posting';
 import { assertEmployeeAdvanceJournal } from './employee-advance-posting';
+import { RecognitionJournalBlockedError, verifyManualObligationRecognitionJournal } from './obligation-recognition-posting';
 import { SettlementJournalBlockedError, verifyObligationSettlementJournal } from './obligation-settlement-posting';
 import { isOperationalSourceType, operationalSourceQuery, OperationalSource, JournalOperationalSourceType } from './operational-sources';
 import { enforceVatRecognition } from './vat-recognition';
@@ -247,6 +248,12 @@ export async function postJournalInTransaction(
       } else if (Number(operationalSource.context?.invoice_vat_amount ?? 0) > 0) {
         throw new JournalPostingConflictError('Purchase invoice VAT has no reviewed VAT snapshot; this journal cannot be posted');
       }
+    }
+
+    // Manual / government obligation recognition: exact two-line contract (amount, direction, control account type), no free-form lines.
+    if (journal.source_type === 'obligation' && operationalSource.context?.obligation_source_type === 'manual') {
+      try { await verifyManualObligationRecognitionJournal(client, companyId, id, operationalSource.context?.direction, operationalSource.amount); }
+      catch (error) { if (error instanceof RecognitionJournalBlockedError) throw new JournalPostingValidationError(`${error.message} [${error.code}]`); throw error; }
     }
 
     // Externally issued credit/debit note (F4): its VAT lines must match the approved note exactly (same rule as invoice VAT, mirrored for credit notes).
