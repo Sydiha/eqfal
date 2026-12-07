@@ -12,16 +12,16 @@ import { AccountingPeriodClosedError, assertAccountingDateWritable } from '../mo
  * It posts no journal. It resolves for closing only through the existing ledger-bearing relationships, like an imported row.
  */
 /** Categories an existing workflow can actually resolve (settlement of documents/obligations, or partner/custody/personal-payment links for `other`). */
-export const MANUAL_CATEGORIES = ['customer_receipt', 'supplier_payment', 'government_payment', 'other'] as const;
+export const MANUAL_CATEGORIES = ['customer_receipt', 'supplier_payment', 'government_payment', 'other', 'cash_deposit', 'cash_withdrawal', 'incoming_transfer', 'outgoing_transfer', 'bank_fees', 'inter_account_transfer'] as const;
 export type ManualCategory = (typeof MANUAL_CATEGORIES)[number];
-/** Deferred: needs a designed paired-account workflow so both legs are never counted twice. */
-export const DEFERRED_CATEGORIES = ['inter_account_transfer'] as const;
-/** Known but disabled until a supported accounting-resolution workflow exists. They would otherwise stay unresolved and block closing. */
-export const UNSUPPORTED_CATEGORIES = ['cash_deposit', 'cash_withdrawal', 'incoming_transfer', 'outgoing_transfer', 'bank_fees', 'refund'] as const;
-const INCOMING_ONLY: readonly string[] = ['customer_receipt'];
-const OUTGOING_ONLY: readonly string[] = ['supplier_payment', 'government_payment'];
+/** Paired transfers are resolved by one reviewed journal binding both bank rows (bank-classification.ts), so both legs are never counted twice. */
+export const DEFERRED_CATEGORIES = [] as readonly string[];
+/** Known but disabled until a supported accounting-resolution workflow exists. */
+export const UNSUPPORTED_CATEGORIES = ['refund'] as const;
+const INCOMING_ONLY: readonly string[] = ['customer_receipt', 'cash_deposit', 'incoming_transfer'];
+const OUTGOING_ONLY: readonly string[] = ['supplier_payment', 'government_payment', 'cash_withdrawal', 'outgoing_transfer', 'bank_fees'];
 /** Kept as a second line of defence for rows that might exist (trigger bank_manual_internal_guard, migration 106). */
-export const NON_SETTLEABLE_MANUAL_CATEGORIES: readonly string[] = [...UNSUPPORTED_CATEGORIES.filter((c) => c !== 'refund')];
+export const NON_SETTLEABLE_MANUAL_CATEGORIES: readonly string[] = ['cash_deposit', 'cash_withdrawal', 'incoming_transfer', 'outgoing_transfer', 'bank_fees'];
 
 export function assertManualCategorySettleable(tx: { source_kind?: string; manual_category?: string | null }, ErrorClass: new (m: string) => Error): void {
   if (tx.source_kind === 'manual' && tx.manual_category && NON_SETTLEABLE_MANUAL_CATEGORIES.includes(tx.manual_category)) {
