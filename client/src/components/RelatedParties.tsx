@@ -7,7 +7,7 @@ import './RelatedParties.css';
 
 type Rel = 'parent' | 'subsidiary' | 'sister' | 'other';
 type Party = { id: string; name: string; relationship_type: Rel; linked_company_id: string | null; is_active: boolean; version: number; is_registered_company: boolean };
-type Tx = { id: string; related_party_id: string; related_party_name: string; transaction_type: string; transaction_date: string; amount: string; channel: 'bank' | 'cash'; bank_account_id: string | null; reference: string | null; description: string | null; status: 'draft' | 'posted' | 'reversed'; version: number; linked: boolean };
+type Tx = { id: string; related_party_id: string; related_party_name: string; transaction_type: string; transaction_date: string; amount: string; channel: 'bank' | 'cash'; bank_account_id: string | null; bank_transaction_id?: string | null; document_id?: string | null; reference: string | null; description: string | null; status: 'draft' | 'posted' | 'reversed'; version: number; linked: boolean };
 type Account = { id: string; code: string; name: string; account_type: string };
 type Mapping = { related_party_id: string; mapping_key: string; account_id: string; valid: boolean };
 type Statement = { classes: Record<string, { opening_balance: string; increases: string; decreases: string; closing_balance: string }>; movements: { date: string; kind: string; transaction_type: string; class: string; effect: string; running_balance: string; reference: string | null }[]; draft_transactions_excluded: number };
@@ -139,7 +139,7 @@ function TxForm({ tx, parties, onClose, onSave, err }: { tx: Tx | null; parties:
     if (v.channel === 'bank' && !v.bank_account_id) er.bank_account_id = t('relatedParties.chooseBank');
     setErrors(er); if (Object.keys(er).length) return;
     setBusy(true); setTop(null);
-    try { await onSave({ ...v, bank_account_id: v.channel === 'bank' ? v.bank_account_id : null, reference: v.reference.trim(), description: v.description.trim() || null }); } catch (x) { setTop(err(x)); } finally { setBusy(false); }
+    try { await onSave({ ...v, bank_transaction_id: v.channel === 'bank' ? tx?.bank_transaction_id ?? null : null, document_id: tx?.document_id ?? null, bank_account_id: v.channel === 'bank' ? v.bank_account_id : null, reference: v.reference.trim(), description: v.description.trim() || null }); } catch (x) { setTop(err(x)); } finally { setBusy(false); }
   };
   const help = v.transaction_type ? t(`relatedParties.typeHelp.${v.transaction_type}`) : null;
   return <Dialog title={t('relatedParties.newTx')} onClose={onClose}><form className="pt-form" onSubmit={(e) => void submit(e)} noValidate>

@@ -146,9 +146,12 @@ export class RelatedPartyService {
     await assertAccountingDateWritable(companyId, input.date, c);
     if (input.channel === 'bank') {
       if (!input.bankAccountId) throw invalid('A bank transaction needs its bank account');
-      const bank = (await c.query<{ is_active: boolean }>('SELECT is_active FROM bank_accounts WHERE id=$1 AND company_id=$2 FOR SHARE', [input.bankAccountId, companyId])).rows[0];
+      const bank = (await c.query<{ is_active: boolean; currency_code: string }>('SELECT is_active, currency_code FROM bank_accounts WHERE id=$1 AND company_id=$2 FOR SHARE', [input.bankAccountId, companyId])).rows[0];
       if (!bank) throw notFound('Bank account not found', 'RELATED_PARTY_BANK_ACCOUNT_NOT_FOUND');
       if (!bank.is_active) throw conflict('RELATED_PARTY_BANK_ACCOUNT_INACTIVE', 'The bank account is inactive');
+      const profile = (await c.query<{ functional_currency: string }>(
+        `SELECT functional_currency FROM company_accounting_profiles WHERE company_id=$1 AND workflow_status='approved' AND effective_from<=$2::date AND (effective_to IS NULL OR effective_to>=$2::date) ORDER BY version_no DESC LIMIT 1`, [companyId, input.date])).rows[0];
+      if (profile && profile.functional_currency.trim() !== bank.currency_code.trim()) throw conflict('RELATED_PARTY_CURRENCY_MISMATCH', 'The bank account currency differs from the functional currency; foreign-currency related-party transactions are not supported');
     } else if (input.bankAccountId || input.bankTransactionId) throw invalid('A cash transaction cannot name a bank account or bank transaction');
     if (input.bankTransactionId) {
       const bt = (await c.query<{ bank_account_id: string; amount: string; transaction_date: string }>(
@@ -281,10 +284,7 @@ export class RelatedPartyService {
       await c.query('SELECT 1 FROM related_parties WHERE id=$1 AND company_id=$2 FOR UPDATE', [row.related_party_id, companyId]);
       await this.assertBalanceAllows(c, companyId, row.related_party_id, row.transaction_type, row.amount, 'reverse');
       if (input.date < row.transaction_date) throw invalid('Reversal date cannot precede the transaction date', 'RELATED_PARTY_REVERSAL_DATE_INVALID');
-      // A reversal would silently break a reciprocal match. The linked record must be handled first (kept visible, never auto-changed).
-      if ((await c.query('SELECT 1 FROM related_party_links WHERE company_id=$1 AND transaction_id=$2', [companyId, id])).rowCount) {
-        throw conflict('RELATED_PARTY_LINKED_CANNOT_REVERSE', 'This transaction is matched with the other entity; the other entity must reverse its own record first and the match is kept as evidence');
-      }
+      // A matched transaction may be reversed: the match rows stay as immutable evidence and the reciprocal reconciliation then reports the resulting difference.
       const years = (await c.query<{ id: string }>('SELECT id FROM fiscal_years WHERE company_id=$1 AND $2::date BETWEEN start_date AND end_date', [companyId, input.date])).rows;
       if (years.length !== 1) throw conflict('RELATED_PARTY_FISCAL_YEAR_UNRESOLVED', 'No single fiscal year covers the reversal date');
       const lines = (await c.query<{ account_id: string; debit: string; credit: string; memo: string | null; sequence: number }>(

@@ -108,9 +108,12 @@ describeDatabase('banking classifications, partner distributions and related par
     expect(blocked.json.code).toBe('PARTNER_MAPPING_MISSING');
     expect(await h.count("SELECT COUNT(*)::text n FROM journal_entries WHERE company_id=$1 AND source_type='partner_transaction'", [co.id])).toBe(0);
     await mapPartner(co);
+    await h.postedJournal(co.id, co.fy, '2026-01-02', co.owner.id, [[co.a.cashGl, '3000.00', '0'], [co.a.capital, '0', '3000.00']]);   // capital held in the mapped account
+    const big = (await co.acct.client.req('POST', '/partners/transactions', { ...body, amount: '9999.00', reference: 'RES-8' })).json;
+    expect((await co.acct.client.req('POST', `/partners/transactions/${big.id}/post`, {})).json.code).toBe('PARTNER_CAPITAL_REDUCTION_EXCEEDS_BALANCE');
     expect((await co.acct.client.req('POST', `/partners/transactions/${d.id}/post`, {})).status).toBe(200);
-    expect(await net(co.a.capital)).toBe('2500.00');
-    expect(await net(co.a.cashGl)).toBe('-2500.00');
+    expect(await net(co.a.capital)).toBe('-500.00');
+    expect(await net(co.a.cashGl)).toBe('500.00');
     // equity distribution account must be equity, payable must be a liability
     expect((await co.acct.client.req('PUT', `/partners/${co.partner}/account-mappings/distribution`, { account_id: co.a.divPayable })).status).toBe(400);
     expect((await co.acct.client.req('PUT', `/partners/${co.partner}/account-mappings/dividend_payable`, { account_id: co.a.distribution })).status).toBe(400);
@@ -340,13 +343,16 @@ describeDatabase('banking classifications, partner distributions and related par
     expect(await h.count('SELECT COUNT(*)::text n FROM related_party_links WHERE company_id=$1', [B.id])).toBe(1);
     expect(await h.count("SELECT COUNT(*)::text n FROM journal_entries WHERE company_id=$1 AND source_type='related_party_transaction'", [A.id])).toBe(2);
     expect(await h.count("SELECT COUNT(*)::text n FROM journal_entries WHERE company_id=$1 AND source_type='related_party_transaction'", [B.id])).toBe(2);
-    // a matched record cannot be silently reversed
-    expect((await both.client.req('POST', `/related-parties/transactions/${aLoan}/reverse`, { reversal_date: '2026-08-05', reason: 'x' })).json.code).toBe('RELATED_PARTY_LINKED_CANNOT_REVERSE');
     const after = (await both.client.req('GET', `/related-parties/${pa}/reconciliation?as_of=2026-12-31`)).json;
     const loan = after.discrepancies.find((d: { mine_class: string }) => d.mine_class === 'loan_receivable');
     expect(loan).toMatchObject({ mine: '1000.00', theirs: '995.00', difference: '5.00' });
     const cur = after.discrepancies.find((d: { mine_class: string }) => d.mine_class === 'current_receivable');
     expect(cur).toMatchObject({ mine: '70.00', theirs: '0.00', difference: '70.00' });
     expect(after.status).toBe('differences'); expect(after.unmatched_mine.map((x: { id: string }) => x.id)).toEqual([aOnly]);
+    // a matched record can be reversed: the match stays as evidence and the next reconciliation reports the new difference
+    expect((await both.client.req('POST', `/related-parties/transactions/${aLoan}/reverse`, { reversal_date: '2026-08-05', reason: 'wrong party' })).status).toBe(200);
+    expect(await h.count('SELECT COUNT(*)::text n FROM related_party_links WHERE company_id=$1', [A.id])).toBe(1);
+    const reversed = (await both.client.req('GET', `/related-parties/${pa}/reconciliation?as_of=2026-12-31`)).json;
+    expect(reversed.discrepancies.find((d: { mine_class: string }) => d.mine_class === 'loan_receivable')).toMatchObject({ mine: '0.00', theirs: '995.00' });
   });
 });
