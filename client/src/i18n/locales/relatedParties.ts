@@ -44,6 +44,7 @@ const errors = {
   RELATED_PARTY_REPAYMENT_EXCEEDS_BALANCE: ['The amount exceeds the outstanding balance of this account.', 'المبلغ يتجاوز الرصيد القائم لهذا الحساب.'],
   RELATED_PARTY_REVERSAL_BREAKS_BALANCE: ['Reversing this would leave the account balance negative. Reverse the later repayments first.', 'العكس سيجعل رصيد الحساب سالبًا. اعكس السدادات اللاحقة أولًا.'],
   RELATED_PARTY_CURRENCY_MISMATCH: ['The bank account currency differs from the company currency; foreign-currency transactions are not supported.', 'عملة الحساب البنكي تختلف عن عملة الشركة؛ المعاملات بعملة أجنبية غير مدعومة.'],
+  RELATED_PARTY_CROSS_CURRENCY: ['The two companies use different functional currencies; matching and comparison are not supported yet.', 'تختلف عملة التشغيل بين الشركتين؛ المطابقة والمقارنة غير مدعومتين بعد.'],
   RELATED_PARTY_FISCAL_YEAR_CLOSED: ['The fiscal year of this date is closed.', 'السنة المالية لهذا التاريخ مقفلة.'], RELATED_PARTY_PERIOD_CLOSED: ['The accounting month of this date is closed.', 'الشهر المحاسبي لهذا التاريخ مقفل.'],
   RELATED_PARTY_VERSION_CONFLICT: ['Someone else changed this record. Reload and try again.', 'غيّر مستخدم آخر هذا السجل. أعد التحميل وحاول مجددًا.'],
   RELATED_PARTY_NOT_RECIPROCAL: ['Each company must register the other as a related party first.', 'يجب أن تسجّل كل شركة الأخرى كطرف ذي علاقة أولًا.'],

@@ -283,6 +283,16 @@ describeDatabase('banking classifications, partner distributions and related par
     expect((await annual()).blocker_count).toBe(baseline.blocker_count);
   });
 
+  it('does not let a bank-draft journal compete with a related-party draft bound to the same bank row', async () => {
+    const co = await setup('claim'); const p = (await party(co, 'Claim Sub')).json.id; await mapParty(co, p);
+    const tx = await bankTx(co, '2026-04-02', '-100.00');
+    const d = await co.acct.client.req('POST', '/related-parties/transactions', { related_party_id: p, transaction_type: 'loan_given', transaction_date: '2026-04-02', amount: '100.00', channel: 'bank', bank_account_id: co.bank, bank_transaction_id: tx, reference: 'CLM-1' });
+    expect(d.status).toBe(201);
+    await co.acct.client.req('PUT', `/bank-transactions/${tx}/classification`, { classification: 'bank_charge' });
+    const r = await co.acct.client.req('POST', `/bank-transactions/${tx}/journal-draft`, { counter_account_id: co.a.expense });
+    expect(r.status).toBe(409); expect(r.json.code).toBe('BANK_TRANSACTION_ALREADY_RESOLVED');
+  });
+
   it('blocks posting without mappings, rejects wrong account types, and a revoked mapping cannot be bypassed', async () => {
     const co = await setup('rpmap'); const p = (await party(co, 'Sub M')).json.id;
     const d = (await co.acct.client.req('POST', '/related-parties/transactions', { related_party_id: p, transaction_type: 'loan_given', transaction_date: '2026-07-01', amount: '10.00', channel: 'cash', reference: 'X' })).json;

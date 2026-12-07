@@ -161,7 +161,7 @@ export class BankClassificationService {
         if (open.rowCount) throw conflict('BANK_JOURNAL_DRAFT_EXISTS', 'A draft journal already references this bank transaction; review or delete it first');
         const claimed = await c.query(
           `SELECT 1 WHERE EXISTS(SELECT 1 FROM bank_transaction_matches WHERE company_id=$1 AND bank_transaction_id=$2) OR EXISTS(SELECT 1 FROM document_settlements WHERE company_id=$1 AND bank_transaction_id=$2)
-                      OR EXISTS(SELECT 1 FROM obligation_settlements WHERE company_id=$1 AND bank_transaction_id=$2) OR EXISTS(SELECT 1 FROM partner_transactions WHERE company_id=$1 AND bank_transaction_id=$2 AND status IN('draft','posted'))`, [companyId, l.id]);
+                      OR EXISTS(SELECT 1 FROM obligation_settlements WHERE company_id=$1 AND bank_transaction_id=$2) OR EXISTS(SELECT 1 FROM partner_transactions WHERE company_id=$1 AND bank_transaction_id=$2 AND status IN('draft','posted')) OR EXISTS(SELECT 1 FROM related_party_transactions WHERE company_id=$1 AND bank_transaction_id=$2 AND status IN('draft','posted'))`, [companyId, l.id]);
         if (claimed.rowCount) throw conflict('BANK_TRANSACTION_ALREADY_RESOLVED', 'The bank transaction is already linked to another accounting record');
       }
       for (const l of legs) {

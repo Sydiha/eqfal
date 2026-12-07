@@ -351,6 +351,14 @@ export class RelatedPartyService {
 
   // ---------------------------------------------------------------- reciprocal matching and reconciliation (both entities explicitly authorized)
   /** Both entities must grant the actor reconcile permission. Nothing about the other company is read before this passes. */
+  /** Equal numbers are only comparable when both entities report in the same functional currency; no conversion treatment exists yet. */
+  private async assertSameFunctionalCurrency(a: string, b: string, asOf: string) {
+    const cur = async (co: string) => (await this.db.query<{ f: string }>(
+      `SELECT functional_currency f FROM company_accounting_profiles WHERE company_id=$1 AND workflow_status='approved' AND effective_from<=$2::date AND (effective_to IS NULL OR effective_to>=$2::date) ORDER BY version_no DESC LIMIT 1`, [co, asOf])).rows[0]?.f?.trim() ?? null;
+    const [x, y] = [await cur(a), await cur(b)];
+    if (x && y && x !== y) throw conflict('RELATED_PARTY_CROSS_CURRENCY', 'The two companies use different functional currencies; reciprocal matching and comparison need a conversion treatment that is not supported yet');
+  }
+
   private async assertBoth(actor: string, a: string, b: string) {
     const [ca, cb] = await Promise.all([this.memberships.getActiveCapabilities(actor, a), this.memberships.getActiveCapabilities(actor, b)]);
     if (!ca.includes('related_party.reconcile') || !cb.includes('related_party.reconcile')) {
@@ -369,6 +377,7 @@ export class RelatedPartyService {
 
   async link(companyId: string, actor: string, transactionId: string, counterpartCompanyId: string, counterpartTransactionId: string) {
     await this.assertBoth(actor, companyId, counterpartCompanyId);
+    await this.assertSameFunctionalCurrency(companyId, counterpartCompanyId, new Date().toISOString().slice(0, 10));
     return this.tx(async (c) => {
       // Lock both rows in a stable order so concurrent matches cannot deadlock or double-link.
       const keys = [[companyId, transactionId], [counterpartCompanyId, counterpartTransactionId]].sort((x, y) => x[1]!.localeCompare(y[1]!));
@@ -396,6 +405,7 @@ export class RelatedPartyService {
   async reconciliation(companyId: string, actor: string, partyId: string, asOf: string) {
     const other = await this.counterpartParty(companyId, partyId);
     await this.assertBoth(actor, companyId, other.companyId);
+    await this.assertSameFunctionalCurrency(companyId, other.companyId, asOf);
     if (!other.party) return { status: 'reciprocal_party_missing', as_of: asOf, message: 'The other company has not registered this company as a related party', discrepancies: [], unmatched_mine: [], unmatched_theirs: [], suggestions: [] };
     const mine = (await this.statement(companyId, partyId, '1900-01-01', asOf)).classes as unknown as Record<Cls, { closing_balance: string }>;
     const theirs = (await this.statement(other.companyId, other.party.id, '1900-01-01', asOf)).classes as unknown as Record<Cls, { closing_balance: string }>;
