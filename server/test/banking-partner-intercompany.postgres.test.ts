@@ -293,6 +293,16 @@ describeDatabase('banking classifications, partner distributions and related par
     expect(r.status).toBe(409); expect(r.json.code).toBe('BANK_TRANSACTION_ALREADY_RESOLVED');
   });
 
+  it('does not allow reversing a capital contribution that a capital reduction already used', async () => {
+    const co = await setup('capdep'); await mapPartner(co);
+    const mk = async (type: string, amount: string, ref: string) => (await co.acct.client.req('POST', '/partners/transactions', { partner_id: co.partner, transaction_type: type, transaction_date: '2026-06-01', amount, channel: 'cash', reference: ref })).json;
+    const contrib = await mk('capital_contribution', '1000.00', 'C-1'); expect((await co.acct.client.req('POST', `/partners/transactions/${contrib.id}/post`, {})).status).toBe(200);
+    const red = await mk('capital_reduction', '600.00', 'R-1'); expect((await co.acct.client.req('POST', `/partners/transactions/${red.id}/post`, {})).status).toBe(200);
+    expect((await co.acct.client.req('POST', `/partners/transactions/${contrib.id}/reverse`, { reversal_date: '2026-06-02', reason: 'x' })).json.code).toBe('PARTNER_REVERSAL_BREAKS_BALANCE');
+    expect((await co.acct.client.req('POST', `/partners/transactions/${red.id}/reverse`, { reversal_date: '2026-06-02', reason: 'x' })).status).toBe(200);
+    expect((await co.acct.client.req('POST', `/partners/transactions/${contrib.id}/reverse`, { reversal_date: '2026-06-03', reason: 'x' })).status).toBe(200);
+  });
+
   it('blocks posting without mappings, rejects wrong account types, and a revoked mapping cannot be bypassed', async () => {
     const co = await setup('rpmap'); const p = (await party(co, 'Sub M')).json.id;
     const d = (await co.acct.client.req('POST', '/related-parties/transactions', { related_party_id: p, transaction_type: 'loan_given', transaction_date: '2026-07-01', amount: '10.00', channel: 'cash', reference: 'X' })).json;

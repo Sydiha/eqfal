@@ -339,6 +339,15 @@ export class PartnerTransactionService {
       if (row.status !== 'posted') throw conflict('PARTNER_TRANSACTION_NOT_POSTED', 'Only a posted partner transaction can be reversed');
       await this.assertDistributionBalance(c, companyId, row.partner_id, row.transaction_type, row.amount, 'reverse');
       if (input.date < row.transaction_date) throw invalid('Reversal date cannot precede the transaction date', 'PARTNER_REVERSAL_DATE_INVALID');
+      if (row.transaction_type === 'capital_contribution') {
+        // Reversing a contribution must not leave the capital account with a debit balance because a later reduction already used it.
+        const cap = (await c.query<{ account_id: string }>('SELECT account_id FROM journal_lines WHERE journal_entry_id=$1 AND company_id=$2 AND credit>0 ORDER BY sequence LIMIT 1', [row.journal_entry_id, companyId])).rows[0];
+        if (cap) {
+          await c.query('SELECT 1 FROM partners WHERE id=$1 AND company_id=$2 FOR UPDATE', [row.partner_id, companyId]);
+          const held = (await c.query<{ b: string }>("SELECT (COALESCE(SUM(l.credit),0)-COALESCE(SUM(l.debit),0))::text b FROM journal_lines l JOIN journal_entries j ON j.id=l.journal_entry_id AND j.company_id=l.company_id WHERE l.company_id=$1 AND l.account_id=$2 AND j.status='posted'", [companyId, cap.account_id])).rows[0]!.b;
+          if (Math.round(Number(held) * 100) < Math.round(Number(row.amount) * 100)) throw conflict('PARTNER_REVERSAL_BREAKS_BALANCE', 'Reversing this would leave the capital account negative; reverse the later capital reductions first');
+        }
+      }
       const years = (await c.query<{ id: string }>('SELECT id FROM fiscal_years WHERE company_id=$1 AND $2::date BETWEEN start_date AND end_date', [companyId, input.date])).rows;
       if (years.length !== 1) throw conflict('PARTNER_FISCAL_YEAR_UNRESOLVED', years.length === 0 ? 'No fiscal year covers the reversal date' : 'More than one fiscal year covers the reversal date');
       const lines = (await c.query<{ account_id: string; debit: string; credit: string; memo: string | null; sequence: number }>(
