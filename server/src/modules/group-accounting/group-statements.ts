@@ -19,10 +19,10 @@ export type CompanyStatements = {
 /** Fingerprint of everything the company equity / cash-flow statements read (posted lines, dates, entry types, account classification, year bounds). */
 export async function statementInputFingerprint(r: Pick<Pool | PoolClient, 'query'>, companyId: string, fiscalYearId: string): Promise<string> {
   const rows = (await r.query<{ x: string }>(
-    `SELECT j.id||':'||j.accounting_date||':'||j.entry_type||':'||l.id||':'||l.account_id||':'||l.debit||':'||l.credit||':'||a.cash_role||':'||a.cash_flow_category||':'||a.statement_category||':'||a.account_type||':'||a.is_contra AS x
+    `SELECT concat_ws(':', j.id, j.accounting_date, j.entry_type, l.id, l.account_id, l.debit, l.credit, a.cash_role, a.cash_flow_category, a.statement_category, a.account_type, a.is_contra) AS x
        FROM journal_entries j JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id
       WHERE j.company_id=$1 AND j.fiscal_year_id=$2 AND j.status='posted' ORDER BY 1`, [companyId, fiscalYearId])).rows.map((x) => x.x);
-  const fy = (await r.query<{ y: string }>('SELECT id||start_date||end_date||status y FROM fiscal_years WHERE id=$1 AND company_id=$2', [fiscalYearId, companyId])).rows[0]?.y ?? '';
+  const fy = (await r.query<{ y: string }>('SELECT concat_ws(\':\', id, start_date, end_date, status) y FROM fiscal_years WHERE id=$1 AND company_id=$2', [fiscalYearId, companyId])).rows[0]?.y ?? '';
   return fingerprint({ fy, rows });
 }
 
