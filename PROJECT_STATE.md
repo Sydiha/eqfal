@@ -75,3 +75,7 @@ Merge to main; applying any migration in any environment (incl. 138); Zakat poli
 
 ---
 *Keep under 100 lines.*
+
+## Post-closing accounting corrections (C1+C2+C3, 2026-12-08, PR pending review, mig 141 NOT applied anywhere)
+- Case workflow (draft→assessed→approved→fully_posted), evidence, impact view, versioned addendum to finalized auditor packages. Closed years and posted journals are never modified; corrections post as new journals in open periods.
+- Accountant decides classification, materiality, treatment and accounts (no thresholds, no default retained earnings). Material prior-period errors, tax/VAT/Zakat and source-controlled/subledger accounts cannot be posted here. C4 (comparatives) and C5 (restatement) deferred.

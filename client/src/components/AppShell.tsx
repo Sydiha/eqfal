@@ -49,7 +49,7 @@ function ShellIcon({ name }: { name: IconName }) {
   return <Icon size={24} stroke={2} className="shell-icon" />;
 }
 
-const navIcons: Record<Page, IconName> = { home: 'home', fiscalYears: 'fiscalYears', monthlyClose: 'monthlyClose', annualClosing: 'annualClose', vat: 'vat', documents: 'documents', banks: 'banks', partners: 'partners', relatedParties: 'partners', employeeCosts: 'employeeCosts', monthlyPayroll: 'employeeCosts', obligations: 'obligations', accounting: 'accounting', openingBalances: 'openingBalances', periodicAdjustments: 'periodicAdjustments', sales: 'sales', purchases: 'purchases', invoiceMappings: 'accounting', assets: 'fixedAssets', companyProfile: 'companyProfile', access: 'access', companies: 'companies', sourceAuthority: 'sourceAuthority', historicalRecords: 'documents', auditLog: 'auditLog', account: 'account' };
+const navIcons: Record<Page, IconName> = { home: 'home', fiscalYears: 'fiscalYears', monthlyClose: 'monthlyClose', annualClosing: 'annualClose', vat: 'vat', documents: 'documents', banks: 'banks', partners: 'partners', relatedParties: 'partners', corrections: 'annualClose', employeeCosts: 'employeeCosts', monthlyPayroll: 'employeeCosts', obligations: 'obligations', accounting: 'accounting', openingBalances: 'openingBalances', periodicAdjustments: 'periodicAdjustments', sales: 'sales', purchases: 'purchases', invoiceMappings: 'accounting', assets: 'fixedAssets', companyProfile: 'companyProfile', access: 'access', companies: 'companies', sourceAuthority: 'sourceAuthority', historicalRecords: 'documents', auditLog: 'auditLog', account: 'account' };
 
 type NavGroupId = 'invoices' | 'payroll' | 'operations' | 'accounting' | 'closing' | 'administration';
 export const NAV_GROUPS: ReadonlyArray<{ id: NavGroupId; pages: readonly Page[] }> = [
@@ -57,7 +57,7 @@ export const NAV_GROUPS: ReadonlyArray<{ id: NavGroupId; pages: readonly Page[] 
   { id: 'operations', pages: ['documents', 'banks', 'obligations'] },
   { id: 'payroll', pages: ['monthlyPayroll', 'employeeCosts'] },
   { id: 'accounting', pages: ['accounting', 'openingBalances', 'periodicAdjustments', 'assets', 'vat'] },
-  { id: 'closing', pages: ['monthlyClose', 'annualClosing', 'fiscalYears', 'historicalRecords'] },
+  { id: 'closing', pages: ['monthlyClose', 'annualClosing', 'fiscalYears', 'historicalRecords', 'corrections'] },
   { id: 'administration', pages: ['partners', 'relatedParties', 'companyProfile', 'companies', 'access', 'sourceAuthority', 'auditLog'] },
 ];
 const EXPANDED_STORAGE_KEY = 'eqfal.nav.expandedGroups';

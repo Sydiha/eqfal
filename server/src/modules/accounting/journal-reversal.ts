@@ -62,7 +62,8 @@ export async function reverseJournalInTransaction(
   const dependent = await client.query(
     `SELECT 1 FROM asset_depreciation_entries WHERE company_id=$1 AND journal_entry_id=$2
      UNION ALL SELECT 1 FROM opening_balance_reviews WHERE company_id=$1 AND journal_entry_id=$2
-     UNION ALL SELECT 1 FROM periodic_adjustment_schedule WHERE company_id=$1 AND journal_entry_id=$2 LIMIT 1`, [companyId, journalId]);
+     UNION ALL SELECT 1 FROM periodic_adjustment_schedule WHERE company_id=$1 AND journal_entry_id=$2
+     UNION ALL SELECT 1 FROM accounting_correction_postings WHERE company_id=$1 AND journal_entry_id=$2 LIMIT 1`, [companyId, journalId]);
   if (dependent.rowCount) throw new JournalReversalBlockedError('JOURNAL_REVERSAL_HAS_DEPENDENCY', 'Another record depends on this journal and it cannot be reversed here');
 
   const year = (await client.query<{ id: string }>(
