@@ -53,7 +53,7 @@ export function PayrollSettlement({capabilities,onUnauthorized}:{capabilities:st
  return <>{loading?<SectionCard className="payroll-settlement"><h3>{l('title')}</h3><WorkspaceState>{l('loading')}</WorkspaceState></SectionCard>:<>
  <SectionCard className="payroll-settlement"><h3>{l('title')}</h3><p>{l('intro')}</p>
 
- {error&&<p id="payroll-settlement-error" role="alert" className="form-validation-error">{l(error)} {['loadError','conflict','bankClaimed','bankIneligible','notFound'].includes(error)&&<button type="button" onClick={()=>void load()}>{l('retry')}</button>}</p>}{success&&<p role="status">{l(success)}</p>}
+ {error&&!['chooseLiability','chooseBank','invalidAmount','liabilityLimit','bankLimit'].includes(error)&&<p id="payroll-settlement-error" role="alert" className="form-validation-error">{l(error)} {['loadError','conflict','bankClaimed','bankIneligible','notFound'].includes(error)&&<button type="button" onClick={()=>void load()}>{l('retry')}</button>}</p>}{success&&<p role="status">{l(success)}</p>}
  {liabilities.length===0?<WorkspaceState kind="empty">{l('noLiabilities')}</WorkspaceState>:<div className="payroll-table-wrap"><table><thead><tr><th>{l('liability')}</th><th>{l('original')}</th><th>{l('settled')}</th><th>{l('remaining')}</th></tr></thead><tbody>{liabilities.map(x=><tr key={x.liability_line_id}><td>{l(x.category)} · <PayrollMonth value={x.period_month} language={lang}/></td><td>{money(x.original_amount)}</td><td>{money(x.settled_amount)}</td><td>{money(x.remaining_amount)}</td></tr>)}</tbody></table></div>}
  {!bankVisible&&<p>{l('bankPermission')}</p>}
  </SectionCard>
@@ -64,6 +64,7 @@ export function PayrollSettlement({capabilities,onUnauthorized}:{capabilities:st
   <label>{l('amount')}<input value={amount} onChange={e=>change(()=>setAmount(e.target.value))} inputMode="decimal" dir="ltr" aria-invalid={['invalidAmount','liabilityLimit','bankLimit'].includes(error)||undefined} aria-describedby={['invalidAmount','liabilityLimit','bankLimit'].includes(error)?'payroll-settlement-error':undefined}/></label>
   </div>
   {!banks.some(x=>(cents(x.remaining_amount)??0n)>0n)&&<p className="payroll-notice">{l('noBanks')}</p>}
+  {error&&['chooseLiability','chooseBank','invalidAmount','liabilityLimit','bankLimit'].includes(error)&&<p id="payroll-settlement-error" role="alert" className="form-validation-error">{l(error)}</p>}
   <div className="payroll-form-actions"><button className="primary" disabled={busy}>{busy?l('saving'):l('submit')}</button></div>
  </form></SectionCard>}
  {(canCreate&&chosenLiability||canApproveException)&&<div className="payroll-settlement-pair">

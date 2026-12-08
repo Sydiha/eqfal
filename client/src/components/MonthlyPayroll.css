@@ -74,3 +74,8 @@
 @media(max-width:48em){.payroll-form-grid,.payroll-settlement-pair{grid-template-columns:1fr}.payroll-form-actions button{width:100%}.payroll-context-facts{grid-template-columns:1fr}}
 .payroll-settlement-form:has(>.payroll-form-grid),.payroll-recovery-corrections form.payroll-settlement-form:has(>.payroll-form-grid){grid-template-columns:minmax(0,1fr)}
 .payroll-recovery-corrections div.payroll-settlement-form{grid-template-columns:minmax(0,1fr)}.payroll-recovery-corrections div.payroll-settlement-form textarea{width:100%;box-sizing:border-box;min-height:64px}
+
+/* UI cleanup: fiscal-year range on its own line; all tabs visible on narrow screens */
+.payroll-fy-range{display:block;color:var(--muted);font-size:.85rem;font-variant-numeric:tabular-nums}
+@media(max-width:48em){.payroll-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible;margin-inline:0}.payroll-tabs button{white-space:normal;text-align:center;min-height:44px;padding:6px 10px}}
+[dir=rtl] .payroll-fy-range{text-align:right}

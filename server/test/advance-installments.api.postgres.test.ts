@@ -401,4 +401,29 @@ db('advance installment APIs (PostgreSQL)',()=>{
   const list=(await x.viewer.client.req('GET',`/employee-salary-advances/${advance}/installment-plans`)).json.installments as Array<{due_month:string;recovery_status:string|null;recovery_amount:string|null}>;
   expect(list.map(i=>[i.due_month,i.recovery_status,i.recovery_amount])).toEqual([['2026-03-01','selected','60.00'],['2026-04-01',null,null],['2026-05-01',null,null]]);
  });
+
+ it('rejects deferring an installment whose recovery was already posted, and leaves it unchanged',async()=>{
+  const x=await fixture('defer-posted');const advance=await issueAdvance(x);await approvedPolicy(x);
+  const marchDraft=await makeDraft(x,'2026-03-01');
+  const plan=(await approvedPlan(x,advance)).plan;
+  const P=`/employee-salary-advance-installment-plans/${plan.id}`;
+  await x.clerk.client.req('POST',`${P}/schedule`,{through_month:'2026-05-01'});
+  const march=(await h.q<{id:string}>("SELECT id FROM employee_advance_installments WHERE company_id=$1 AND due_month='2026-03-01'",[x.co]))[0]!.id;
+  const jl=(await h.q<{jid:string;lid:string}>("SELECT l.journal_entry_id jid,l.id lid FROM journal_lines l JOIN journal_entries j ON j.id=l.journal_entry_id WHERE j.company_id=$1 AND j.status='posted' LIMIT 1",[x.co]))[0]!;
+  // Fixture only: a posted recovery normally needs the full payroll posting flow, so insert it with user triggers off for this statement.
+  const c=await (await import('../src/db/pool')).default!.connect();
+  try{
+   await c.query('ALTER TABLE payroll_employee_advance_recoveries DISABLE TRIGGER USER');
+   await c.query("INSERT INTO payroll_employee_advance_recoveries(company_id,draft_id,employee_id,advance_id,amount,status,created_by,installment_id,origin,journal_entry_id,journal_line_id) VALUES($1,$2,$3,$4,'60.00','posted',$5,$6,'manual',$7,$8)",[x.co,marchDraft,x.employee,advance,x.editor.id,march,jl.jid,jl.lid]);
+  }finally{await c.query('ALTER TABLE payroll_employee_advance_recoveries ENABLE TRIGGER USER');c.release();}
+  const before=await financial(x.co);
+  const res=await x.clerk.client.req('POST',`${P}/installments/defer`,{due_month:'2026-03-01',reason:'Employee requested a hardship deferral'});
+  expect([res.status,res.json.code]).toEqual([409,'ADVANCE_INSTALLMENT_ALREADY_RECOVERED']);
+  expect((await h.q<{status:string}>("SELECT status FROM employee_advance_installments WHERE id=$1",[march]))[0]!.status).toBe('due');
+  expect(await financial(x.co)).toBe(before);
+  const list=(await x.viewer.client.req('GET',`/employee-salary-advances/${advance}/installment-plans`)).json.installments as Array<{due_month:string;recovery_status:string|null}>;
+  expect(list.find(i=>i.due_month==='2026-03-01')!.recovery_status).toBe('posted');
+  // other months stay deferrable
+  expect((await x.clerk.client.req('POST',`${P}/installments/defer`,{due_month:'2026-04-01',reason:'Employee requested a hardship deferral'})).status).toBe(200);
+ });
 });
