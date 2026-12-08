@@ -61,6 +61,12 @@ company_accounting_profile.manage
 company_accounting_profile.review
 company_accounting_profile.submit
 company_accounting_profile.view
+correction.addendum
+correction.approve
+correction.assess
+correction.create
+correction.post
+correction.view
 counterparty.create
 counterparty.delete
 counterparty.disable
