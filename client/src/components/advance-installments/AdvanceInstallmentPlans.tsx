@@ -10,7 +10,7 @@ import { formatDisplayDate } from '../../date-format';
 type AdvanceRef = { id: string; status: string; amount: string; issue_date: string; label: string };
 type PlanForm = { method: 'fixed' | 'percentage'; fixed_amount: string; percentage: string; first_month: string; agreement_date: string; agreement_reference: string; agreement_document_id: string };
 type Dialogs =
-  | { kind: 'plan'; supersedes: InstallmentPlan | null; step: 'edit' | 'review' }
+  | { kind: 'plan'; supersedes: InstallmentPlan | null; editing?: InstallmentPlan; step: 'edit' | 'review' }
   | { kind: 'approve'; plan: InstallmentPlan }
   | { kind: 'cancel'; plan: InstallmentPlan }
   | { kind: 'schedule'; plan: InstallmentPlan }
@@ -61,12 +61,19 @@ export function AdvanceInstallmentPlans({ advance, capabilities, onUnauthorized,
   const history = plans.filter(p => p.status === 'superseded' || p.status === 'cancelled');
   const installments = data?.installments ?? [];
   const issued = advance.status === 'issued';
+  const sumBy = (list: typeof installments, st: string) => list.filter(i => i.recovery_status === st).reduce((a, i) => a + Math.round(Number(i.recovery_amount ?? 0) * 100), 0) / 100;
 
   // ── Plan create / reschedule ──
-  const openPlan = (supersedes: InstallmentPlan | null) => {
+  const openPlan = (supersedes: InstallmentPlan | null, editing?: InstallmentPlan) => {
     const issueMonth = advance.issue_date.slice(0, 7), next = currentMonth() > issueMonth ? currentMonth() : issueMonth;
-    setForm({ method: supersedes?.method ?? 'fixed', fixed_amount: supersedes?.fixed_amount ?? '', percentage: supersedes?.percentage ?? '', first_month: supersedes ? addMonths(currentMonth(), 1) : next, agreement_date: '', agreement_reference: '', agreement_document_id: '' });
-    idempotencyKey.current = newKey(); setFormError(''); setError(''); setDialog({ kind: 'plan', supersedes, step: 'edit' });
+    // Reschedule default: the first month not yet handled by payroll (after the last recovered/reserved month), never before this month.
+    const handled = installments.filter(i => i.recovery_status === 'posted' || i.recovery_status === 'reserved').map(i => i.due_month.slice(0, 7)).sort().pop();
+    const afterHandled = handled ? addMonths(handled, 1) : null;
+    const rescheduleFirst = [addMonths(currentMonth(), 1), afterHandled ?? ''].sort().pop() as string;
+    const src = editing ?? supersedes;
+    setForm({ method: src?.method ?? 'fixed', fixed_amount: src?.fixed_amount ?? '', percentage: src?.percentage ?? '', first_month: editing ? editing.first_month.slice(0, 7) : supersedes ? rescheduleFirst : next,
+      agreement_date: editing?.agreement_date ?? supersedes?.agreement_date ?? '', agreement_reference: editing?.agreement_reference ?? '', agreement_document_id: editing?.agreement_document_id ?? '' });
+    idempotencyKey.current = newKey(); setFormError(''); setError(''); setDialog({ kind: 'plan', supersedes, editing, step: 'edit' });
   };
   const validatePlan = (f: PlanForm) => {
     if (f.method === 'fixed' && !validMoney(f.fixed_amount)) return 'invalidAmount';
@@ -90,6 +97,12 @@ export function AdvanceInstallmentPlans({ advance, capabilities, onUnauthorized,
     if (form.agreement_reference.trim()) body['agreement_reference'] = form.agreement_reference.trim();
     if (form.agreement_document_id.trim()) body['agreement_document_id'] = form.agreement_document_id.trim().toLowerCase();
     if (dialog.supersedes) body['supersedes_plan_id'] = dialog.supersedes.id;
+    if (dialog.editing) {
+      const edit = dialog.editing; delete body['idempotency_key']; body['row_version'] = edit.row_version;
+      const done = await run(async () => { await apiRequest(`/api/employee-salary-advance-installment-plans/${edit.id}`, onUnauthorized, 'PATCH', body); return { messages: [l('draftUpdated')], warnings: [] }; });
+      if (done) { idempotencyKey.current = null; setDialog(null); }
+      return;
+    }
     const ok = await run(async () => {
       const r = await apiRequest<{ replayed: boolean }>(`/api/employee-salary-advances/${advance.id}/installment-plans`, onUnauthorized, 'POST', body);
       return { messages: [l(r.replayed ? 'planReplayed' : dialog.supersedes ? 'rescheduleCreated' : 'planCreated')], warnings: [] };
@@ -179,7 +192,7 @@ export function AdvanceInstallmentPlans({ advance, capabilities, onUnauthorized,
     {loading ? <p role="status">{l('loading')}</p>
       : loadError ? <p role="alert" className="form-validation-error">{l('loadError')} <button type="button" onClick={() => void load()}>{l('retry')}</button></p>
         : <>
-          <dl className="ai-facts ai-balance"><div><dt>{l('outstanding')}</dt><dd>{money(data?.outstanding_amount)}</dd></div><div><dt>{l('activePlan')}</dt><dd>{active ? terms(active) : l('none')}</dd></div></dl>
+          <dl className="ai-facts ai-balance"><div><dt>{l('selectedAmount')}</dt><dd>{money(sumBy(installments, 'selected').toFixed(2))}</dd></div><div><dt>{l('activePlan')}</dt><dd>{active ? terms(active) : l('none')}</dd></div></dl>
           {!issued && <p className="ai-muted" role="note">{l('notIssued')}</p>}
           {issued && !active && drafts.length === 0 && <p className="ai-muted">{canManage ? l('emptyManage') : l('empty')}</p>}
           {drafts.map(p => <article key={p.id} className="ai-item is-draft">
@@ -189,6 +202,7 @@ export function AdvanceInstallmentPlans({ advance, capabilities, onUnauthorized,
             {approvalNote(p).map(n => <p key={n} role="note" className="payroll-notice is-warn">{n}</p>)}
             <div className="ai-actions">
               {canApprove && <button type="button" className="primary" disabled={busy} onClick={() => { setError(''); setDialog({ kind: 'approve', plan: p }); }}>{l('approve')}</button>}
+              {canManage && <button type="button" disabled={busy} onClick={() => openPlan(p.supersedes_plan_id ? (plans.find(x => x.id === p.supersedes_plan_id) ?? null) : null, p)}>{l('editDraft')}</button>}
               {canManage && <button type="button" disabled={busy} onClick={() => { setReason(''); setError(''); setDialog({ kind: 'cancel', plan: p }); }}>{l('cancelDraft')}</button>}
             </div>
           </article>)}
@@ -209,10 +223,11 @@ export function AdvanceInstallmentPlans({ advance, capabilities, onUnauthorized,
             <ul className="ai-months">{installments.map(i => {
               const owner = plans.find(p => p.id === i.plan_id);
               return <li key={i.id} className={`ai-month is-${i.status}`}>
-                <div className="ai-month-head"><strong>{month(i.due_month)}</strong><span className={`payroll-badge is-${i.status === 'deferred' ? 'pending' : i.status === 'due' ? 'draft' : 'approved'}`}>{t(`installmentStatus.${i.status}`, { defaultValue: i.status })}</span>{owner && owner.status !== 'approved' && <span className="ai-muted">{l('oldVersion')}</span>}</div>
+                <div className="ai-month-head"><strong>{month(i.due_month)}</strong>{i.recovery_status === 'posted' ? <span className="payroll-badge is-approved">{l('recoveryPostedShort')}</span> : <span className={`payroll-badge is-${i.status === 'deferred' ? 'pending' : i.status === 'due' ? 'draft' : 'approved'}`}>{t(`installmentStatus.${i.status}`, { defaultValue: i.status })}</span>}{owner && owner.status !== 'approved' && <span className="ai-muted">{l('oldVersion')}</span>}</div>
                 <div className="ai-month-values"><span>{l('agreed')}: {money(i.agreed_amount)}</span>{i.proposed_amount !== null && <span>{l('proposed')}: {money(i.proposed_amount)}</span>}{i.policy_cap_amount !== null && <span>{l('policyLimit')}: {money(i.policy_cap_amount)}</span>}{i.limited_by && <span>{t(`installmentLimitedBy.${i.limited_by}`, { defaultValue: i.limited_by })}</span>}</div>
                 {i.reason && <div className="ai-muted">{l('reason')}: {i.reason}</div>}
-                {canManage && active && i.plan_id === active.id && i.status === 'due' && <button type="button" className="ai-link" disabled={busy} onClick={() => openDefer(active, i.due_month.slice(0, 7))}>{l('deferThis')}</button>}
+                {i.recovery_status && <div className="ai-muted" role="note">{l(i.recovery_status === 'posted' ? 'recoveryPosted' : i.recovery_status === 'reserved' ? 'recoveryReserved' : 'recoverySelected')}{i.recovery_amount != null && <>: {money(i.recovery_amount)}</>}{i.recovery_status === 'posted' && <> — {l('frozenMonthNote')}</>}</div>}
+                {canManage && active && i.plan_id === active.id && i.status === 'due' && !i.recovery_status && <button type="button" className="ai-link" disabled={busy} onClick={() => openDefer(active, i.due_month.slice(0, 7))}>{l('deferThis')}</button>}
               </li>;
             })}</ul>
             {installments.some(i => i.agreed_amount === null) && <p className="ai-muted">{l('percentageAgreedLater')}</p>}
@@ -221,7 +236,7 @@ export function AdvanceInstallmentPlans({ advance, capabilities, onUnauthorized,
             {showHistory && history.map(p => <article key={p.id} className="ai-item is-ended"><div className="ai-item-head"><strong>{terms(p)}</strong>{statusChip(p.status)}</div><p className="ai-muted">{l('firstMonth')}: {month(p.first_month)} · {l('endedOn', { date: dateText(p.ended_at) })}</p>{p.end_reason && <p className="ai-muted">{l('reason')}: {p.end_reason}</p>}</article>)}</div>}
         </>}
 
-    {dialog?.kind === 'plan' && form && <Dialog title={dialog.supersedes ? l('rescheduleTitle') : l('newPlanTitle')} size="wide" busy={busy} onClose={close}>
+    {dialog?.kind === 'plan' && form && <Dialog title={dialog.editing ? l('editDraftTitle') : dialog.supersedes ? l('rescheduleTitle') : l('newPlanTitle')} size="wide" busy={busy} onClose={close}>
       {dialog.step === 'edit' ? <form className="ai-form" onSubmit={reviewPlan} noValidate>
         <p className="ai-muted">{advance.label} · {l('outstanding')}: {money(data?.outstanding_amount)}</p>
         <fieldset className="ai-method"><legend>{l('method')}</legend>

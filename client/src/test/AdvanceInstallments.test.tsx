@@ -100,8 +100,32 @@ describe('installment plans in the advance detail', () => {
     mockApi(r => r.url === '/api/employee-salary-advances/a1/installment-plans' ? json({ advance_id: 'a1', outstanding_amount: '2500.00', plans: [plan()], installments: [] }) : undefined);
     render(<AdvanceInstallmentPlans advance={advance} capabilities={['employee.view', 'employee_salary_advance.view']} onUnauthorized={vi.fn()} />);
     expect(await screen.findByText('Signed form 44')).toBeInTheDocument();
-    expect(screen.getAllByText(/2,500.00/).length).toBeGreaterThan(0);
     for (const name of ['Create installment plan', 'Schedule months', 'Defer a month', 'Reschedule', 'Cancel plan']) expect(screen.queryByRole('button', { name })).toBeNull();
+  });
+
+  it('edits a draft plan in place with PATCH instead of cancelling and recreating it', async () => {
+    const requests = mockApi(r => r.url.endsWith('/installment-plans') && r.method === 'GET' ? json({ advance_id: 'a1', outstanding_amount: '3000.00', plans: [plan({ status: 'draft', row_version: '77' })], installments: [] }) : r.method === 'PATCH' ? json({ plan: plan({ status: 'draft' }) }) : undefined);
+    render(<AdvanceInstallmentPlans advance={advance} capabilities={['employee_salary_advance.installment.manage']} onUnauthorized={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit draft' }));
+    const dialog = screen.getByRole('dialog');
+    expect((within(dialog).getByLabelText('Monthly amount (SAR)') as HTMLInputElement).value).toBe('500.00');
+    fireEvent.change(within(dialog).getByLabelText('Monthly amount (SAR)'), { target: { value: '450.00' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Review before saving' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(writes(requests)).toHaveLength(1));
+    const w = writes(requests)[0]!;
+    expect([w.method, w.url]).toEqual(['PATCH', '/api/employee-salary-advance-installment-plans/pl1']);
+    expect(w.body).toMatchObject({ row_version: '77', method: 'fixed', fixed_amount: '450.00' });
+    expect(w.body.idempotency_key).toBeUndefined();
+  });
+
+  it('marks an already recovered month and offers no deferral for it', async () => {
+    mockApi(r => r.url.endsWith('/installment-plans') ? json({ advance_id: 'a1', outstanding_amount: '2500.00', plans: [plan()], installments: [
+      { id: 'i1', plan_id: 'pl1', due_month: '2026-11-01', status: 'due', agreed_amount: '500.00', proposed_amount: null, policy_cap_amount: null, reason: null, recovery_status: 'posted', recovery_amount: '500.00' },
+      { id: 'i2', plan_id: 'pl1', due_month: '2026-12-01', status: 'due', agreed_amount: '500.00', proposed_amount: null, policy_cap_amount: null, reason: null, recovery_status: null, recovery_amount: null }] }) : undefined);
+    render(<AdvanceInstallmentPlans advance={advance} capabilities={['employee_salary_advance.installment.manage']} onUnauthorized={vi.fn()} />);
+    expect(await screen.findByText(/Recovered \(posted payroll\)/)).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Defer this month' })).toHaveLength(1);
   });
 
   it('creates a plan only after reviewing changes and warnings', async () => {

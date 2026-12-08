@@ -125,6 +125,21 @@ advanceInstallmentRouter.get('/employee-salary-advance-installment-plans/:planId
   const pid = id(q.params['planId']); if (!pid) return invalid(res, PLAN_INVALID, 'Invalid plan id');
   const s = plans(res); if (s) res.json(await s.get(company(q), pid));
 }));
+advanceInstallmentRouter.patch('/employee-salary-advance-installment-plans/:planId', ...write, ...planView, requireCapability('employee_salary_advance.installment.manage'), route(async (q, res) => {
+  const b = body(q.body, ['row_version', 'method', 'first_month'], ['fixed_amount', 'percentage', 'agreement_date', 'agreement_reference', 'agreement_document_id']);
+  const pid = id(q.params['planId']), v = rowVersion(b?.['row_version']);
+  if (!b || !pid || !v) return invalid(res, PLAN_INVALID, 'Invalid installment plan');
+  const method = b['method'] === 'fixed' || b['method'] === 'percentage' ? b['method'] : null;
+  const fixedAmount = b['fixed_amount'] == null ? null : positive(b['fixed_amount'], MONEY);
+  const percentage = b['percentage'] == null ? null : positive(b['percentage'], PCT);
+  const opt = <T>(key: string, parse: (v: unknown) => T | null): T | null | false => { const x = b[key]; if (x == null) return null; const p = parse(x); return p === null ? false : p; };
+  const agreementDate = opt('agreement_date', date), agreementReference = opt('agreement_reference', x => text(x, 1, 500)), agreementDocumentId = opt('agreement_document_id', id);
+  const first = month(b['first_month']);
+  if (!method || !first || !(method === 'fixed' ? fixedAmount && b['percentage'] == null : percentage && b['fixed_amount'] == null)
+    || agreementDate === false || agreementReference === false || agreementDocumentId === false) return invalid(res, PLAN_INVALID, 'Invalid installment plan');
+  const s = plans(res); if (!s) return;
+  res.json(await s.updateDraft(company(q), actor(q), pid, v, { method, fixedAmount: method === 'fixed' ? fixedAmount : null, percentage: method === 'percentage' ? percentage : null, firstMonth: first, agreementDate, agreementReference, agreementDocumentId }));
+}));
 advanceInstallmentRouter.post('/employee-salary-advance-installment-plans/:planId/approve', ...write, ...planView, requireCapability('employee_salary_advance.installment.approve'), route(async (q, res) => {
   const b = body(q.body, ['row_version']), pid = id(q.params['planId']), v = rowVersion(b?.['row_version']);
   if (!pid || !v) return invalid(res, PLAN_INVALID, 'Invalid approval request');

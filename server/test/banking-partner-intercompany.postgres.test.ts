@@ -412,4 +412,55 @@ describeDatabase('banking classifications, partner distributions and related par
     // the dividend pair is compared in both directions
     expect(reversed.discrepancies.map((d: { mine_class: string }) => d.mine_class)).toEqual(expect.arrayContaining(['dividends_received', 'dividends_paid']));
   });
+
+  // ------------------------------------------------------------------ regression tests added after PR #645 review
+  it('refuses reciprocal matching and reconciliation between companies with different functional currencies', async () => {
+    const A = await setup('xca'); const B = await setup('xcb');
+    const both = await h.user('xc-both'); await h.member(A.id, both.id, CAPS); await h.member(B.id, both.id, CAPS); await both.client.login();
+    const sw = async (co: Co) => expect((await both.client.req('POST', '/auth/switch-company', { companyId: co.id })).status).toBe(200);
+    await sw(A);
+    const pa = (await both.client.req('POST', '/related-parties', { name: 'B Co', relationship_type: 'subsidiary', linked_company_id: B.id })).json.id;
+    await sw(B);
+    const pb = (await both.client.req('POST', '/related-parties', { name: 'A Co', relationship_type: 'parent', linked_company_id: A.id })).json.id;
+    const mapFor = async (co: Co, party: string) => {
+      for (const [key, acc] of [['loan_receivable', co.a.loanRec], ['loan_payable', co.a.loanPay]] as const) {
+        expect((await both.client.req('PUT', `/related-parties/${party}/account-mappings/${key}`, { account_id: acc })).status).toBe(200);
+      }
+      expect((await both.client.req('PUT', '/related-parties/cash-account-mappings/cash', { account_id: co.a.cashGl })).status).toBe(200);
+    };
+    const mk = async (party: string, type: string) => {
+      const d = (await both.client.req('POST', '/related-parties/transactions', { related_party_id: party, transaction_type: type, transaction_date: '2026-08-01', amount: '1000.00', channel: 'cash', reference: `${type}-x` })).json;
+      expect((await both.client.req('POST', `/related-parties/transactions/${d.id}/post`, {})).status).toBe(200);
+      return d.id as string;
+    };
+    await sw(A); await mapFor(A, pa); const aLoan = await mk(pa, 'loan_given');
+    await sw(B); await mapFor(B, pb); const bLoan = await mk(pb, 'loan_received');
+    const profile = (co: Co, currency: string) => h.q(
+      `INSERT INTO company_accounting_profiles(company_id,version_no,workflow_status,accounting_framework,functional_currency,reporting_currency,first_live_accounting_date,vat_status,tax_treatment,ownership_context,wht_profile,has_non_resident_dealings,effective_from,prepared_by_user_id,approved_by_user_id,approved_at)
+       VALUES($1,1,'approved','IFRS',$3,$3,'2026-01-01','not_registered','zakat_applicable','saudi_gcc_only','not_currently_applicable','no','2025-01-01',$2,$2,NOW())`, [co.id, co.owner.id, currency]);
+    await profile(A, 'SAR'); await profile(B, 'USD');
+    await sw(A);
+    const link = await both.client.req('POST', `/related-parties/transactions/${aLoan}/link`, { counterpart_company_id: B.id, counterpart_transaction_id: bLoan });
+    expect(link.status).toBe(409); expect(link.json.code).toBe('RELATED_PARTY_CROSS_CURRENCY');
+    const recon = await both.client.req('GET', `/related-parties/${pa}/reconciliation?as_of=2026-12-31`);
+    expect(recon.status).toBe(409); expect(recon.json.code).toBe('RELATED_PARTY_CROSS_CURRENCY');
+    expect(await h.count('SELECT COUNT(*)::text n FROM related_party_links WHERE company_id = ANY($1::uuid[])', [[A.id, B.id]])).toBe(0);
+  });
+
+  it('limits a capital reduction to the capital balance of the fiscal year of the transaction date', async () => {
+    const co = await setup('capfy');
+    await mapPartner(co);
+    const fy25 = await h.fiscalYear(co.id, 'FY25', '2025-01-01', '2025-12-31');
+    await h.postedJournal(co.id, fy25, '2025-02-01', co.owner.id, [[co.a.cashGl, '3000.00', '0'], [co.a.capital, '0', '3000.00']]);   // capital exists only in the previous year
+    const reduce = async (reference: string) => {
+      const d = (await co.acct.client.req('POST', '/partners/transactions', { partner_id: co.partner, transaction_type: 'capital_reduction', transaction_date: '2026-05-02', amount: '1000.00', channel: 'cash', reference })).json;
+      return co.acct.client.req('POST', `/partners/transactions/${d.id}/post`, {});
+    };
+    const blocked = await reduce('RES-FY-1');
+    expect(blocked.status).toBe(409); expect(blocked.json.code).toBe('PARTNER_CAPITAL_REDUCTION_EXCEEDS_BALANCE');
+    expect(await net(co.a.capital)).toBe('-3000.00');
+    await h.postedJournal(co.id, co.fy, '2026-01-02', co.owner.id, [[co.a.cashGl, '1500.00', '0'], [co.a.capital, '0', '1500.00']]);   // capital held in the transaction fiscal year
+    expect((await reduce('RES-FY-2')).status).toBe(200);
+    expect(await net(co.a.capital)).toBe('-3500.00');
+  });
 });

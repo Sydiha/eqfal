@@ -82,6 +82,7 @@ export type Installment = {
   id: string; plan_id: string; due_month: string; status: string; wage_base_amount: string | null; agreed_amount: string | null;
   policy_id: string | null; policy_cap_amount: string | null; net_available_amount: string | null; proposed_amount: string | null;
   limited_by: string | null; reason: string | null;
+  recovery_status?: 'selected' | 'reserved' | 'posted' | null; recovery_amount?: string | null;
 };
 
 export type PlansResponse = { advance_id: string; outstanding_amount: string; plans: InstallmentPlan[]; installments: Installment[] };
