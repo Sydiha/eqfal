@@ -14,7 +14,7 @@ type Year = { id: string; name: string; status: string };
 type Account = { id: string; code: string; name: string; is_active?: boolean };
 type Journal = { id: string; accounting_date: string; description: string; reference: string | null; status: string; fiscal_year_id: string; source_type: string | null };
 type LineDraft = { account_id: string; debit: string; credit: string; memo: string };
-type Impact = { affected_year: Year & { start_date: string; end_date: string }; subsequent_years: Year[]; hypothetical: { profit_effect_on_affected_year: string; balance_sheet_net_debit_effect: string };
+type Impact = { posting_blockers?: { code: string }[]; affected_year: Year & { start_date: string; end_date: string }; subsequent_years: Year[]; hypothetical: { profit_effect_on_affected_year: string; balance_sheet_net_debit_effect: string };
   next_year_opening: { fiscal_year_name: string; opening_journal_status: string | null; preserved: boolean } | null; actual_drift: { evaluated: boolean; opening_balance_matches_closed_year?: boolean; package: { exists: boolean; source_drift: boolean } };
   auditor_package: { exists: boolean; finalized: boolean; addenda: { id: string; addendum_no: number }[] } };
 type Addendum = { id: string; addendum_no: number; content_hash: string; issued_at: string };
@@ -213,6 +213,7 @@ function ImpactPanel({ impact }: { impact: Impact }) {
   const { t } = useTranslation();
   const dr = impact.actual_drift;
   return <div>
+    {impact.posting_blockers && impact.posting_blockers.length > 0 && <div role="status"><h5>{t('corrections.postingBlockers')}</h5><ul className="rp-list">{[...new Set(impact.posting_blockers.map((b) => b.code))].map((code) => <li key={code}>{t(`corrections.errors.${code}`)}</li>)}</ul></div>}
     <p>{t('corrections.affectedYear')}: <bdi>{impact.affected_year.name}</bdi> · {t('corrections.subsequentYears')}: {impact.subsequent_years.length ? impact.subsequent_years.map((y) => y.name).join(', ') : t('corrections.none')}</p>
     <h5>{t('corrections.hypothetical')}</h5>
     <p>{t('corrections.profitEffect')}: {num(impact.hypothetical.profit_effect_on_affected_year)} · {t('corrections.balanceEffect')}: {num(impact.hypothetical.balance_sheet_net_debit_effect)}</p>

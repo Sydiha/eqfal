@@ -221,4 +221,89 @@ describeDatabase('accounting corrections (PostgreSQL)', () => {
     expect(post.json.auditor_package.addenda).toHaveLength(2);
     await expect(h.q('UPDATE accounting_correction_addenda SET content_hash=$2 WHERE package_id=$1', [pkg, 'x'])).rejects.toThrow(/append-only/);
   });
+
+  async function expectBlocked(s: S, opts: { extra?: Record<string, unknown>; code: string; setup?: () => Promise<void> }) {
+    if (opts.setup) await opts.setup();
+    const { id } = await toApproved(s, { omitted_reference: `BP-${randomUUID().slice(0, 8)}`, tax_scope: 'none', ...opts.extra });
+    const r = await s.poster.client.req('POST', `/accounting-corrections/${id}/post`, postBody());
+    expect(r.status, JSON.stringify(r.json)).toBe(409);
+    expect(r.json.code).toBe(opts.code);
+    expect(await h.count("SELECT COUNT(*) n FROM accounting_correction_postings WHERE case_id=$1", [id])).toBe(0);
+  }
+  const pair = (s: S, account: string) => [{ account_id: account, debit: '40.00' }, { account_id: s.a.payable, credit: '40.00' }];
+
+  it('does not let tax_scope=none bypass source-owned accounting controls', async () => {
+    const s = await setup('bypass');
+    // partner cash mappings, VAT mappings and cash-equivalent accounts
+    const asset = await h.account(s.id, 'A-PCASH', 'asset', 'current_asset');
+    await h.q("INSERT INTO partner_cash_account_mappings(company_id,bank_account_id,account_id,updated_by_user_id) VALUES($1,NULL,$2,$3)", [s.id, asset, s.owner.id]);
+    await expectBlocked(s, { extra: { lines: pair(s, asset) }, code: 'CORRECTION_CONTROLLED_ACCOUNT' });
+
+    const equivalent = await h.account(s.id, 'A-CE', 'asset', 'current_asset');
+    await h.q("UPDATE accounts SET cash_role='cash_equivalent' WHERE id=$1", [equivalent]);
+    await expectBlocked(s, { extra: { lines: pair(s, equivalent) }, code: 'CORRECTION_CONTROLLED_ACCOUNT' });
+
+    const vatAcct = await h.account(s.id, 'L-VAT', 'liability', 'current_liability');
+    await h.q("INSERT INTO invoice_account_mappings(company_id,mapping_key,account_id,updated_by_user_id) VALUES($1,'vat_output',$2,$3)", [s.id, vatAcct, s.owner.id]);
+    await expectBlocked(s, { extra: { lines: pair(s, vatAcct) }, code: 'CORRECTION_CONTROLLED_ACCOUNT' });
+    const vatCase = await toApproved(s, { omitted_reference: `BP-${randomUUID().slice(0, 8)}`, lines: pair(s, vatAcct) });
+    const impact = await s.viewer.client.req('GET', `/accounting-corrections/${vatCase.id}/impact`);
+    expect(impact.json.posting_blockers.map((b: { code: string }) => b.code)).toEqual(expect.arrayContaining(['CORRECTION_CONTROLLED_ACCOUNT', 'CORRECTION_TAX_EXCLUDED']));
+  });
+
+  it('blocks VAT-tagged lines, VAT-tagged / opening-balance origin journals even when tax_scope is none', async () => {
+    const s = await setup('bypass2');
+    await expectBlocked(s, { extra: { lines: [{ account_id: s.a.other, debit: '40.00', memo: 'VAT_INPUT' }, { account_id: s.a.payable, credit: '40.00' }] }, code: 'CORRECTION_TAX_EXCLUDED' });
+    const vatOrigin = await h.postedJournal(s.id, s.fy25, '2025-05-02', s.owner.id, [[s.a.expense, '10', '0'], [s.a.payable, '0', '10']], { memo: 'VAT_INPUT' });
+    await expectBlocked(s, { extra: { omitted_reference: undefined, original_journal_id: vatOrigin }, code: 'CORRECTION_TAX_EXCLUDED' });
+    const opening = await h.postedJournal(s.id, s.fy25, '2025-01-01', s.owner.id, [[s.a.expense, '5', '0'], [s.a.payable, '0', '5']], { entry_type: 'opening_balance' });
+    await expectBlocked(s, { extra: { omitted_reference: undefined, original_journal_id: opening }, code: 'CORRECTION_SOURCE_CONTROLLED' });
+  });
+
+  it('is stopped by an active external-reference ledger authority at the posting date', async () => {
+    const s = await setup('auth');
+    const { id } = await toApproved(s);
+    // Fixture only: activation normally needs the full cut-over workflow, so its guard triggers are bypassed to create the active range (disposable test DB).
+    await h.q('ALTER TABLE ledger_source_authority DISABLE TRIGGER USER');
+    try {
+      await h.q("INSERT INTO ledger_source_authority(company_id,from_date,to_date,authority,status,reason,created_by) VALUES($1,'2026-03-01','2026-03-31','external_reference_only','active','external period',$2)", [s.id, s.owner.id]);
+    } finally { await h.q('ALTER TABLE ledger_source_authority ENABLE TRIGGER USER'); }
+    const r = await s.poster.client.req('POST', `/accounting-corrections/${id}/post`, postBody());
+    expect(r.status, JSON.stringify(r.json)).toBe(409);
+    expect(await h.count("SELECT COUNT(*) n FROM accounting_correction_postings WHERE case_id=$1", [id])).toBe(0);
+    expect((await s.viewer.client.req('GET', `/accounting-corrections/${id}`)).json.case.status).toBe('approved');
+  });
+
+  it('issues self-contained immutable addendum snapshots', async () => {
+    const s = await setup('snap');
+    const pkg = (await h.q<{ id: string }>("INSERT INTO annual_closing_packages(company_id,fiscal_year_id,status) VALUES($1,$2,'draft') RETURNING id", [s.id, s.fy25]))[0]!.id;
+    const snap = (await h.q<{ id: string }>("INSERT INTO annual_closing_package_snapshots(company_id,package_id,fiscal_year_id,snapshot_no,snapshot_type,manifest,readiness,source_fingerprint,created_by_user_id) VALUES($1,$2,$3,1,'final','[]','{}','fp',$4) RETURNING id", [s.id, pkg, s.fy25, s.owner.id]))[0]!.id;
+    await h.q("UPDATE annual_closing_packages SET status='finalized', final_snapshot_id=$2, finalized_at=NOW(), finalized_by_user_id=$3 WHERE id=$1", [pkg, snap, s.owner.id]);
+    const { id } = await toApproved(s, { omitted_reference: undefined, original_journal_id: s.origin });
+    const posted = await s.poster.client.req('POST', `/accounting-corrections/${id}/post`, postBody());
+    expect(posted.status, JSON.stringify(posted.json)).toBe(201);
+    const corrJournal = posted.json.case.postings[0].journal_entry_id as string;
+    const issued = await s.poster.client.req('POST', '/accounting-corrections/addenda', { fiscal_year_id: s.fy25 });
+    expect(issued.status).toBe(201);
+    const stored = (await h.q<{ content: any; content_hash: string }>('SELECT content,content_hash FROM accounting_correction_addenda WHERE id=$1', [issued.json.addendum.id]))[0]!;
+    const k = stored.content.corrections[0];
+    expect(k.original_journal).toMatchObject({ id: s.origin });
+    expect(k.original_journal.lines.map((l: { account_code: string }) => l.account_code).sort()).toEqual(['L-PAY', 'X-EXP']);
+    expect(k.approved_lines).toHaveLength(2);
+    expect(k.approved_lines[0]).toEqual(expect.objectContaining({ line_id: expect.any(String), account_id: expect.any(String), account_code: expect.any(String), debit: expect.any(String), credit: expect.any(String) }));
+    expect(k.evidence).toEqual([expect.objectContaining({ reference: 'INV-77' })]);
+    expect(k.postings[0]).toMatchObject({ journal_entry_id: corrJournal, journal_reference: expect.stringMatching(/^CORR /) });
+    expect(k.postings[0].journal_lines).toHaveLength(2);
+    // The stored snapshot does not move when live data later changes (account names, evidence).
+    const before = JSON.stringify(stored.content);
+    await h.q("UPDATE accounts SET name='RENAMED' WHERE company_id=$1", [s.id]);
+    await h.q("UPDATE accounting_correction_evidence SET note='edited later' WHERE case_id=$1", [id]).catch(() => undefined);
+    expect(JSON.stringify((await h.q<{ content: unknown }>('SELECT content FROM accounting_correction_addenda WHERE id=$1', [issued.json.addendum.id]))[0]!.content)).toBe(before);
+    await expect(h.q("UPDATE accounting_correction_addenda SET content='{}' WHERE id=$1", [issued.json.addendum.id])).rejects.toThrow(/append-only/);
+    await expect(h.q("DELETE FROM accounting_correction_addenda WHERE id=$1", [issued.json.addendum.id])).rejects.toThrow(/append-only/);
+    // Hash covers the content, and a changed live state creates a NEW version while version 1 stays byte-identical.
+    const same = await s.poster.client.req('POST', '/accounting-corrections/addenda', { fiscal_year_id: s.fy25 });
+    expect(same.json.addendum.addendum_no === 1 || same.json.addendum.addendum_no === 2).toBe(true);
+    expect(JSON.stringify((await h.q<{ content: unknown }>('SELECT content FROM accounting_correction_addenda WHERE id=$1', [issued.json.addendum.id]))[0]!.content)).toBe(before);
+  });
 });

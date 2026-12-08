@@ -68,6 +68,7 @@ const c = (i: 0 | 1) => ({
   post: ['Post', 'ترحيل'][i], approved: ['Approved amount', 'المبلغ المعتمد'][i], remaining: ['Remaining', 'المتبقي'][i], postAmount: ['Amount to post now', 'المبلغ المراد ترحيله الآن'][i],
   postings: ['Posted journals', 'القيود المرحّلة'][i], noPostings: ['Nothing posted yet.', 'لم يُرحَّل شيء بعد.'][i], posted: ['Posted', 'مرحّل'][i], replayed: ['This request was already processed; nothing was posted twice.', 'سبق تنفيذ هذا الطلب ولم يُرحَّل شيء مرتين.'][i],
   history: ['History', 'السجل'][i], events: { create: ['Created', 'إنشاء'][i], update: ['Edited', 'تعديل'][i], evidence_add: ['Evidence added', 'إضافة دليل'][i], assess: ['Assessed', 'تقييم'][i], approve: ['Approved', 'اعتماد'][i], reject: ['Rejected', 'رفض'][i], cancel: ['Cancelled', 'إلغاء'][i], post: ['Posted', 'ترحيل'][i] },
+  postingBlockers: ['Why this case cannot be posted here', 'سبب تعذّر ترحيل هذه الحالة من هنا'][i],
   impact: ['Impact and dependencies', 'الأثر والاعتمادات'][i], impactLoad: ['Show impact', 'عرض الأثر'][i],
   hypothetical: ['Hypothetical effect (assessment aid only, never applied to the closed year)', 'الأثر الافتراضي (للتقييم فقط، لا يُطبَّق على السنة المقفلة)'][i],
   profitEffect: ['Effect on the affected year’s result', 'الأثر على نتيجة السنة المتأثرة'][i], balanceEffect: ['Net debit effect on balance-sheet accounts', 'صافي الأثر المدين على حسابات الميزانية'][i],

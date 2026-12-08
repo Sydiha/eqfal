@@ -37,7 +37,7 @@ const CASE_COLS = `id,company_id,title,description,affected_fiscal_year_id,origi
 
 /** Accounts owned by a subledger / reconciliation / tax workflow: a correction may not post to them (it would bypass those controls). */
 const CONTROLLED_ACCOUNTS_SQL = `
-  SELECT account_id, 'invoice_mapping' reason FROM invoice_account_mappings WHERE company_id=$1
+  SELECT account_id, CASE WHEN mapping_key LIKE 'vat%' THEN 'vat_mapping' ELSE 'invoice_mapping' END reason FROM invoice_account_mappings WHERE company_id=$1
   UNION ALL SELECT account_id, 'partner_mapping' FROM partner_account_mappings WHERE company_id=$1
   UNION ALL SELECT account_id, 'partner_cash_mapping' FROM partner_cash_account_mappings WHERE company_id=$1
   UNION ALL SELECT account_id, 'custody_mapping' FROM custody_account_mappings WHERE company_id=$1
@@ -45,7 +45,16 @@ const CONTROLLED_ACCOUNTS_SQL = `
   UNION ALL SELECT account_id, 'salary_advance_mapping' FROM employee_salary_advance_account_mappings WHERE company_id=$1
   UNION ALL SELECT account_id, 'related_party_mapping' FROM related_party_account_mappings WHERE company_id=$1
   UNION ALL SELECT account_id, 'bank_ledger_link' FROM bank_account_ledger_links WHERE company_id=$1
-  UNION ALL SELECT id, 'cash_account' FROM accounts WHERE company_id=$1 AND cash_role='cash'`;
+  UNION ALL SELECT bank_ledger_account_id, 'bank_claim_evidence' FROM bank_transaction_journal_evidence WHERE company_id=$1
+  UNION ALL SELECT bank_ledger_account_id, 'bank_journal_review' FROM manual_bank_journal_uncertainty_reviews WHERE company_id=$1
+  UNION ALL SELECT a, 'fixed_asset_category' FROM asset_categories c, LATERAL (VALUES (asset_account_id),(accumulated_depreciation_account_id),(depreciation_expense_account_id)) v(a) WHERE c.company_id=$1 AND a IS NOT NULL
+  UNION ALL SELECT a, 'fixed_asset_policy' FROM asset_category_depreciation_policies c, LATERAL (VALUES (asset_account_id),(accumulated_depreciation_account_id),(depreciation_expense_account_id)) v(a) WHERE c.company_id=$1 AND a IS NOT NULL
+  UNION ALL SELECT a, 'periodic_adjustment' FROM periodic_adjustments c, LATERAL (VALUES (balance_account_id),(pnl_account_id)) v(a) WHERE c.company_id=$1 AND a IS NOT NULL
+  UNION ALL SELECT payable_account_id, 'personal_payer' FROM personal_payers WHERE company_id=$1
+  UNION ALL SELECT a, 'employee_bonus' FROM employee_bonus_recognitions c, LATERAL (VALUES (expense_account_id),(liability_account_id)) v(a) WHERE c.company_id=$1 AND a IS NOT NULL
+  UNION ALL SELECT account_id, 'zakat_classification' FROM zakat_account_classifications WHERE company_id=$1
+  UNION ALL SELECT id, 'cash_account' FROM accounts WHERE company_id=$1 AND cash_role<>'non_cash'`;
+const VAT_MEMOS = ['VAT_INPUT', 'VAT_OUTPUT'];
 
 export class CorrectionService {
   private readonly audit = new AuditLogRepository();
@@ -187,6 +196,37 @@ export class CorrectionService {
     });
   }
 
+  /**
+   * Every reason this case cannot be posted through the correction workflow, derived from the ledger itself. The user-supplied tax_scope is only ONE input:
+   * source-owned journals, VAT-tagged lines, and accounts owned by subledger/bank/VAT/Zakat/asset/payroll workflows block regardless of tax_scope='none'.
+   */
+  private async postingBlockers(c: Pick<PoolClient, 'query'>, companyId: string, row: CaseRow, lines: Array<{ account_id: string; memo: string | null }>) {
+    const out: Array<{ code: string; message: string }> = [];
+    if (row.tax_scope !== 'none') out.push({ code: 'CORRECTION_TAX_EXCLUDED', message: 'Tax, VAT and Zakat corrections cannot be posted through this workflow' });
+    if (lines.some((l) => l.memo && VAT_MEMOS.includes(l.memo.trim().toUpperCase()))) out.push({ code: 'CORRECTION_TAX_EXCLUDED', message: 'VAT-tagged lines feed VAT reporting and cannot be posted through this workflow' });
+    if (row.origin_journal_id) {
+      const o = (await c.query<{ source_type: string | null; entry_type: string; vat: boolean; bank: boolean; dep: boolean }>(
+        `SELECT j.source_type, j.entry_type,
+                EXISTS(SELECT 1 FROM journal_lines l WHERE l.journal_entry_id=j.id AND l.company_id=j.company_id AND l.memo IN ('VAT_INPUT','VAT_OUTPUT')) vat,
+                (EXISTS(SELECT 1 FROM journal_lines l WHERE l.journal_entry_id=j.id AND l.company_id=j.company_id AND l.bank_transaction_id IS NOT NULL)
+                 OR EXISTS(SELECT 1 FROM bank_transaction_journal_evidence e WHERE e.company_id=j.company_id AND e.journal_entry_id=j.id)) bank,
+                (EXISTS(SELECT 1 FROM asset_depreciation_entries d WHERE d.company_id=j.company_id AND d.journal_entry_id=j.id)
+                 OR EXISTS(SELECT 1 FROM opening_balance_reviews r WHERE r.company_id=j.company_id AND r.journal_entry_id=j.id)
+                 OR EXISTS(SELECT 1 FROM periodic_adjustment_schedule p WHERE p.company_id=j.company_id AND p.journal_entry_id=j.id)
+                 OR EXISTS(SELECT 1 FROM employee_bonus_balance_entries b WHERE b.company_id=j.company_id AND b.journal_id=j.id)) dep
+         FROM journal_entries j WHERE j.id=$1 AND j.company_id=$2`, [row.origin_journal_id, companyId])).rows[0];
+      if (o?.vat) out.push({ code: 'CORRECTION_TAX_EXCLUDED', message: 'The original journal carries VAT recognition lines; correct it through the VAT workflow' });
+      if (o && (o.source_type || o.entry_type !== 'standard' || o.bank || o.dep)) out.push({ code: 'CORRECTION_SOURCE_CONTROLLED', message: 'The original journal is owned by a source, opening-balance, bank or schedule workflow; correct it there' });
+    }
+    const ids = [...new Set(lines.map((l) => l.account_id))];
+    if (ids.length) {
+      const hit = (await c.query<{ reason: string }>(`SELECT DISTINCT reason FROM (${CONTROLLED_ACCOUNTS_SQL}) x WHERE account_id=ANY($2::uuid[])`, [companyId, ids])).rows;
+      if (hit.length) out.push({ code: 'CORRECTION_CONTROLLED_ACCOUNT', message: `A line uses an account owned by another workflow (${hit.map((x) => x.reason).join(', ')}); use that workflow instead` });
+      if (hit.some((x) => ['vat_mapping', 'zakat_classification'].includes(x.reason))) out.push({ code: 'CORRECTION_TAX_EXCLUDED', message: 'A line uses a VAT or Zakat account; tax effects cannot be posted through this workflow' });
+    }
+    return out;
+  }
+
   /** Posts the approved (remaining) lines, or a balanced subset of them, as a NEW journal in an open period. Idempotent per (case, key). */
   async post(companyId: string, actor: string, id: string, input: { key: string; date: string; amounts: Array<{ lineId: string; amount: string }> | null }) {
     return this.tx(async (c) => {
@@ -198,12 +238,7 @@ export class CorrectionService {
         return { case: await this.get(companyId, id, c), replayed: true };
       }
       if (row.status !== 'approved') throw conflict('CORRECTION_NOT_APPROVED', 'Only an approved case can be posted');
-      if (row.tax_scope !== 'none') throw conflict('CORRECTION_TAX_EXCLUDED', 'Tax, VAT and Zakat corrections cannot be posted through this workflow');
       if (row.treatment !== 'current_period_adjustment') throw conflict('CORRECTION_RESTATEMENT_POLICY_PENDING', 'This treatment cannot be posted until the restatement policy is approved');
-      if (row.origin_journal_id) {
-        const o = (await c.query<{ source_type: string | null }>('SELECT source_type FROM journal_entries WHERE id=$1 AND company_id=$2', [row.origin_journal_id, companyId])).rows[0];
-        if (o?.source_type) throw conflict('CORRECTION_SOURCE_CONTROLLED', 'The original journal was generated by a source workflow; correct it through that workflow (document, settlement, bank or payroll)');
-      }
       // The error year row is read FOR SHARE and the posting year must be a different, open year that starts after the error year ends.
       const errYear = (await c.query<{ end_date: string; status: string }>('SELECT end_date::text,status FROM fiscal_years WHERE id=$1 AND company_id=$2 FOR SHARE', [row.affected_fiscal_year_id, companyId])).rows[0]!;
       const years = (await c.query<{ id: string; status: string }>('SELECT id,status FROM fiscal_years WHERE company_id=$1 AND $2::date BETWEEN start_date AND end_date', [companyId, input.date])).rows;
@@ -232,8 +267,8 @@ export class CorrectionService {
         chosen.push({ line, amount: amt });
       }
       if (d !== k) throw conflict('CORRECTION_UNBALANCED', 'The selected amounts must balance');
-      const controlled = (await c.query<{ account_id: string; reason: string }>(`SELECT DISTINCT account_id, reason FROM (${CONTROLLED_ACCOUNTS_SQL}) x WHERE account_id=ANY($2::uuid[])`, [companyId, chosen.map((x) => x.line.account_id)])).rows;
-      if (controlled.length) throw conflict('CORRECTION_CONTROLLED_ACCOUNT', `A line uses an account owned by another workflow (${[...new Set(controlled.map((x) => x.reason))].join(', ')}); use that workflow instead`);
+      const blockers = await this.postingBlockers(c, companyId, row, chosen.map((x) => ({ account_id: x.line.account_id, memo: x.line.memo })));
+      if (blockers.length) throw conflict(blockers[0]!.code, blockers[0]!.message);
 
       const postingId = randomUUID();
       const journal = (await c.query<{ id: string }>(
@@ -312,18 +347,50 @@ export class CorrectionService {
         drift = { evaluated: true, opening_balance_matches_closed_year: mismatches.length === 0 && !expected.unbalanced, mismatches };
       }
     }
+    const posting_blockers = await this.postingBlockers(this.db, companyId, row, data.lines.map((l) => ({ account_id: l.account_id, memo: l.memo })));
     const pkg = await new AnnualPackageService(this.db).get(companyId, err.id);
     const addenda = (await this.db.query('SELECT id,addendum_no,content_hash,issued_at FROM accounting_correction_addenda WHERE company_id=$1 AND fiscal_year_id=$2 ORDER BY addendum_no', [companyId, err.id])).rows;
     const postedYears = data.postings.length
       ? (await this.db.query<{ fiscal_year_id: string }>('SELECT DISTINCT j.fiscal_year_id FROM journal_entries j WHERE j.company_id=$1 AND j.id=ANY($2::uuid[])', [companyId, data.postings.map((p) => p.journal_entry_id)])).rows.map((r) => r.fiscal_year_id)
       : [];
     return {
-      affected_year: err, subsequent_years: subsequent, posting_year_ids: postedYears,
+      posting_blockers, affected_year: err, subsequent_years: subsequent, posting_year_ids: postedYears,
       hypothetical: { applied_to_affected_year: false, note: 'Assessment aid only: the closed year and its statements are never changed', profit_effect_on_affected_year: money(pnl), balance_sheet_net_debit_effect: money(bs), accounts: perAccount },
       next_year_opening: nextOpening,
       actual_drift: { ...drift, package: { exists: Boolean(pkg.package), status: pkg.package?.status ?? null, source_drift: pkg.drift } },
       auditor_package: { exists: Boolean(pkg.package), status: pkg.package?.status ?? null, finalized: pkg.package ? ['finalized', 'handed_off', 'reviewed', 'approved'].includes(pkg.package.status) : false, addenda },
     };
+  }
+
+  /** Self-contained, immutable snapshot of every approved/posted correction of a year: it never needs the live tables to be read again. */
+  private async snapshotCases(c: PoolClient, companyId: string, fiscalYearId: string) {
+    const journalLines = async (journalId: string) => (await c.query(
+      `SELECT l.sequence,l.account_id,a.code account_code,a.name account_name,l.debit::text,l.credit::text,l.memo
+       FROM journal_lines l JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id WHERE l.journal_entry_id=$1 AND l.company_id=$2 ORDER BY l.sequence`, [journalId, companyId])).rows;
+    const cases = (await c.query(
+      `SELECT k.id,k.title,k.description,k.classification,k.materiality,k.treatment,k.status,k.tax_scope,k.origin_kind,k.origin_journal_id,k.omitted_reference,k.assessment_basis,
+              k.assessed_by,k.assessed_at,k.approved_by,k.approved_at,k.approval_note,k.version
+       FROM accounting_correction_cases k WHERE k.company_id=$1 AND k.affected_fiscal_year_id=$2 AND k.status IN ('approved','fully_posted') ORDER BY k.created_at,k.id`, [companyId, fiscalYearId])).rows;
+    const out = [];
+    for (const k of cases) {
+      const lines = (await c.query(
+        `SELECT l.id line_id,l.sequence,l.account_id,a.code account_code,a.name account_name,l.debit::text,l.credit::text,l.memo
+         FROM accounting_correction_lines l JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id WHERE l.case_id=$1 AND l.company_id=$2 ORDER BY l.sequence`, [k.id, companyId])).rows;
+      const evidence = (await c.query('SELECT id,document_id,reference,note,created_by,created_at FROM accounting_correction_evidence WHERE case_id=$1 AND company_id=$2 ORDER BY created_at,id', [k.id, companyId])).rows;
+      let origin: unknown = null;
+      if (k.origin_journal_id) {
+        const j = (await c.query('SELECT id,accounting_date::text,reference,description FROM journal_entries WHERE id=$1 AND company_id=$2', [k.origin_journal_id, companyId])).rows[0];
+        origin = { ...j, lines: await journalLines(k.origin_journal_id) };
+      }
+      const postings = [];
+      for (const p of (await c.query('SELECT id,journal_entry_id,posting_date::text,posted_by,posted_at FROM accounting_correction_postings WHERE case_id=$1 AND company_id=$2 ORDER BY posted_at,id', [k.id, companyId])).rows) {
+        const j = (await c.query('SELECT reference,description FROM journal_entries WHERE id=$1 AND company_id=$2', [p.journal_entry_id, companyId])).rows[0];
+        const amounts = (await c.query('SELECT line_id,amount::text FROM accounting_correction_posting_lines WHERE posting_id=$1 AND company_id=$2 ORDER BY line_id', [p.id, companyId])).rows;
+        postings.push({ ...p, journal_reference: j?.reference ?? null, journal_description: j?.description ?? null, amounts, journal_lines: await journalLines(p.journal_entry_id) });
+      }
+      out.push({ ...k, original_journal: origin, approved_lines: lines, evidence, postings });
+    }
+    return out;
   }
 
   /** Versioned addendum listing every approved/posted correction of a year, linked to the finalized package, which stays untouched. Idempotent for identical content. */
@@ -332,13 +399,7 @@ export class CorrectionService {
       const pkg = (await c.query<{ id: string; status: string }>('SELECT id,status FROM annual_closing_packages WHERE company_id=$1 AND fiscal_year_id=$2 FOR UPDATE', [companyId, fiscalYearId])).rows[0];
       if (!pkg) throw conflict('CORRECTION_PACKAGE_NOT_FOUND', 'The fiscal year has no annual closing package');
       if (!['finalized', 'handed_off', 'reviewed', 'approved'].includes(pkg.status)) throw conflict('CORRECTION_PACKAGE_NOT_FINALIZED', 'An addendum can only be issued for a finalized package');
-      const cases = (await c.query(
-        `SELECT k.id,k.title,k.classification,k.materiality,k.treatment,k.status,k.origin_kind,k.origin_journal_id,k.omitted_reference,k.assessment_basis,k.approved_at,
-                COALESCE((SELECT json_agg(json_build_object('journal_entry_id',p.journal_entry_id,'posting_date',p.posting_date,
-                    'amount',(SELECT SUM(pl.amount) FROM accounting_correction_posting_lines pl JOIN accounting_correction_lines l ON l.id=pl.line_id WHERE pl.posting_id=p.id AND l.debit>0)) ORDER BY p.posted_at)
-                  FROM accounting_correction_postings p WHERE p.case_id=k.id),'[]'::json) postings,
-                (SELECT COUNT(*) FROM accounting_correction_evidence e WHERE e.case_id=k.id)::int evidence_count
-         FROM accounting_correction_cases k WHERE k.company_id=$1 AND k.affected_fiscal_year_id=$2 AND k.status IN ('approved','fully_posted') ORDER BY k.created_at,k.id`, [companyId, fiscalYearId])).rows;
+      const cases = await this.snapshotCases(c, companyId, fiscalYearId);
       if (!cases.length) throw conflict('CORRECTION_NOTHING_FOR_ADDENDUM', 'No approved correction exists for this fiscal year');
       const snap = (await c.query<{ source_fingerprint: string }>("SELECT source_fingerprint FROM annual_closing_package_snapshots WHERE package_id=$1 AND snapshot_type='final'", [pkg.id])).rows[0];
       const content = { fiscal_year_id: fiscalYearId, package_id: pkg.id, package_final_fingerprint: snap?.source_fingerprint ?? null, corrections: cases };
