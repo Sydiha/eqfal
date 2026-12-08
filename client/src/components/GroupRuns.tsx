@@ -4,6 +4,7 @@ import { Dialog } from './Dialog';
 import { StatusBadge, WorkspaceState } from './SharedUI';
 import { Detail, GroupApiError, GroupAccount, groupApi, jsonInit } from './groupApi';
 import { ReasonDialog, useGroupError } from './GroupAccounting';
+import { GroupRunExtras } from './GroupRunExtras';
 
 type Blocker = { code: string; company_name?: string; account_code?: string; detail?: string };
 type RunRow = { id: string; period_start: string; period_end: string; run_no: number; status: string; version: number; source_fingerprint: string; draft_adjustments: number };
@@ -19,7 +20,7 @@ type Report = {
   income_statement: { sections: Section[]; gross_profit: Col; net_profit: Col };
 };
 type Journal = { id: string; journal_no: number; category: string; description: string; reason: string; evidence_reference: string; status: string; version: number; lines: Array<{ group_account_id: string; debit: string; credit: string }> };
-const ADJ_CATS = ['intercompany_balance', 'intercompany_revenue_expense', 'intercompany_dividend', 'intercompany_loan', 'unrealized_profit', 'reclassification', 'other'];
+const ADJ_CATS = ['intercompany_balance', 'intercompany_revenue_expense', 'intercompany_dividend', 'intercompany_loan', 'unrealized_profit', 'reclassification', 'investment_elimination', 'acquisition_adjustment', 'goodwill', 'non_controlling_interest', 'other'];
 const num = (v: string) => <span className="ga-num" dir="ltr">{v}</span>;
 
 export function GroupRuns({ detail, has, onUnauthorized }: { detail: Detail; has: (c: string) => boolean; onUnauthorized: () => void }) {
@@ -110,6 +111,8 @@ function RunView({ groupId, runId, has, onBack, onUnauthorized }: { groupId: str
           <td data-label={t('groupAccounting.actions')}>{draft && j.status === 'draft' && <>{has('group.adjustment.approve') && <button type="button" onClick={() => void act(() => groupApi(`${base}/adjustments/${j.id}/approve`, jsonInit('POST', { version: j.version }), onUnauthorized))}>{t('groupAccounting.approve')}</button>}
             {has('group.adjustment.create') && <button type="button" onClick={() => setCancelOf(j)}>{t('groupAccounting.cancel')}</button>}</>}</td></tr>)}
       </tbody></table></div>}</div>
+
+    <GroupRunExtras groupId={groupId} runId={runId} runStatus={runMeta?.status ?? rep.run.status} has={has} accounts={gAccounts.filter((a) => accounts.includes(a.id))} onChanged={() => void load()} onUnauthorized={onUnauthorized} />
 
     {dlg === 'adjust' && <AdjustmentDialog accounts={gAccounts.filter((a) => accounts.includes(a.id))} ar={ar} onClose={() => setDlg(null)} onSave={async (b) => { await groupApi(`${base}/adjustments`, jsonInit('POST', b), onUnauthorized); setDlg(null); await load(); }} />}
     {dlg === 'approve' && <ReasonDialog title={t('groupAccounting.approveRun')} onClose={() => setDlg(null)} onSave={async (note) => { await groupApi(`${base}/approve`, jsonInit('POST', { version: runMeta!.version, note }), onUnauthorized); setDlg(null); await load(); }} />}

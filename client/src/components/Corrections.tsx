@@ -5,6 +5,7 @@ import { StatusBadge, WorkspaceState } from './SharedUI';
 import './PartnerTransactions.css';
 import './RelatedParties.css';
 import './Corrections.css';
+import { ComparativeTab, RestatementsTab } from './CorrectionRestatements';
 
 type Case = { id: string; title: string; description: string; affected_fiscal_year_id: string; origin_kind: 'journal' | 'omitted'; origin_journal_id: string | null; omitted_reference: string | null; tax_scope: string;
   classification: string | null; materiality: string | null; assessment_basis: string | null; treatment: string | null; planned_posting_date: string | null; status: string; version: number; created_at: string };
@@ -43,7 +44,7 @@ export function Corrections(props: { capabilities: string[]; onUnauthorized: () 
 function CorrectionsView({ capabilities, onUnauthorized }: { capabilities: string[]; onUnauthorized: () => void }) {
   const { t, i18n } = useTranslation();
   const has = (c: string) => capabilities.includes(c);
-  const [tab, setTab] = useState<'cases' | 'addenda'>('cases');
+  const [tab, setTab] = useState<'cases' | 'addenda' | 'restatements' | 'comparative'>('cases');
   const [cases, setCases] = useState<Case[]>([]); const [years, setYears] = useState<Year[]>([]);
   const [loading, setLoading] = useState(true); const [problem, setProblem] = useState<string | null>(null);
   const [creating, setCreating] = useState(false); const [openId, setOpenId] = useState<string | null>(null);
@@ -64,7 +65,7 @@ function CorrectionsView({ capabilities, onUnauthorized }: { capabilities: strin
     <h2 id="cor-title">{t('corrections.title')}</h2>
     <p className="pt-muted">{t('corrections.description')}</p>
     {problem && <WorkspaceState tone="error">{problem}</WorkspaceState>}
-    <div className="rp-tabs" role="tablist">{(['cases', 'addenda'] as const).map((k) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'is-active' : ''} onClick={() => setTab(k)}>{t(`corrections.tabs.${k}`)}</button>)}</div>
+    <div className="rp-tabs" role="tablist">{(['cases', 'addenda', ...(has('restatement.view') ? ['restatements', 'comparative'] : [])] as Array<'cases' | 'addenda' | 'restatements' | 'comparative'>).map((k) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'is-active' : ''} onClick={() => setTab(k)}>{t(`corrections.tabs.${k}`)}</button>)}</div>
     {loading ? <WorkspaceState>{t('corrections.loading')}</WorkspaceState> : tab === 'cases' ? <div>
       {has('correction.create') && <div className="pt-actions"><button type="button" className="pt-primary" onClick={() => setCreating(true)}>{t('corrections.newCase')}</button></div>}
       {cases.length === 0 ? <WorkspaceState>{t('corrections.empty')}</WorkspaceState> : <div className="ptx-table-wrap"><table className="ptx-table"><thead><tr>
@@ -74,7 +75,8 @@ function CorrectionsView({ capabilities, onUnauthorized }: { capabilities: strin
           <td data-label={t('corrections.status')}><StatusBadge status={c.status === 'fully_posted' || c.status === 'approved' ? 'open' : c.status === 'draft' || c.status === 'assessed' ? 'draft' : 'closed'}>{t(`corrections.statuses.${c.status}`)}</StatusBadge></td>
           <td data-label={t('corrections.actions')} className="ptx-actions-cell"><button type="button" onClick={() => setOpenId(c.id)}>{t('corrections.open')}</button></td></tr>)}
       </tbody></table></div>}
-    </div> : <AddendaTab years={years.filter((y) => y.status === 'closed')} canIssue={has('correction.addendum')} onUnauthorized={onUnauthorized} err={err} />}
+    </div> : tab === 'restatements' ? <RestatementsTab has={has} years={years} cases={cases} onUnauthorized={onUnauthorized} />
+    : tab === 'comparative' ? <ComparativeTab years={years} onUnauthorized={onUnauthorized} /> : <AddendaTab years={years.filter((y) => y.status === 'closed')} canIssue={has('correction.addendum')} onUnauthorized={onUnauthorized} err={err} />}
     {creating && <CreateDialog years={years} onClose={() => setCreating(false)} onUnauthorized={onUnauthorized} err={err} onDone={async (id) => { setCreating(false); await load(); setOpenId(id); }} />}
     {openId && <CaseDialog id={openId} has={has} onClose={() => { setOpenId(null); void load(); }} onUnauthorized={onUnauthorized} err={err} />}
   </section>;

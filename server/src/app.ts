@@ -15,6 +15,7 @@ import { partnerTransactionRouter } from './modules/partners/partner-transaction
 import { relatedPartyRouter } from './modules/related-parties/related-party.router';
 import { groupRouter } from './modules/group-accounting/group.router';
 import { correctionRouter } from './modules/accounting-corrections/correction.router';
+import { restatementRouter } from './modules/restatements/restatement.router';
 import { bankClassificationRouter } from './modules/banking/bank-classification';
 import { personalPaymentRouter } from './modules/personal-payments/personal-payment.router';
 import { payrollRouter } from './modules/payroll/payroll.router';
@@ -94,6 +95,7 @@ app.use('/api', partnerTransactionRouter);
 app.use('/api', relatedPartyRouter);
 app.use('/api', groupRouter);
 app.use('/api', correctionRouter);
+app.use('/api', restatementRouter);
 app.use('/api', bankClassificationRouter);
 app.use('/api', personalPaymentRouter);
 app.use('/api', employeeCostRouter);

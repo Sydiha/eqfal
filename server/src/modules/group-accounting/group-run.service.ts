@@ -4,6 +4,8 @@ import { RelatedPartyService } from '../related-parties/related-party.service';
 import { cents, money } from '../accounting/cutover-supplements';
 import { GroupAccess, GroupCapability, gErr, tx } from './group.access';
 import { buildReport, snapshotBalanced } from './group-report';
+import { GroupEliminationService, ELIMINATION_COVERAGE } from './group-elimination.service';
+import { captureCompanyStatements } from './group-statements';
 
 type Runner = Pick<Pool | PoolClient, 'query'>;
 export type Blocker = { code: string; company_id?: string; company_name?: string; account_code?: string; detail?: string };
@@ -142,7 +144,11 @@ export class GroupRunService {
     const pre = await this.readiness(user, groupId, start, end);
     if (!pre.ready) throw gErr(409, 'GROUP_RUN_BLOCKED', 'The group run is blocked', { blockers: pre.blockers });
     const ids = (pre.perimeter as { included: Array<{ company_id: string }> }).included.map((x) => x.company_id);
+    const elim = new GroupEliminationService(this.db);
+    if (await elim.hasIntercompanyParties(this.db, ids)) await this.access.requireCompanyCapability(user, ids, 'related_party.view');
     const intercompany = await this.intercompany(user, ids, end);
+    const preCompanies = (await this.compute(this.db, groupId, start, end)).companies.map((k) => ({ company_id: k.company_id, fiscal_year_id: k.fiscal_year_id }));
+    const statements = await captureCompanyStatements(this.db, preCompanies);
     return tx(this.db, async (c) => {
       await this.access.requireGroupAndAllCompanies(user, groupId, 'group.run.create', c);
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`group:${groupId}`]);
@@ -159,13 +165,16 @@ export class GroupRunService {
         [run.id, k.company_id, k.role, k.ownership_percentage, k.control_assessment ? JSON.stringify(k.control_assessment) : null, k.fiscal_year_id, k.company_name, k.company_name_ar, k.accounting_framework, k.functional_currency, k.journal_count, k.company_fingerprint]);
       for (const b of i.balances) await c.query('INSERT INTO group_run_balances(run_id,company_id,company_account_id,code,name,name_ar,account_type,statement_category,debit,credit,group_account_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
         [run.id, b.company_id, b.company_account_id, b.code, b.name, b.name_ar, b.account_type, b.statement_category, b.debit, b.credit, b.group_account_id]);
-      await this.access.audit(c, groupId, user, 'group.run.captured', 'group_run', run.id, null, { run_no: no, period_start: start, period_end: end, source_fingerprint: i.source_fingerprint, config_fingerprint: i.config_fingerprint, companies: ids });
-      return { id: run.id, run_no: no, status: 'draft', source_fingerprint: i.source_fingerprint };
+      await c.query('INSERT INTO group_run_statements(run_id,per_company,intercompany_period_transactions) VALUES($1,$2,$3)',
+        [run.id, JSON.stringify(statements), await elim.periodTransactionCount(c, ids, start, end)]);
+      const proposals = await elim.generate(c, groupId, run.id, i.companies.map((k) => ({ company_id: k.company_id, group_company_id: k.group_company_id })), start, end);
+      await this.access.audit(c, groupId, user, 'group.run.captured', 'group_run', run.id, null, { run_no: no, period_start: start, period_end: end, source_fingerprint: i.source_fingerprint, config_fingerprint: i.config_fingerprint, companies: ids, elimination_proposals: proposals });
+      return { id: run.id, run_no: no, status: 'draft', source_fingerprint: i.source_fingerprint, elimination_proposals: proposals };
     }, 'REPEATABLE READ');
   }
 
   // ------------------------------------------------------------------ run access: group capability + every company in the snapshot AND the current perimeter
-  private async runAccess(user: string, groupId: string, runId: string, cap: GroupCapability, r: Runner = this.db) {
+  async runAccess(user: string, groupId: string, runId: string, cap: GroupCapability, r: Runner = this.db) {
     await this.access.requireGroup(user, groupId, cap, r);
     const run = (await r.query<{ id: string; status: string; version: number }>('SELECT id,status,version FROM group_runs WHERE id=$1 AND group_id=$2', [runId, groupId])).rows[0];
     if (!run) throw gErr(404, 'GROUP_RUN_NOT_FOUND', 'Run not found');
@@ -182,7 +191,7 @@ export class GroupRunService {
          FROM group_runs WHERE group_id=$1 ORDER BY period_end DESC, run_no DESC`, [groupId])).rows;
   }
 
-  private async load(r: Runner, runId: string) {
+  async load(r: Runner, runId: string) {
     const run = (await r.query('SELECT id,group_id,period_start::text,period_end::text,run_no,status,source_fingerprint,config_fingerprint,perimeter,intercompany,captured_by,captured_at,approved_by,approved_at,approval_note,discard_reason,version FROM group_runs WHERE id=$1', [runId])).rows[0];
     const companies = (await r.query('SELECT company_id,role,ownership_percentage::text,control_assessment,fiscal_year_id,company_name,company_name_ar,accounting_framework,functional_currency,journal_count FROM group_run_companies WHERE run_id=$1 ORDER BY role DESC, company_name, company_id', [runId])).rows;
     const accounts = (await r.query('SELECT group_account_id,code,name_en,name_ar,account_type,statement_category FROM group_run_accounts WHERE run_id=$1 ORDER BY code', [runId])).rows;
@@ -206,7 +215,8 @@ export class GroupRunService {
     return {
       run: { id: d.run.id, period_start: d.run.period_start, period_end: d.run.period_end, run_no: d.run.run_no, status: d.run.status, source_fingerprint: d.run.source_fingerprint, approved_at: d.run.approved_at },
       pending_adjustments: d.journals.filter((j) => j.status === 'draft').length,
-      perimeter: d.run.perimeter, intercompany: d.run.intercompany, ...report,
+      perimeter: d.run.perimeter, intercompany: d.run.intercompany, intercompany_coverage: ELIMINATION_COVERAGE,
+      eliminations: (await new GroupEliminationService(this.db).list(user, groupId, runId)).summary, ...report,
     };
   }
 
@@ -267,6 +277,8 @@ export class GroupRunService {
       if (pre.status !== 'draft' || run.status !== 'draft' || run.version !== version) throw gErr(409, 'GROUP_VERSION_CONFLICT', 'Only the current draft run can be approved');
       const pending = Number((await c.query<{ n: string }>("SELECT COUNT(*)::text n FROM group_adjustment_journals WHERE run_id=$1 AND status='draft'", [runId])).rows[0]!.n);
       if (pending > 0) throw gErr(409, 'GROUP_RUN_PENDING_ADJUSTMENTS', 'Approve or cancel every draft adjustment first', { pending });
+      const openElim = Number((await c.query<{ n: string }>("SELECT COUNT(*)::text n FROM group_elimination_proposals WHERE run_id=$1 AND status IN ('proposed','unresolved')", [runId])).rows[0]!.n);
+      if (openElim > 0) throw gErr(409, 'GROUP_RUN_ELIMINATIONS_PENDING', 'Apply or dismiss (with a documented reason) every intercompany elimination proposal first', { open: openElim });
       const live = await this.compute(c, groupId, run.period_start, run.period_end);
       if (live.blockers.length) throw gErr(409, 'GROUP_RUN_INPUTS_INCOMPLETE', 'Required inputs are no longer complete', { blockers: live.blockers });
       if (live.source_fingerprint !== run.source_fingerprint) throw gErr(409, 'GROUP_RUN_SOURCE_DRIFT', 'Company ledgers changed after the run was captured; capture a new run');

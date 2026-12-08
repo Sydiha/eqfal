@@ -11,7 +11,7 @@ import './RelatedParties.css';
 import './GroupAccounting.css';
 
 type Mine = { id: string; name: string; name_ar: string | null; status: string; capabilities: string[] };
-const CAPS = ['group.view', 'group.manage', 'group.ownership.manage', 'group.assessment.approve', 'group.chart.manage', 'group.mapping.manage', 'group.run.create', 'group.run.approve', 'group.adjustment.create', 'group.adjustment.approve', 'group.report.export'];
+const CAPS = ['group.view', 'group.manage', 'group.ownership.manage', 'group.assessment.approve', 'group.chart.manage', 'group.mapping.manage', 'group.run.create', 'group.run.approve', 'group.adjustment.create', 'group.adjustment.approve', 'group.report.export', 'group.elimination.decide', 'group.restatement.create', 'group.restatement.approve'];
 const CLASSES = ['subsidiary', 'associate', 'joint_arrangement', 'excluded'];
 const CONCLUSIONS = ['control', 'significant_influence', 'joint_control', 'none'];
 type Tab = 'structure' | 'chart' | 'mapping' | 'runs' | 'members';

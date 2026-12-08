@@ -11,6 +11,7 @@ export const gErr = (status: number, code: string, message: string, details?: un
 export const GROUP_CAPABILITIES = [
   'group.view', 'group.manage', 'group.ownership.manage', 'group.assessment.approve', 'group.chart.manage', 'group.mapping.manage',
   'group.run.create', 'group.run.approve', 'group.adjustment.create', 'group.adjustment.approve', 'group.report.export',
+  'group.elimination.decide', 'group.restatement.create', 'group.restatement.approve',
 ] as const;
 export type GroupCapability = (typeof GROUP_CAPABILITIES)[number];
 /** Company capability a user must hold in EVERY company whose figures a group operation reads. */
@@ -57,6 +58,16 @@ export class GroupAccess {
     const ok = await this.accessibleCompanies(userId, companyIds, r);
     const denied = [...new Set(companyIds)].filter((id) => !ok.has(id)).length;
     if (denied > 0) throw gErr(403, 'GROUP_COMPANY_ACCESS_DENIED', 'Your access to one or more companies in this group is missing or revoked', { denied_count: denied });
+  }
+
+  /** Every listed company must grant the caller this company capability now (count-only error, like requireCompanies). */
+  async requireCompanyCapability(userId: string, companyIds: string[], capability: string, r?: Runner): Promise<void> {
+    let denied = 0;
+    for (const id of new Set(companyIds)) {
+      const caps = await this.memberships.resolveCompanyCapabilities(userId, id, r as PoolClient | undefined);
+      if (!caps || !caps.includes(capability)) denied++;
+    }
+    if (denied > 0) throw gErr(403, 'GROUP_COMPANY_CAPABILITY_REQUIRED', `This operation needs ${capability} in every company of the group`, { denied_count: denied });
   }
 
   async activeGroupCompanyIds(groupId: string, r: Runner = this.db): Promise<string[]> {

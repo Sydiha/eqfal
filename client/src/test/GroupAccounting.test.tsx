@@ -7,7 +7,7 @@ import { CompanyProvider } from '../context/CompanyContext';
 import { groupAccountingAr, groupAccountingEn } from '../i18n/locales/groupAccounting';
 
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
-const ALL = ['group.view', 'group.manage', 'group.ownership.manage', 'group.assessment.approve', 'group.chart.manage', 'group.mapping.manage', 'group.run.create', 'group.run.approve', 'group.adjustment.create', 'group.adjustment.approve', 'group.report.export'];
+const ALL = ['group.view', 'group.manage', 'group.ownership.manage', 'group.assessment.approve', 'group.chart.manage', 'group.mapping.manage', 'group.run.create', 'group.run.approve', 'group.adjustment.create', 'group.adjustment.approve', 'group.report.export', 'group.elimination.decide', 'group.restatement.create', 'group.restatement.approve'];
 const detail = {
   group: { id: 'g1', name: 'Alpha Group', name_ar: 'مجموعة ألفا', description: null, status: 'active', version: 1 }, my_capabilities: ALL,
   hidden_company_count: 1, companies: [
