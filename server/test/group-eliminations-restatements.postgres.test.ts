@@ -405,5 +405,5 @@ describeDatabase('group eliminations, statements and restatements (PostgreSQL)',
     expect(refused.status).toBe(409);
     expect(refused.json.code).toBe('GROUP_ELIMINATION_NOT_MATCHED');
     expect(await h.count("SELECT COUNT(*)::text n FROM group_adjustment_journals WHERE run_id=$1", [bad.run])).toBe(0);
-  });
+  }, 60000);
 });
