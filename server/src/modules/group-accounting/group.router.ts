@@ -6,6 +6,8 @@ import { GROUP_CAPABILITIES, GroupError, gErr, translateDbError } from './group.
 import { cents } from '../accounting/cutover-supplements';
 import { GroupService } from './group.service';
 import { GroupRunService } from './group-run.service';
+import { GroupStatementService } from './group-statement.service';
+import { RestatementError, RestatementService } from '../restatements/restatement.service';
 
 /** Group routes are NOT company-scoped: authorization is explicit group membership plus per-company access checks inside the services. */
 export const groupRouter = Router();
@@ -141,3 +143,46 @@ groupRouter.post('/groups/:gid/runs/:rid/adjustments', ...write, route(async (q,
 }));
 groupRouter.post('/groups/:gid/runs/:rid/adjustments/:jid/approve', ...write, route(async (q, s, _g, r) => { s.json(await r.decideAdjustment(user(q), p(q, 'gid'), p(q, 'rid'), p(q, 'jid'), ver(body(q, ['version'])['version']), 'approve', null)); }));
 groupRouter.post('/groups/:gid/runs/:rid/adjustments/:jid/cancel', ...write, route(async (q, s, _g, r) => { const b = body(q, ['version', 'reason']); s.json(await r.decideAdjustment(user(q), p(q, 'gid'), p(q, 'rid'), p(q, 'jid'), ver(b['version']), 'cancel', str(b['reason'], 1, 500))); }));
+
+// ---------------------------------------------------------------- eliminations, statements, restatements
+const sroute = (fn: (q: Request, s: Response, st: GroupStatementService, rs: RestatementService) => Promise<void>): RequestHandler => (q: Request, s: Response, n: NextFunction) => {
+  if (!pool) { s.status(503).json({ error: 'Database unavailable', code: 'DB_UNAVAILABLE' }); return; }
+  fn(q, s, new GroupStatementService(pool), new RestatementService(pool)).catch((e) => {
+    if (e instanceof RestatementError) { s.status(e.status).json({ error: e.message, code: e.code }); return; }
+    const err = translateDbError(e);
+    if (err instanceof GroupError) { s.status(err.status).json({ error: err.message, code: err.code, details: err.details }); return; }
+    n(err);
+  });
+};
+groupRouter.get('/groups/:gid/runs/:rid/eliminations', ...read, sroute(async (q, s, st) => { s.json(await st.eliminations(user(q), p(q, 'gid'), p(q, 'rid'))); }));
+groupRouter.post('/groups/:gid/runs/:rid/eliminations/:eid/apply', ...write, sroute(async (q, s, st) => {
+  const b = body(q, ['version', 'reason', 'evidence_reference']);
+  s.json(await st.decideElimination(user(q), p(q, 'gid'), p(q, 'rid'), p(q, 'eid'), ver(b['version']), 'apply', str(b['reason'], 1, 1000), str(b['evidence_reference'], 1, 500)));
+}));
+groupRouter.post('/groups/:gid/runs/:rid/eliminations/:eid/dismiss', ...write, sroute(async (q, s, st) => {
+  const b = body(q, ['version', 'reason', 'evidence_reference']);
+  s.json(await st.decideElimination(user(q), p(q, 'gid'), p(q, 'rid'), p(q, 'eid'), ver(b['version']), 'dismiss', str(b['reason'], 1, 1000), str(b['evidence_reference'], 1, 500)));
+}));
+groupRouter.get('/groups/:gid/runs/:rid/statements/equity', ...read, sroute(async (q, s, st) => { s.json(await st.equity(user(q), p(q, 'gid'), p(q, 'rid'))); }));
+groupRouter.get('/groups/:gid/runs/:rid/statements/cash-flow', ...read, sroute(async (q, s, st) => { s.json(await st.cashFlow(user(q), p(q, 'gid'), p(q, 'rid'))); }));
+groupRouter.get('/groups/:gid/runs/:rid/statements/comparative', ...read, sroute(async (q, s, st) => { s.json(await st.comparative(user(q), p(q, 'gid'), p(q, 'rid'), id(q.query['prior_run_id']))); }));
+groupRouter.get('/groups/:gid/runs/:rid/restatements', ...read, sroute(async (q, s, _st, rs) => { s.json(await rs.listGroup(user(q), p(q, 'gid'), p(q, 'rid'))); }));
+const restatementBody = (q: Request, extra: string[] = []) => body(q, ['title', 'treatment_description', 'basis_reference', 'evidence_reference', 'materiality_note', 'lines', ...extra]);
+const restatementLines = (v: unknown) => {
+  if (!Array.isArray(v) || v.length < 2 || v.length > 100) throw bad();
+  return v.map((x) => { if (!plain(x)) throw bad(); only(x, ['group_account_id', 'debit', 'credit', 'memo']);
+    const debit = x['debit'] === undefined ? '0.00' : amt(x['debit']), credit = x['credit'] === undefined ? '0.00' : amt(x['credit']);
+    if ((cents(debit) > 0n) === (cents(credit) > 0n)) throw bad('Each line needs either a debit or a credit');
+    return { accountId: id(x['group_account_id']), debit, credit, memo: optStr(x['memo'], 500) }; });
+};
+groupRouter.post('/groups/:gid/runs/:rid/restatements', ...write, sroute(async (q, s, _st, rs) => {
+  const b = restatementBody(q);
+  s.status(201).json(await rs.createGroup(user(q), p(q, 'gid'), p(q, 'rid'), { title: str(b['title'], 1, 200), treatment: str(b['treatment_description'], 10, 4000), basis: str(b['basis_reference'], 1, 500),
+    evidence: str(b['evidence_reference'], 1, 500), materialityNote: str(b['materiality_note'], 1, 2000), lines: restatementLines(b['lines']) }));
+}));
+for (const action of ['approve', 'reject', 'cancel'] as const) {
+  groupRouter.post(`/groups/:gid/runs/:rid/restatements/:xid/${action}`, ...write, sroute(async (q, s, _st, rs) => {
+    const b = body(q, ['version', 'reason']);
+    s.json(await rs.decideGroup(user(q), p(q, 'gid'), p(q, 'rid'), p(q, 'xid'), ver(b['version']), action, action === 'approve' ? optStr(b['reason'], 1000) : str(b['reason'], 1, 1000)));
+  }));
+}
