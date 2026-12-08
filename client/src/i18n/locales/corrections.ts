@@ -51,7 +51,7 @@ const errors = {
 const c = (i: 0 | 1) => ({
   title: ['Accounting corrections', 'التصحيحات المحاسبية'][i],
   description: ['Corrections for errors found after a fiscal year was closed. Closed years and posted journals are never changed: an approved correction is posted as a new journal in an open period. The accountant decides classification, materiality, treatment and accounts. This screen is an operational control, not a regulatory opinion.', 'تصحيح الأخطاء المكتشفة بعد إقفال السنة المالية. لا تُعدَّل السنوات المقفلة ولا القيود المرحّلة: يُرحَّل التصحيح المعتمد كقيد جديد في فترة مفتوحة. التصنيف والأهمية والمعالجة والحسابات قرار المحاسب. هذه الشاشة ضبط تشغيلي وليست رأيًا نظاميًا.'][i],
-  tabs: { cases: ['Cases', 'الحالات'][i], addenda: ['Package addenda', 'ملاحق حزمة المدقق'][i] },
+  tabs: { cases: ['Cases', 'الحالات'][i], addenda: ['Package addenda', 'ملاحق حزمة المدقق'][i], restatements: ['Restatements', 'إعادة العرض'][i], comparative: ['Comparative figures', 'الأرقام المقارنة'][i] },
   loading: ['Loading…', 'جارٍ التحميل…'][i], empty: ['No correction cases yet.', 'لا توجد حالات تصحيح بعد.'][i],
   newCase: ['New correction case', 'حالة تصحيح جديدة'][i], open: ['Open', 'فتح'][i], close: ['Close', 'إغلاق'][i], cancel: ['Cancel', 'تراجع'][i], save: ['Save', 'حفظ'][i],
   caseTitle: ['Title', 'العنوان'][i], caseDescription: ['What was wrong', 'وصف الخطأ'][i], fiscalYear: ['Affected fiscal year', 'السنة المالية المتأثرة'][i], chooseYear: ['Choose a fiscal year', 'اختر سنة مالية'][i],
