@@ -39,6 +39,8 @@ describe('manager workspace navigation boundary', () => {
     expect(canShowNavigationPage('periodicAdjustments', ['periodic_adjustment.view'])).toBe(true);
     expect(canShowNavigationPage('partners', ['partner.view'])).toBe(true);
     expect(canShowNavigationPage('relatedParties', ['related_party.view'])).toBe(true);
+    expect(canShowNavigationPage('groupAccounting', ['accounting.view'])).toBe(true);
+    expect(canShowNavigationPage('groupAccounting', ['partner.view'])).toBe(false);
     expect(canShowNavigationPage('relatedParties', ['partner.view'])).toBe(false);
     expect(canShowNavigationPage('partners', ['related_party.view'])).toBe(false);
     expect(canShowNavigationPage('companyProfile', ['company_accounting_profile.view'])).toBe(true);
