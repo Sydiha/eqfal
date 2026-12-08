@@ -5,7 +5,7 @@ import { cents, money } from '../accounting/cutover-supplements';
 import { GroupAccess, GroupCapability, gErr, tx } from './group.access';
 import { buildReport, snapshotBalanced } from './group-report';
 import { GroupEliminationService, ELIMINATION_COVERAGE } from './group-elimination.service';
-import { captureCompanyStatements } from './group-statements';
+import { CompanyStatements, SourceDriftError, captureCompanyStatements, statementInputFingerprint } from './group-statements';
 
 type Runner = Pick<Pool | PoolClient, 'query'>;
 export type Blocker = { code: string; company_id?: string; company_name?: string; account_code?: string; detail?: string };
@@ -147,14 +147,22 @@ export class GroupRunService {
     const elim = new GroupEliminationService(this.db);
     if (await elim.hasIntercompanyParties(this.db, ids)) await this.access.requireCompanyCapability(user, ids, 'related_party.view');
     const intercompany = await this.intercompany(user, ids, end);
-    const preCompanies = (await this.compute(this.db, groupId, start, end)).companies.map((k) => ({ company_id: k.company_id, fiscal_year_id: k.fiscal_year_id }));
-    const statements = await captureCompanyStatements(this.db, preCompanies);
+    const snap = await this.compute(this.db, groupId, start, end);
+    let statements: CompanyStatements[];
+    try { statements = await captureCompanyStatements(this.db, snap.companies.map((k) => ({ company_id: k.company_id, fiscal_year_id: k.fiscal_year_id }))); }
+    catch (e) { if (e instanceof SourceDriftError) throw gErr(409, 'GROUP_RUN_SOURCE_DRIFT', 'Company ledgers changed while the run was captured; try again'); throw e; }
     return tx(this.db, async (c) => {
       await this.access.requireGroupAndAllCompanies(user, groupId, 'group.run.create', c);
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`group:${groupId}`]);
       if ((await c.query<{ status: string }>('SELECT status FROM investment_groups WHERE id=$1', [groupId])).rows[0]?.status !== 'active') throw gErr(409, 'GROUP_ARCHIVED', 'The group is archived');
       const i = await this.compute(c, groupId, start, end);
       if (i.blockers.length) throw gErr(409, 'GROUP_RUN_BLOCKED', 'The group run is blocked', { blockers: i.blockers });
+      // Every persisted input must come from the same state: the snapshot transaction must see exactly what the statements were built from.
+      if (i.source_fingerprint !== snap.source_fingerprint || i.config_fingerprint !== snap.config_fingerprint) throw gErr(409, 'GROUP_RUN_SOURCE_DRIFT', 'Company ledgers or settings changed while the run was captured; try again');
+      for (const st of statements) {
+        const co = i.companies.find((k) => k.company_id === st.company_id);
+        if (!co || st.inputs_fingerprint !== await statementInputFingerprint(c, co.company_id, co.fiscal_year_id)) throw gErr(409, 'GROUP_RUN_SOURCE_DRIFT', 'Company ledgers changed while the run was captured; try again');
+      }
       const no = Number((await c.query<{ n: string }>('SELECT (COALESCE(MAX(run_no),0)+1)::text n FROM group_runs WHERE group_id=$1 AND period_start=$2 AND period_end=$3', [groupId, start, end])).rows[0]!.n);
       const run = (await c.query<{ id: string }>(
         `INSERT INTO group_runs(group_id,period_start,period_end,run_no,source_fingerprint,config_fingerprint,perimeter,intercompany,captured_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
@@ -167,7 +175,7 @@ export class GroupRunService {
         [run.id, b.company_id, b.company_account_id, b.code, b.name, b.name_ar, b.account_type, b.statement_category, b.debit, b.credit, b.group_account_id]);
       await c.query('INSERT INTO group_run_statements(run_id,per_company,intercompany_period_transactions) VALUES($1,$2,$3)',
         [run.id, JSON.stringify(statements), await elim.periodTransactionCount(c, ids, start, end)]);
-      const proposals = await elim.generate(c, groupId, run.id, i.companies.map((k) => ({ company_id: k.company_id, group_company_id: k.group_company_id })), start, end);
+      const proposals = await elim.generate(c, groupId, run.id, i.companies.map((k) => ({ company_id: k.company_id, group_company_id: k.group_company_id })), start, end, i.balances);
       await this.access.audit(c, groupId, user, 'group.run.captured', 'group_run', run.id, null, { run_no: no, period_start: start, period_end: end, source_fingerprint: i.source_fingerprint, config_fingerprint: i.config_fingerprint, companies: ids, elimination_proposals: proposals });
       return { id: run.id, run_no: no, status: 'draft', source_fingerprint: i.source_fingerprint, elimination_proposals: proposals };
     }, 'REPEATABLE READ');
@@ -283,6 +291,11 @@ export class GroupRunService {
       if (live.blockers.length) throw gErr(409, 'GROUP_RUN_INPUTS_INCOMPLETE', 'Required inputs are no longer complete', { blockers: live.blockers });
       if (live.source_fingerprint !== run.source_fingerprint) throw gErr(409, 'GROUP_RUN_SOURCE_DRIFT', 'Company ledgers changed after the run was captured; capture a new run');
       if (live.config_fingerprint !== run.config_fingerprint) throw gErr(409, 'GROUP_RUN_CONFIG_DRIFT', 'Ownership, control, mapping or chart settings changed after capture; capture a new run');
+      const stored = (await c.query<{ per_company: CompanyStatements[] }>('SELECT per_company FROM group_run_statements WHERE run_id=$1', [runId])).rows[0];
+      for (const st of stored?.per_company ?? []) {
+        const fy = (await c.query<{ fiscal_year_id: string }>('SELECT fiscal_year_id FROM group_run_companies WHERE run_id=$1 AND company_id=$2', [runId, st.company_id])).rows[0];
+        if (!fy || st.inputs_fingerprint !== await statementInputFingerprint(c, st.company_id, fy.fiscal_year_id)) throw gErr(409, 'GROUP_RUN_SOURCE_DRIFT', 'Data behind the captured company statements changed after capture; capture a new run');
+      }
       const d = await this.load(c, runId);
       if (!snapshotBalanced(d.balances, d.companies.map((x) => x.company_id))) throw gErr(409, 'GROUP_RUN_SNAPSHOT_UNBALANCED', 'The captured trial balances are not balanced');
       const rep = buildReport(d.accounts, d.companies, d.balances, d.lines.filter((l) => d.journals.find((j) => j.id === l.journal_id)?.status === 'approved'));

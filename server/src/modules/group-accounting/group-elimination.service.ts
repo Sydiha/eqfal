@@ -60,7 +60,8 @@ export class GroupEliminationService {
   }
 
   /** Builds and stores the proposals of a freshly captured run (same snapshot transaction). Pure evidence: nothing is posted or applied. */
-  async generate(c: PoolClient, groupId: string, runId: string, members: Member[], start: string, end: string) {
+  async generate(c: PoolClient, groupId: string, runId: string, members: Member[], start: string, end: string, captured: Array<{ company_id: string; company_account_id: string; debit: string; credit: string }>) {
+    const signed = (company: string, account: string | null) => (account ? captured.filter((b) => b.company_id === company && b.company_account_id === account).reduce((t, b) => t + cents(b.debit) - cents(b.credit), 0n) : 0n);
     const ids = members.map((m) => m.company_id);
     const parties = (await c.query<{ id: string; company_id: string; linked_company_id: string }>(
       'SELECT id, company_id, linked_company_id FROM related_parties WHERE company_id = ANY($1::uuid[]) AND linked_company_id = ANY($1::uuid[])', [ids])).rows;
@@ -82,9 +83,13 @@ export class GroupEliminationService {
         if (!pxy || !pyx) blockers.push('RECIPROCAL_PARTY_MISSING');
         if (!gA || !gB) blockers.push('GROUP_ACCOUNT_UNMAPPED');
         if (rawA < 0n || rawB < 0n) blockers.push('NEGATIVE_LEDGER_BALANCE');
+        // The related-party figure must be provable against the captured fiscal-year trial balance of the mapped account (opening balances and prior-year activity included).
+        const capA = signed(x, accA) * spec.aSign, capB = signed(y, accB) * spec.bSign;
+        if ((pxy && rawA !== capA) || (pyx && rawB !== capB)) blockers.push('NOT_PROVEN_AGAINST_CAPTURED_BALANCE');
         const a = rawA < 0n ? 0n : rawA, b = rawB < 0n ? 0n : rawB;
         const status = blockers.length === 0 && a === b && a > 0n ? 'proposed' : 'unresolved';
         const evidence = { as_of: end, window: spec.window, window_from: from, source: ELIMINATION_COVERAGE.source,
+          captured_balance_a: money(capA), captured_balance_b: money(capB),
           company_a: { company_id: x, related_party_id: pxy?.id ?? null, mapping_key: spec.a, company_account_id: accA, ledger_amount: money(rawA), transactions: lx.get(spec.a)?.txns ?? 0 },
           company_b: { company_id: y, related_party_id: pyx?.id ?? null, mapping_key: spec.b, company_account_id: accB, ledger_amount: money(rawB), transactions: ly.get(spec.b)?.txns ?? 0 } };
         await c.query(
@@ -129,6 +134,12 @@ export class GroupEliminationService {
         return { id: p.id, status: 'dismissed' };
       }
       if (p.status !== 'proposed' || cents(p.difference) !== 0n || !p.group_account_a_id || !p.group_account_b_id) throw gErr(409, 'GROUP_ELIMINATION_NOT_MATCHED', 'Only a fully matched, mapped proposal can be applied; resolve the difference first');
+      // Re-prove at apply time: the ledger amounts must equal the signed captured trial-balance balances of the mapped accounts.
+      const pspec = PAIRS.find((s) => s.type === p.elimination_type)!;
+      const ev = p.evidence as { company_a: { company_id: string; company_account_id: string; ledger_amount: string }; company_b: { company_id: string; company_account_id: string; ledger_amount: string } };
+      const rows = (await c.query<{ company_id: string; company_account_id: string; debit: string; credit: string }>('SELECT company_id, company_account_id, debit::text, credit::text FROM group_run_balances WHERE run_id=$1', [runId])).rows;
+      const cap = (side: { company_id: string; company_account_id: string }, sign: bigint) => rows.filter((r) => r.company_id === side.company_id && r.company_account_id === side.company_account_id).reduce((t, r) => t + cents(r.debit) - cents(r.credit), 0n) * sign;
+      if (cap(ev.company_a, pspec.aSign) !== cents(ev.company_a.ledger_amount) || cap(ev.company_b, pspec.bSign) !== cents(ev.company_b.ledger_amount)) throw gErr(409, 'GROUP_ELIMINATION_NOT_PROVEN', 'The proposal cannot be proven against the captured trial balances');
       const amount = p.amount_a;
       // Remove the reciprocal pair: B's payable/distribution is debited, A's receivable/income credited (dividends: income debited, distribution credited).
       const spec = PAIRS.find((s) => s.type === p.elimination_type)!;

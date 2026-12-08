@@ -333,4 +333,77 @@ describeDatabase('group eliminations, statements and restatements (PostgreSQL)',
       expect((await other.client.req('GET', `/restatements/${created.json.id}`)).status).toBe(404);
     });
   });
+
+  it('rejects statements whose source data changed after capture (snapshot consistency) and enforces access to the previous run used by equity', async () => {
+    const f = await structure('sn');
+    const { P, S, j } = f;
+    for (const co of [P, S]) { await j(co, co.fy25, '2025-01-02', [['cash', '100000.00', '0'], ['cap', '0', '100000.00']]); await j(co, co.fy26, '2026-01-02', [['cash', '50000.00', '0'], ['cap', '0', '50000.00']]); }
+    await close(P.fy25, S.fy25, P.fy26, S.fy26);
+    const r25 = (await f.c.req('POST', `/groups/${f.g}/runs`, { period_start: '2025-01-01', period_end: '2025-12-31' })).json;
+    expect((await f.c.req('POST', `/groups/${f.g}/runs/${r25.id}/approve`, { version: 1 })).status).toBe(200);
+    const r26 = (await f.c.req('POST', `/groups/${f.g}/runs`, { period_start: '2026-01-01', period_end: '2026-12-31' })).json;
+    // the persisted company statements carry the fingerprint of the exact inputs they were computed from, equal to the ledger inputs at capture
+    const stored = (await h.q<{ per_company: Array<{ company_id: string; inputs_fingerprint: string }> }>('SELECT per_company FROM group_run_statements WHERE run_id=$1', [r26.id]))[0]!.per_company;
+    expect(stored).toHaveLength(2);
+    for (const st of stored) expect(st.inputs_fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    // Historical run authorization: a member who lost company access cannot read equity that depends on the previous approved run.
+    const viewer = await h.user('sn-view');
+    expect((await f.c.req('POST', `/groups/${f.g}/members`, { email: viewer.email, capabilities: ['group.view'] })).status).toBe(201);
+    await viewer.client.login();
+    await h.member(P.id, viewer.id, ['accounting.view']); await h.member(S.id, viewer.id, ['accounting.view']);
+    expect((await viewer.client.req('GET', `/groups/${f.g}/runs/${r26.id}/statements/equity`)).status).toBe(200);
+    await h.q('DELETE FROM memberships WHERE user_id=$1 AND company_id=$2', [viewer.id, S.id]);
+    const denied = await viewer.client.req('GET', `/groups/${f.g}/runs/${r26.id}/statements/equity`);
+    expect(denied.status).toBe(403);
+    expect(denied.json.code).toBe('GROUP_COMPANY_ACCESS_DENIED');
+    expect(JSON.stringify(denied.json)).not.toContain('100000');
+    // Source drift: reclassifying a cash-flow input after capture (not visible in trial-balance totals) blocks approval.
+    await h.q("UPDATE accounts SET cash_flow_category='investing' WHERE id=$1", [P.a.cap]);
+    const appr = await f.c.req('POST', `/groups/${f.g}/runs/${r26.id}/approve`, { version: 1 });
+    expect(appr.status).toBe(409);
+    expect(appr.json.code).toMatch(/GROUP_RUN_(SOURCE|CONFIG)_DRIFT/);
+  });
+
+  it('proves as-of intercompany loan amounts against captured trial balances across fiscal years and blocks unprovable proposals', async () => {
+    async function scenario(label: string, withOpening: boolean) {
+      const f = await structure(label);
+      const { P, S, j, owner } = f;
+      // FY25: loan of 100,000.00 granted (prior-year activity)
+      const pl = await j(P, P.fy25, '2025-06-01', [['lr', '100000.00', '0'], ['cash', '0', '100000.00']]);
+      const sl = await j(S, S.fy25, '2025-06-01', [['cash', '100000.00', '0'], ['lp', '0', '100000.00']]);
+      await j(P, P.fy25, '2025-01-02', [['cash', '200000.00', '0'], ['cap', '0', '200000.00']]);
+      if (withOpening) { // FY26 opening balances carry the receivable/payable forward
+        await j(P, P.fy26, '2026-01-01', [['lr', '100000.00', '0'], ['cap', '0', '100000.00']]);
+        await j(S, S.fy26, '2026-01-01', [['cash', '100000.00', '0'], ['lp', '0', '100000.00']]);
+      } else {
+        await j(P, P.fy26, '2026-01-01', [['cash', '10.00', '0'], ['cap', '0', '10.00']]);
+        await j(S, S.fy26, '2026-01-01', [['cash', '10.00', '0'], ['cap', '0', '10.00']]);
+      }
+      // FY26: repayment of 30,000.00
+      const pr = await j(P, P.fy26, '2026-03-01', [['cash', '30000.00', '0'], ['lr', '0', '30000.00']]);
+      const sr = await j(S, S.fy26, '2026-03-01', [['lp', '30000.00', '0'], ['cash', '0', '30000.00']]);
+      const pp = await party(P, S, owner, 'S Co', { loan_receivable: 'lr' }), sp = await party(S, P, owner, 'P Co', { loan_payable: 'lp' });
+      await rpTx(P, pp, owner, 'loan_given', '2025-06-01', '100000.00', pl); await rpTx(S, sp, owner, 'loan_received', '2025-06-01', '100000.00', sl);
+      await rpTx(P, pp, owner, 'loan_repayment_received', '2026-03-01', '30000.00', pr); await rpTx(S, sp, owner, 'loan_repayment_paid', '2026-03-01', '30000.00', sr);
+      await close(P.fy25, S.fy25, P.fy26, S.fy26);
+      const run = (await f.c.req('POST', `/groups/${f.g}/runs`, { period_start: '2026-01-01', period_end: '2026-12-31' })).json.id as string;
+      const loan = (await f.c.req('GET', `/groups/${f.g}/runs/${run}/eliminations`)).json.proposals.find((p: any) => p.elimination_type === 'intercompany_loan');
+      return { f, run, loan };
+    }
+    // proven: ledger 100,000 - 30,000 = 70,000.00 equals the captured FY26 balances (opening + repayment) on both sides
+    const ok = await scenario('mp', true);
+    expect(ok.loan).toMatchObject({ status: 'proposed', amount_a: '70000.00', amount_b: '70000.00' });
+    expect(ok.loan.evidence.captured_balance_a).toBe('70000.00');
+    const applied = await ok.f.c.req('POST', `/groups/${ok.f.g}/runs/${ok.run}/eliminations/${ok.loan.id}/apply`, { version: ok.loan.version, reason: 'Proven against trial balances', evidence_reference: 'EV-MY' });
+    expect(applied.status, JSON.stringify(applied.json)).toBe(200);
+    // unprovable: the captured FY26 trial balance holds -30,000.00 (no opening carry-forward), so the 70,000.00 ledger figure is not proven
+    const bad = await scenario('mq', false);
+    expect(bad.loan.status).toBe('unresolved');
+    expect(bad.loan.blockers).toContain('NOT_PROVEN_AGAINST_CAPTURED_BALANCE');
+    expect(bad.loan.evidence.captured_balance_a).toBe('-30000.00');
+    const refused = await bad.f.c.req('POST', `/groups/${bad.f.g}/runs/${bad.run}/eliminations/${bad.loan.id}/apply`, { version: bad.loan.version, reason: 'Try', evidence_reference: 'EV' });
+    expect(refused.status).toBe(409);
+    expect(refused.json.code).toBe('GROUP_ELIMINATION_NOT_MATCHED');
+    expect(await h.count("SELECT COUNT(*)::text n FROM group_adjustment_journals WHERE run_id=$1", [bad.run])).toBe(0);
+  });
 });

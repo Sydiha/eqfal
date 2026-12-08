@@ -35,6 +35,7 @@ export class GroupStatementService {
     const { d, data } = await this.data(runId);
     const st = await this.statementsOf(runId);
     const prior = (await this.db.query<{ id: string }>("SELECT id FROM group_runs WHERE group_id=$1 AND status='approved' AND period_end = ($2::date - 1) AND id <> $3", [groupId, d.run.period_start, runId])).rows[0];
+    if (prior) await this.runs.runAccess(user, groupId, prior.id, 'group.view');
     const priorData = prior ? (await this.data(prior.id)).data : null;
     return { run_id: runId, run_status: run.status, period_start: d.run.period_start, period_end: d.run.period_end, ...buildEquity(data, st.per, priorCarryForwardBlocked(priorData)) };
   }

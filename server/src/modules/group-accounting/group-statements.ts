@@ -1,4 +1,5 @@
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
+import { fingerprint } from '../annual-closing/annual-package.service';
 import { CashFlowStatementService } from '../accounting/cash-flow-statement';
 import { FinancialStatementsService } from '../accounting/financial-statements';
 import { cents, money } from '../accounting/cutover-supplements';
@@ -6,18 +7,31 @@ import { AdjLine, RunAccount, RunBalance, RunCompany, buildReport } from './grou
 
 export const STATEMENT_DISCLAIMER = { label: 'preliminary_group_aggregation', not_consolidated_statements: true, internal_review_only: true, currency: 'SAR' };
 
+export class SourceDriftError extends Error { constructor() { super('Company ledgers changed while the run was being captured'); } }
 type Blocked = { status: 'blocked'; code: string };
 export type CompanyStatements = {
   company_id: string;
+  inputs_fingerprint: string;
   equity: Blocked | { status: 'ok'; opening_equity: string; direct_equity_movements: string; current_period_earnings: string; closing_equity: string };
   cash_flow: Blocked | { status: 'ok'; operating: string; investing: string; financing: string; net_change: string; opening_cash: string; closing_cash: string };
 };
+
+/** Fingerprint of everything the company equity / cash-flow statements read (posted lines, dates, entry types, account classification, year bounds). */
+export async function statementInputFingerprint(r: Pick<Pool | PoolClient, 'query'>, companyId: string, fiscalYearId: string): Promise<string> {
+  const rows = (await r.query<{ x: string }>(
+    `SELECT j.id||':'||j.accounting_date||':'||j.entry_type||':'||l.id||':'||l.account_id||':'||l.debit||':'||l.credit||':'||a.cash_role||':'||a.cash_flow_category||':'||a.statement_category||':'||a.account_type||':'||a.is_contra AS x
+       FROM journal_entries j JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id
+      WHERE j.company_id=$1 AND j.fiscal_year_id=$2 AND j.status='posted' ORDER BY 1`, [companyId, fiscalYearId])).rows.map((x) => x.x);
+  const fy = (await r.query<{ y: string }>('SELECT id||start_date||end_date||status y FROM fiscal_years WHERE id=$1 AND company_id=$2', [fiscalYearId, companyId])).rows[0]?.y ?? '';
+  return fingerprint({ fy, rows });
+}
 
 /** Company statements of the closed fiscal year, captured once with the run (a closed year does not move). A statement that cannot be produced or does not reconcile is recorded as blocked, never estimated. */
 export async function captureCompanyStatements(db: Pool, companies: Array<{ company_id: string; fiscal_year_id: string }>): Promise<CompanyStatements[]> {
   const fs = new FinancialStatementsService(db), cf = new CashFlowStatementService(db);
   const out: CompanyStatements[] = [];
   for (const c of companies) {
+    const before = await statementInputFingerprint(db, c.company_id, c.fiscal_year_id);
     let equity: CompanyStatements['equity'];
     try {
       const e = await fs.changesInEquity(c.company_id, c.fiscal_year_id) as { opening_equity: string; direct_equity_movements: string; current_period_earnings: string; closing_equity: string; reconciliation: { balanced: boolean } };
@@ -29,7 +43,9 @@ export async function captureCompanyStatements(db: Pool, companies: Array<{ comp
       cash = s.pre_cutover ? { status: 'blocked', code: 'COMPANY_CASH_FLOW_CUTOVER_YEAR' }
         : { status: 'ok', operating: s.operating_cash_flow, investing: s.investing_cash_flow, financing: s.financing_cash_flow, net_change: s.net_change_in_cash_and_cash_equivalents, opening_cash: s.opening_cash_and_cash_equivalents, closing_cash: s.closing_cash_and_cash_equivalents };
     } catch { cash = { status: 'blocked', code: 'COMPANY_CASH_FLOW_BLOCKED' }; }
-    out.push({ company_id: c.company_id, equity, cash_flow: cash });
+    // The statements run on their own connections, so a verifiable equivalent of one snapshot: the inputs must be identical before and after.
+    if (before !== await statementInputFingerprint(db, c.company_id, c.fiscal_year_id)) throw new SourceDriftError();
+    out.push({ company_id: c.company_id, inputs_fingerprint: before, equity, cash_flow: cash });
   }
   return out;
 }
