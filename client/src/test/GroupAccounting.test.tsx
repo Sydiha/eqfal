@@ -10,9 +10,8 @@ const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.
 const ALL = ['group.view', 'group.manage', 'group.ownership.manage', 'group.assessment.approve', 'group.chart.manage', 'group.mapping.manage', 'group.run.create', 'group.run.approve', 'group.adjustment.create', 'group.adjustment.approve', 'group.report.export'];
 const detail = {
   group: { id: 'g1', name: 'Alpha Group', name_ar: 'مجموعة ألفا', description: null, status: 'active', version: 1 }, my_capabilities: ALL,
-  companies: [
+  hidden_company_count: 1, companies: [
     { id: 'gc1', company_id: 'c1', is_parent: true, is_active: true, name: 'Parent Co', name_ar: 'الشركة الأم', accessible: true },
-    { id: 'gc2', company_id: null, is_parent: false, is_active: true, name: null, name_ar: null, accessible: false },
   ],
   investments: [], assessments: [], members: [],
 };
@@ -41,8 +40,8 @@ describe('group accounting locale', () => {
   });
 });
 
-describe.each([['en', 'Preliminary group aggregated', 'Company you cannot currently access', 'Reporting runs', 'Check readiness', 'No fiscal year with exactly these dates.'],
-  ['ar', 'قوائم مالية مجمّعة أولية', 'شركة لا يمكنك الوصول إليها حاليًا', 'تشغيلات التقارير', 'فحص الجاهزية', 'لا توجد سنة مالية بهذه التواريخ بالضبط.']])('GroupAccounting (%s)', (lng, banner, masked, runsTab, check, blockerText) => {
+describe.each([['en', 'Preliminary group aggregated', '1 group company(ies) you cannot currently access are hidden, with their ownership and control details.', 'Reporting runs', 'Check readiness', 'No fiscal year with exactly these dates.'],
+  ['ar', 'قوائم مالية مجمّعة أولية', '1 شركة/شركات في المجموعة لا يمكنك الوصول إليها حاليًا، وقد أُخفيت تفاصيل ملكيتها وسيطرتها.', 'تشغيلات التقارير', 'فحص الجاهزية', 'لا توجد سنة مالية بهذه التواريخ بالضبط.']])('GroupAccounting (%s)', (lng, banner, masked, runsTab, check, blockerText) => {
   it('shows the preliminary-aggregation banner, masks inaccessible companies and explains run blockers', async () => {
     await i18n.changeLanguage(lng as string);
     mockApi();

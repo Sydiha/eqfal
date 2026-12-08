@@ -3,6 +3,7 @@ import pool from '../../db/pool';
 import { getAuthenticatedContext, requireAuth } from '../auth/auth.middleware';
 import { requireSameOrigin } from '../auth/origin.middleware';
 import { GROUP_CAPABILITIES, GroupError, gErr, translateDbError } from './group.access';
+import { cents } from '../accounting/cutover-supplements';
 import { GroupService } from './group.service';
 import { GroupRunService } from './group-run.service';
 
@@ -18,13 +19,24 @@ const only = (o: Record<string, unknown>, keys: string[]) => { if (Object.keys(o
 const body = (q: Request, keys: string[]) => { if (!plain(q.body)) throw bad(); return only(q.body, keys); };
 const id = (v: unknown) => { if (typeof v !== 'string' || !UUID.test(v)) throw bad(); return v; };
 const optId = (v: unknown) => (v === undefined || v === null || v === '' ? null : id(v));
-const date = (v: unknown) => { if (typeof v !== 'string' || !DATE.test(v) || new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) !== v) throw bad(); return v; };
+const date = (v: unknown) => {
+  if (typeof v !== 'string' || !DATE.test(v)) throw bad();
+  const t = new Date(`${v}T00:00:00Z`).getTime();
+  const year = Number(v.slice(0, 4));
+  if (Number.isNaN(t) || year < 1900 || year > 2999 || new Date(t).toISOString().slice(0, 10) !== v) throw bad('Invalid date');
+  return v;
+};
 const optDate = (v: unknown) => (v === undefined || v === null || v === '' ? null : date(v));
 const str = (v: unknown, min: number, max: number) => { if (typeof v !== 'string') throw bad(); const t = v.trim(); if (t.length < min || t.length > max) throw bad(); return t; };
 const optStr = (v: unknown, max: number) => (v === undefined || v === null || v === '' ? null : str(v, 1, max));
 const ver = (v: unknown) => { if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) throw bad(); return v; };
 const bool = (v: unknown) => { if (typeof v !== 'boolean') throw bad(); return v; };
-const amt = (v: unknown) => { const s = typeof v === 'number' ? String(v) : v; if (typeof s !== 'string' || !MONEY.test(s)) throw bad(); return Number(s).toFixed(2); };
+/** Monetary values are exact decimal STRINGS (never JSON numbers, never floats); more than two decimals is rejected, not rounded. */
+const amt = (v: unknown) => {
+  if (typeof v !== 'string' || !MONEY.test(v)) throw bad('Invalid amount');
+  const [whole, frac = ''] = v.split('.');
+  return `${whole}.${frac.padEnd(2, '0')}`;
+};
 const user = (q: Request) => { const c = getAuthenticatedContext(q); if (!c) throw gErr(401, 'UNAUTHENTICATED', 'Unauthenticated'); return c.user.id; };
 const caps = (v: unknown) => { if (!Array.isArray(v) || v.some((x) => typeof x !== 'string' || !(GROUP_CAPABILITIES as readonly string[]).includes(x))) throw bad(); return [...new Set(v as string[])]; };
 
@@ -79,8 +91,8 @@ groupRouter.post('/groups/:gid/investments', ...write, route(async (q, s, g) => 
   const b = body(q, ['investor_group_company_id', 'investee_group_company_id', 'classification', 'ownership_percentage', 'effective_from', 'effective_to', 'control_assessment_id', 'exclusion_reason']);
   const cls = String(b['classification']);
   if (!['subsidiary', 'associate', 'joint_arrangement', 'excluded'].includes(cls)) throw bad();
-  const pct = typeof b['ownership_percentage'] === 'number' ? String(b['ownership_percentage']) : b['ownership_percentage'];
-  if (typeof pct !== 'string' || !PCT.test(pct)) throw bad();
+  const pct = b['ownership_percentage'];
+  if (typeof pct !== 'string' || !PCT.test(pct)) throw bad('Ownership percentage must be a decimal string');
   s.status(201).json(await g.createInvestment(user(q), p(q, 'gid'), { investor: id(b['investor_group_company_id']), investee: id(b['investee_group_company_id']), classification: cls as 'subsidiary', percentage: pct,
     from: date(b['effective_from']), to: optDate(b['effective_to']), assessmentId: optId(b['control_assessment_id']), exclusionReason: optStr(b['exclusion_reason'], 1000) }));
 }));
@@ -123,7 +135,7 @@ groupRouter.post('/groups/:gid/runs/:rid/adjustments', ...write, route(async (q,
   if (!Array.isArray(b['lines']) || b['lines'].length < 2 || b['lines'].length > 100) throw bad();
   const lines = b['lines'].map((x) => { if (!plain(x)) throw bad(); only(x, ['group_account_id', 'debit', 'credit', 'memo']);
     const debit = x['debit'] === undefined ? '0.00' : amt(x['debit']), credit = x['credit'] === undefined ? '0.00' : amt(x['credit']);
-    if ((Number(debit) > 0) === (Number(credit) > 0)) throw bad('Each line needs either a debit or a credit');
+    if ((cents(debit) > 0n) === (cents(credit) > 0n)) throw bad('Each line needs either a debit or a credit');
     return { groupAccountId: id(x['group_account_id']), debit, credit, memo: optStr(x['memo'], 500) }; });
   s.status(201).json(await r.createAdjustment(user(q), p(q, 'gid'), p(q, 'rid'), { category: str(b['category'], 1, 60), description: str(b['description'], 1, 500), reason: str(b['reason'], 1, 1000), evidence: str(b['evidence_reference'], 1, 500), lines }));
 }));

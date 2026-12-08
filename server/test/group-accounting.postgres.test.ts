@@ -183,7 +183,9 @@ describeDatabase('group accounting foundation (PostgreSQL)', () => {
     expect(ready.status).toBe(403); expect(ready.json.code).toBe('GROUP_COMPANY_ACCESS_DENIED');
     expect((await analyst.client.req('POST', `/groups/${f.g}/runs`, { period_start: '2026-01-01', period_end: '2026-12-31' })).status).toBe(403);
     const detail = (await analyst.client.req('GET', `/groups/${f.g}`)).json;
-    expect(detail.companies.find((c: { id: string }) => c.id === f.gs)).toEqual(expect.objectContaining({ accessible: false, name: null, company_id: null }));
+    // The inaccessible company is not disclosed at all (no row, ownership or assessment data); only a count remains.
+    expect(detail.companies.find((c: { id: string }) => c.id === f.gs)).toBeUndefined();
+    expect(detail.hidden_company_count).toBe(1);
     // Access to S granted: works; then revoked: the historical run, report and export are refused again.
     await h.member(f.S.id, analyst.id, ['accounting.view']);
     const run = await analyst.client.req('POST', `/groups/${f.g}/runs`, { period_start: '2026-01-01', period_end: '2026-12-31' });
@@ -221,5 +223,80 @@ describeDatabase('group accounting foundation (PostgreSQL)', () => {
     const inv = (await f.c.req('GET', `/groups/${f.g}`)).json.investments[0];
     await f.c.req('PATCH', `/groups/${f.g}/investments/${inv.id}`, { version: inv.version, effective_to: '2026-08-31' });
     expect((await f.c.req('GET', `/groups/${f.g}/readiness?period_start=2026-01-01&period_end=2026-12-31`)).json.blockers.map((b: { code: string }) => b.code)).toContain('UNCLASSIFIED_ENTITY');
+  });
+  it('does not disclose ownership, investment or control-assessment details of a company the member cannot currently access', async () => {
+    const f = await fixture('dl');
+    const assessmentId = await structure(f);
+    const mgr = await h.user('dl-mgr'); await mgr.client.login();
+    await h.member(f.P.id, mgr.id, ['accounting.view']); await h.member(f.S.id, mgr.id, ['accounting.view']);
+    const caps = ['group.view', 'group.manage', 'group.ownership.manage', 'group.assessment.approve'];
+    expect((await f.c.req('POST', `/groups/${f.g}/members`, { email: mgr.email, capabilities: caps })).status).toBe(201);
+    const full = JSON.stringify((await mgr.client.req('GET', `/groups/${f.g}`)).json);
+    // With access to both companies the authorised manager sees the whole structure (workflow preserved).
+    expect(full).toContain('MIN-2025-01'); expect(full).toContain('Majority board and decisive voting rights'); expect(full).toContain(f.gs);
+    const invId = (await mgr.client.req('GET', `/groups/${f.g}`)).json.investments[0].id as string;
+    await h.q('UPDATE memberships SET is_active=FALSE WHERE user_id=$1 AND company_id=$2', [mgr.id, f.S.id]);
+    const res = await mgr.client.req('GET', `/groups/${f.g}`);
+    expect(res.status).toBe(200);
+    const text = JSON.stringify(res.json);
+    for (const secret of ['MIN-2025-01', 'Majority board and decisive voting rights', f.gs, f.S.id, assessmentId, invId, "dlS"]) expect(text).not.toContain(secret);
+    expect(res.json.investments).toEqual([]); expect(res.json.assessments).toEqual([]);
+    expect(res.json.companies.map((c: { id: string }) => c.id)).toEqual([f.gp]);
+    expect(res.json.hidden_company_count).toBe(1);
+    // Management of records tied to the inaccessible company is refused, so nothing can be probed or changed.
+    for (const r of [
+      await mgr.client.req('POST', `/groups/${f.g}/assessments/${assessmentId}/revoke`, { version: 2, reason: 'x' }),
+      await mgr.client.req('DELETE', `/groups/${f.g}/investments/${invId}`),
+      await mgr.client.req('PATCH', `/groups/${f.g}/investments/${invId}`, { version: 1, effective_to: '2026-06-30' }),
+      await mgr.client.req('DELETE', `/groups/${f.g}/companies/${f.gs}`),
+    ]) expect([r.status, r.json?.code]).toEqual([403, 'GROUP_COMPANY_ACCESS_DENIED']);
+    expect((await h.q('SELECT 1 FROM group_investments WHERE id=$1', [invId])).length).toBe(1);
+  });
+
+  it('parses money exactly (no floating point) and rejects invalid precision and numeric JSON amounts', async () => {
+    const f = await fixture('mn');
+    await structure(f); await f.mapAll(f.P, f.gp); await f.mapAll(f.S, f.gs);
+    const run = await f.c.req('POST', `/groups/${f.g}/runs`, { period_start: '2026-01-01', period_end: '2026-12-31' });
+    expect(run.status).toBe(201);
+    const url = `/groups/${f.g}/runs/${run.json.id}/adjustments`;
+    const adj = (debit: unknown, credit: unknown) => f.c.req('POST', url, { category: 'other', description: 'm', reason: 'm', evidence_reference: 'm',
+      lines: [{ group_account_id: f.acc['cap'], debit }, { group_account_id: f.acc['inv'], credit }] });
+    // Largest accepted value (16 integer digits) and a value above 2^53 are stored exactly.
+    for (const v of ['9999999999999999.99', '9007199254740993.01', '0.30', '1', '12.5']) {
+      const r = await adj(v, v); expect([v, r.status]).toEqual([v, 201]);
+    }
+    const stored = await h.q<{ debit: string }>("SELECT l.debit::text AS debit FROM group_adjustment_lines l WHERE l.run_id=$1 AND l.debit > 0 ORDER BY l.debit", [run.json.id]);
+    expect(stored.map((x) => x.debit)).toEqual(['0.30', '1.00', '12.50', '9007199254740993.01', '9999999999999999.99']);
+    // A one-halala difference at a magnitude where doubles cannot tell the values apart must still be unbalanced.
+    expect((await adj('9007199254740993.01', '9007199254740993.02')).json.code).toBe('GROUP_ADJUSTMENT_UNBALANCED');
+    expect((await adj('0.10', '0.30')).json.code).toBe('GROUP_ADJUSTMENT_UNBALANCED');
+    // Invalid precision / format / type: a controlled 400, never rounded.
+    for (const bad of ['1.005', '1.234', '0.001', '1e3', '-5.00', '1,000.00', '', ' 1', '10000000000000000.00', 10.5, 1, null, true, {}]) {
+      const r = await adj(bad, '1.00'); expect([JSON.stringify(bad), r.status, r.json?.code]).toEqual([JSON.stringify(bad), 400, 'GROUP_INVALID']);
+    }
+    expect((await adj('0', '0')).status).toBe(400);
+    // Ownership percentages are exact strings as well.
+    for (const pct of ['25.12345', 25, '101', '1e1']) {
+      const r = await f.c.req('POST', `/groups/${f.g}/investments`, { investor_group_company_id: f.gp, investee_group_company_id: f.gs, classification: 'excluded', ownership_percentage: pct, effective_from: '2024-01-01', exclusion_reason: 'x' });
+      expect([JSON.stringify(pct), r.status]).toEqual([JSON.stringify(pct), 400]);
+    }
+  });
+
+  it('answers malformed or impossible dates with a controlled 400, never 500', async () => {
+    const f = await fixture('dt');
+    const a = await structure(f);
+    for (const d of ['2026-13-45', '2026-02-30', '2026-00-10', '0000-01-01', '9999-99-99', '2026-1-1', 'not-a-date', '+002026-01-01', '', 20260101, null, {}]) {
+      const calls = [
+        f.c.req('POST', `/groups/${f.g}/runs`, { period_start: d, period_end: '2026-12-31' }),
+        f.c.req('POST', `/groups/${f.g}/runs`, { period_start: '2026-01-01', period_end: d }),
+        f.c.req('POST', `/groups/${f.g}/assessments`, { group_company_id: f.gs, conclusion: 'control', effective_from: d, basis: 'b', evidence_reference: 'e' }),
+        f.c.req('POST', `/groups/${f.g}/investments`, { investor_group_company_id: f.gp, investee_group_company_id: f.gs, classification: 'subsidiary', ownership_percentage: '100', effective_from: d, control_assessment_id: a }),
+        f.c.req('GET', `/groups/${f.g}/readiness?period_start=${encodeURIComponent(String(d))}&period_end=2026-12-31`),
+      ];
+      for (const r of await Promise.all(calls)) expect([JSON.stringify(d), r.status]).toEqual([JSON.stringify(d), 400]);
+    }
+    // Dates that pass the shape check but are outside the supported range are also refused, not passed to the database.
+    expect((await f.c.req('POST', `/groups/${f.g}/runs`, { period_start: '1000-01-01', period_end: '2026-12-31' })).status).toBe(400);
+    expect((await f.c.req('POST', `/groups/${f.g}/runs`, { period_start: '2026-01-01', period_end: '2026-12-31', extra: 1 })).status).toBe(400);
   });
 });

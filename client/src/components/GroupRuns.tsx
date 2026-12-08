@@ -129,13 +129,15 @@ function FragmentRows({ s, head, ar, byCo, cols, span, totalLabel }: { s: Sectio
 
 function AdjustmentDialog({ accounts, ar, onClose, onSave }: { accounts: GroupAccount[]; ar: boolean; onClose: () => void; onSave: (b: Record<string, unknown>) => Promise<void> }) {
   const { t } = useTranslation(); const err = useGroupError();
+  /** Exact decimal-string to integer cents; no floating point. */
+  const toCents = (x: string): bigint => { const [w, f = ''] = x.split('.'); return BigInt(w) * 100n + BigInt(f.padEnd(2, '0')); };
   const [v, setV] = useState({ category: 'intercompany_balance', description: '', reason: '', evidence_reference: '' });
   const [lines, setLines] = useState([{ account: '', debit: '', credit: '' }, { account: '', debit: '', credit: '' }]); const [m, setM] = useState<string | null>(null);
   const setLine = (i: number, k: string, x: string) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: x } : l)));
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    const ok = lines.every((l) => l.account && (!!l.debit !== !!l.credit) && /^\d{1,13}(\.\d{1,2})?$/.test(l.debit || l.credit) && Number(l.debit || l.credit) > 0);
-    const d = lines.reduce((s, l) => s + Math.round(Number(l.debit || 0) * 100), 0), c = lines.reduce((s, l) => s + Math.round(Number(l.credit || 0) * 100), 0);
+    const ok = lines.every((l) => l.account && (!!l.debit !== !!l.credit) && /^\d{1,13}(\.\d{1,2})?$/.test(l.debit || l.credit) && toCents(l.debit || l.credit) > 0n);
+    const d = ok ? lines.reduce((s, l) => s + toCents(l.debit || '0'), 0n) : 0n, c = ok ? lines.reduce((s, l) => s + toCents(l.credit || '0'), 0n) : 0n;
     if (!ok || d !== c || !v.description.trim() || !v.reason.trim() || !v.evidence_reference.trim()) { setM(d !== c && ok ? t('groupAccounting.errors.GROUP_ADJUSTMENT_UNBALANCED') : t('groupAccounting.errors.GROUP_INVALID')); return; }
     onSave({ ...v, lines: lines.map((l) => ({ group_account_id: l.account, ...(l.debit ? { debit: l.debit } : { credit: l.credit }) })) }).catch((x) => setM(err(x)));
   };

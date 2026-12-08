@@ -99,6 +99,7 @@ const DB_MESSAGES: Record<string, [number, string, string]> = {
 export function translateDbError(e: unknown): unknown {
   if (e instanceof GroupError) return e;
   const err = e as { code?: string; message?: string; constraint?: string };
+  if (err.code && ['22007', '22008', '22003', '22P02', '22001'].includes(err.code)) return new GroupError(400, 'GROUP_INVALID', 'Invalid value');
   const hit = err.code ? DB_MESSAGES[err.code] : undefined;
   if (!hit) return e;
   const m = err.message ?? '';

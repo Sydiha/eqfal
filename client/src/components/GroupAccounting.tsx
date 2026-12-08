@@ -112,6 +112,7 @@ function Structure({ detail, has, act, onUnauthorized }: { detail: Detail; has: 
         <label>{t('groupAccounting.company')}<select value={addCo} onChange={(e) => setAddCo(e.target.value)}><option value="">—</option>{free.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
         <label className="rp-check"><input type="checkbox" checked={isParent} onChange={(e) => setIsParent(e.target.checked)} />{t('groupAccounting.parentCompany')}</label>
         <button type="submit" className="pt-primary" disabled={!addCo}>{t('groupAccounting.addCompany')}</button></form>}
+      {(detail.hidden_company_count ?? 0) > 0 && <p className="pt-muted" role="note">{t('groupAccounting.hiddenCompanies', { count: detail.hidden_company_count })}</p>}
       <div className="ptx-table-wrap"><table className="ptx-table ga-stack"><thead><tr><th>{t('groupAccounting.company')}</th><th>{t('groupAccounting.status')}</th><th>{t('groupAccounting.actions')}</th></tr></thead><tbody>
         {detail.companies.map((c) => <tr key={c.id}><td data-label={t('groupAccounting.company')}>{c.accessible ? (ar && c.name_ar ? c.name_ar : c.name) : t('groupAccounting.inaccessible')}</td>
           <td data-label={t('groupAccounting.status')}>{c.is_parent ? t('groupAccounting.parent') : t('groupAccounting.member')}{!c.is_active && ` — ${t('groupAccounting.inactive')}`}</td>

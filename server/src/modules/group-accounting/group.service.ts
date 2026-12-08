@@ -46,18 +46,22 @@ export class GroupService {
     const companies = (await this.db.query<{ id: string; company_id: string; is_parent: boolean; is_active: boolean; name: string; name_ar: string | null }>(
       'SELECT gc.id, gc.company_id, gc.is_parent, gc.is_active, c.name, c.name_ar FROM group_companies gc JOIN companies c ON c.id = gc.company_id WHERE gc.group_id=$1 ORDER BY gc.is_parent DESC, c.name, gc.id', [groupId])).rows;
     const ok = await this.access.accessibleCompanies(user, companies.map((x) => x.company_id));
-    // Names are shown only for companies the caller can currently access; others are masked and never disclosed.
-    const shown = companies.map((x) => ok.has(x.company_id) ? { ...x, accessible: true } : { id: x.id, company_id: null, is_parent: x.is_parent, is_active: x.is_active, name: null, name_ar: null, accessible: false });
-    const investments = (await this.db.query(
+    // A company the caller cannot currently access is not disclosed at all: no row, and no ownership, investment or control-assessment
+    // record that references it (those carry the basis, evidence and percentages). Only a count of hidden companies is returned.
+    const visible = companies.filter((x) => ok.has(x.company_id)).map((x) => ({ ...x, accessible: true }));
+    const visibleIds = new Set(visible.map((x) => x.id));
+    const investments = (await this.db.query<{ investor_group_company_id: string; investee_group_company_id: string }>(
       `SELECT id, investor_group_company_id, investee_group_company_id, classification, ownership_percentage::text, effective_from::text, effective_to::text, control_assessment_id, exclusion_reason, version
-         FROM group_investments WHERE group_id=$1 ORDER BY effective_from, id`, [groupId])).rows;
-    const assessments = (await this.db.query(
+         FROM group_investments WHERE group_id=$1 ORDER BY effective_from, id`, [groupId])).rows.filter((i) => visibleIds.has(i.investor_group_company_id) && visibleIds.has(i.investee_group_company_id));
+    const assessments = (await this.db.query<{ group_company_id: string }>(
       `SELECT id, group_company_id, conclusion, effective_from::text, effective_to::text, basis, evidence_reference, status, approved_at, revoked_at, revoke_reason, version
-         FROM group_control_assessments WHERE group_id=$1 ORDER BY effective_from, id`, [groupId])).rows;
+         FROM group_control_assessments WHERE group_id=$1 ORDER BY effective_from, id`, [groupId])).rows.filter((a) => visibleIds.has(a.group_company_id));
+    const shown = visible;
+    const hidden_company_count = companies.length - visible.length;
     const members = caps.includes('group.manage') ? (await this.db.query(
       `SELECT m.id, m.user_id, u.email, m.is_active, COALESCE(array_agg(c.capability ORDER BY c.capability) FILTER (WHERE c.capability IS NOT NULL), '{}') AS capabilities
          FROM group_memberships m JOIN users u ON u.id = m.user_id LEFT JOIN group_member_capabilities c ON c.membership_id = m.id WHERE m.group_id=$1 GROUP BY m.id, u.email ORDER BY u.email`, [groupId])).rows : [];
-    return { group, my_capabilities: caps, companies: shown, investments, assessments, members };
+    return { group, my_capabilities: caps, companies: shown, hidden_company_count, investments, assessments, members };
   }
 
   private async assertManagerRemains(c: PoolClient, groupId: string) {
@@ -122,6 +126,7 @@ export class GroupService {
       await this.access.requireGroup(user, groupId, 'group.manage', c);
       const row = (await c.query<{ company_id: string; is_parent: boolean }>('SELECT company_id,is_parent FROM group_companies WHERE id=$1 AND group_id=$2 FOR UPDATE', [groupCompanyId, groupId])).rows[0];
       if (!row) throw gErr(404, 'GROUP_COMPANY_NOT_FOUND', 'Company not found in this group');
+      await this.access.requireCompanies(user, [row.company_id], c);
       if (row.is_parent) throw gErr(409, 'GROUP_PARENT_REQUIRED', 'The parent company cannot be removed');
       const live = await c.query('SELECT 1 FROM group_investments WHERE group_id=$1 AND (investor_group_company_id=$2 OR investee_group_company_id=$2) AND (effective_to IS NULL OR effective_to >= CURRENT_DATE) LIMIT 1', [groupId, groupCompanyId]);
       if (live.rowCount) throw gErr(409, 'GROUP_COMPANY_HAS_OWNERSHIP', 'End its ownership records first');
@@ -160,8 +165,9 @@ export class GroupService {
   async revokeAssessment(user: string, groupId: string, id: string, version: number, reason: string) {
     return tx(this.db, async (c) => {
       await this.access.requireGroup(user, groupId, 'group.assessment.approve', c);
-      const a = (await c.query<{ version: number; status: string }>('SELECT version,status FROM group_control_assessments WHERE id=$1 AND group_id=$2 FOR UPDATE', [id, groupId])).rows[0];
+      const a = (await c.query<{ version: number; status: string; group_company_id: string }>('SELECT version,status,group_company_id FROM group_control_assessments WHERE id=$1 AND group_id=$2 FOR UPDATE', [id, groupId])).rows[0];
       if (!a) throw gErr(404, 'GROUP_ASSESSMENT_NOT_FOUND', 'Assessment not found');
+      await this.requireGroupCompanyAccess(user, groupId, [a.group_company_id], c);
       if (a.status === 'revoked' || a.version !== version) throw gErr(409, 'GROUP_VERSION_CONFLICT', 'The assessment changed; reload and retry');
       const row = (await c.query("UPDATE group_control_assessments SET status='revoked',revoked_by=$2,revoked_at=NOW(),revoke_reason=$3,version=version+1 WHERE id=$1 RETURNING id,status,version", [id, user, reason])).rows[0];
       await this.access.audit(c, groupId, user, 'group.assessment.revoked', 'group_control_assessment', id, { status: a.status }, { status: 'revoked' }, reason);
@@ -205,8 +211,10 @@ export class GroupService {
   async deleteInvestment(user: string, groupId: string, id: string) {
     return tx(this.db, async (c) => {
       await this.access.requireGroup(user, groupId, 'group.ownership.manage', c);
+      const found = (await c.query('SELECT investor_group_company_id, investee_group_company_id FROM group_investments WHERE id=$1 AND group_id=$2 FOR UPDATE', [id, groupId])).rows[0];
+      if (!found) throw gErr(404, 'GROUP_INVESTMENT_NOT_FOUND', 'Ownership record not found');
+      await this.requireGroupCompanyAccess(user, groupId, [found.investor_group_company_id, found.investee_group_company_id], c);
       const before = (await c.query('DELETE FROM group_investments WHERE id=$1 AND group_id=$2 RETURNING *', [id, groupId])).rows[0];
-      if (!before) throw gErr(404, 'GROUP_INVESTMENT_NOT_FOUND', 'Ownership record not found');
       await this.access.audit(c, groupId, user, 'group.investment.deleted', 'group_investment', id, before, null);
       return { id };
     });
