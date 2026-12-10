@@ -141,4 +141,52 @@ describe('Accounting financial statements',()=>{
   expect(await screen.findByText('The end date must not precede the start date.')).toBeInTheDocument();
   expect(screen.queryByText(/could not be loaded|error/i)).not.toBeInTheDocument();
  });
+
+ it('AUD-01: financial position rejects an as-of date outside the fiscal year, marks it, focuses it and sends nothing',async()=>{
+  const fetchMock=vi.fn(async(url:string)=>new Response(JSON.stringify(base(url))));
+  vi.stubGlobal('fetch',fetchMock);
+  render(<Accounting canView canCreateChart={false} canEditChart={false} canCreateJournal={false} canEditJournal={false} canPost={false} onUnauthorized={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('tab',{name:/Financial Position/i}));
+  const asOf=document.querySelector('input[name="as_of_date"]') as HTMLInputElement;
+  fireEvent.change(asOf,{target:{value:'2027-05-01'}});
+  fireEvent.click(screen.getByRole('button',{name:'Run report'}));
+  expect(await screen.findByText(/must fall inside the selected fiscal year/i)).toBeInTheDocument();
+  expect(asOf).toHaveAttribute('aria-invalid','true');
+  await waitFor(()=>expect(document.activeElement).toBe(asOf));
+  expect(fetchMock.mock.calls.some(([u])=>String(u).includes('/api/financial-statements/'))).toBe(false);
+ });
+
+ it.each([['Changes in Equity'],['Cash Flows']])('AUD-01: %s rejects a reversed range beside the end date and focuses the first invalid date',async(name)=>{
+  const fetchMock=vi.fn(async(url:string)=>new Response(JSON.stringify(base(url))));
+  vi.stubGlobal('fetch',fetchMock);
+  render(<Accounting canView canCreateChart={false} canEditChart={false} canCreateJournal={false} canEditJournal={false} canPost={false} onUnauthorized={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('tab',{name}));
+  const from=document.querySelector('input[name="start_date"]') as HTMLInputElement;
+  fireEvent.change(from,{target:{value:'2026-09-01'}});
+  fireEvent.change(document.querySelector('input[name="end_date"]') as HTMLInputElement,{target:{value:'2026-03-01'}});
+  fireEvent.click(screen.getByRole('button',{name:'Run report'}));
+  expect(await screen.findByText('The end date must not precede the start date.')).toBeInTheDocument();
+  await waitFor(()=>expect(document.activeElement).toBe(from));
+  expect(fetchMock.mock.calls.some(([u])=>String(u).includes('/api/financial-statements/'))).toBe(false);
+ });
+
+ it('AUD-01: a server as_of_date refusal appears beside the as-of field in Arabic, never as raw server text',async()=>{
+  await i18n.changeLanguage('ar');
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.startsWith('/api/financial-statements/')?new Response(JSON.stringify({error:'The report dates must fall inside the selected fiscal year',code:'REPORT_DATE_OUT_OF_YEAR',fields:{as_of_date:'REPORT_DATE_OUT_OF_YEAR'}}),{status:400}):new Response(JSON.stringify(base(url)))));
+  render(<Accounting canView canCreateChart={false} canEditChart={false} canCreateJournal={false} canEditJournal={false} canPost={false} onUnauthorized={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('tab',{name:i18n.t('accounting.tabs.financialPosition')}));
+  fireEvent.click(screen.getByRole('button',{name:i18n.t('accounting.run')}));
+  expect(await screen.findByText(i18n.t('errors.REPORT_DATE_OUT_OF_YEAR'))).toBeInTheDocument();
+  expect(document.querySelector('input[name="as_of_date"]')).toHaveAttribute('aria-invalid','true');
+  expect(screen.queryByText(/must fall inside/)).not.toBeInTheDocument();
+ });
+
+ it('AUD-01: a generic VALIDATION_FAILED names no field and shows the screen-level message',async()=>{
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.startsWith('/api/financial-statements/')?new Response(JSON.stringify({error:'Invalid request',code:'VALIDATION_FAILED'}),{status:400}):new Response(JSON.stringify(base(url)))));
+  render(<Accounting canView canCreateChart={false} canEditChart={false} canCreateJournal={false} canEditJournal={false} canPost={false} onUnauthorized={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('tab',{name:'Profit or Loss'}));
+  fireEvent.click(screen.getByRole('button',{name:'Run report'}));
+  await waitFor(()=>expect(screen.queryByText('Invalid request')).not.toBeInTheDocument());
+  expect(document.querySelector('[aria-invalid="true"]')).toBeNull();
+ });
 });

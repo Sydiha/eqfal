@@ -858,13 +858,17 @@ export function Accounting({
     const yearLabel = scoped ? scopeLabel(scoped, kind) : `${t("accounting.fiscalYear")}: ${yearName}`;
     // AUD-01: a reversed or out-of-year range is explained next to the date fields before anything is sent.
     setReportFieldErrors({});
-    if (kind !== "trial" && kind !== "ledger" && kind !== "financialPosition" && !scopedRequest) {
+    const hasDateFields = !scopedRequest && (kind === "financialPosition" || kind === "profitOrLoss" || kind === "changesInEquity" || kind === "cashFlow");
+    if (hasDateFields) {
       const bounds = years.find((y) => y.id === year);
-      const rangeProblems = dateRangeErrors(
-        { from: field("start_date"), to: field("end_date"), fromName: "start_date", toName: "end_date" },
-        t,
-        bounds ? { start: bounds.start_date, end: bounds.end_date } : undefined,
-      );
+      const rangeProblems = kind === "financialPosition"
+        ? dateRangeErrors({ from: bounds?.start_date ?? "", to: field("as_of_date"), fromName: "", toName: "as_of_date" }, t, bounds ? { start: bounds.start_date, end: bounds.end_date } : undefined)
+        : dateRangeErrors(
+          { from: field("start_date"), to: field("end_date"), fromName: "start_date", toName: "end_date" },
+          t,
+          bounds ? { start: bounds.start_date, end: bounds.end_date } : undefined,
+        );
+      delete rangeProblems[""];
       if (Object.keys(rangeProblems).length) {
         setReportFieldErrors(rangeProblems);
         focusFirstInvalid(e.currentTarget);
@@ -926,7 +930,7 @@ export function Accounting({
       }
       else {
         const problems = apiFieldErrors(reportError, t);
-        if (problems) {
+        if (problems && !scopedRequest && !(kind === "trial" || kind === "ledger")) {
           setReportFieldErrors({ ...problems.messages, ...Object.fromEntries(problems.invalid.filter((n) => !(n in problems.messages)).map((n) => [n, ""])) });
           focusFirstInvalid(formElement);
         } else failMutation(reportError);
@@ -2001,12 +2005,12 @@ export function Accounting({
           <form className="ac-tab__card ac-tab__report-form" onSubmit={(e) => void report(tab, e)}>
             {reportScopePanel(tab)}
             {!globalReports && <>
-            <label className="ac-tab__field ac-tab__field--year"><span>{t("accounting.fiscalYear")}</span><select name="fiscal_year_id" required {...(tab === "changesInEquity" || tab === "cashFlow" ? { value: changesInEquityYear?.id ?? "", onChange: (event) => setChangesInEquityYearId(event.target.value) } : {})}>{years.map((y) => <option key={y.id} value={y.id}>{y.name}</option>)}</select></label>
-            {tab === "financialPosition" ? <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.statements.asOf")}</span><input name="as_of_date" type="date" defaultValue={years[0]?.end_date} required /></label> : <>
+            <label className="ac-tab__field ac-tab__field--year"><span>{t("accounting.fiscalYear")}</span><select name="fiscal_year_id" required {...fieldA11y("report-fiscal_year_id", "fiscal_year_id" in reportFieldErrors)} {...(tab === "changesInEquity" || tab === "cashFlow" ? { value: changesInEquityYear?.id ?? "", onChange: (event) => setChangesInEquityYearId(event.target.value) } : {})}>{years.map((y) => <option key={y.id} value={y.id}>{y.name}</option>)}</select></label>
+            {tab === "financialPosition" ? <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.statements.asOf")}</span><input name="as_of_date" type="date" {...fieldA11y("report-as_of_date", "as_of_date" in reportFieldErrors)} defaultValue={years[0]?.end_date} required /></label> : <>
               <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.discovery.from")}</span><input key={`${tab}-${changesInEquityYear?.id}-start`} name="start_date" type="date" {...fieldA11y("report-start_date", "start_date" in reportFieldErrors)} defaultValue={tab === "changesInEquity" ? changesInEquityYear?.start_date : years[0]?.start_date} required /></label>
               <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.discovery.to")}</span><input key={`${tab}-${changesInEquityYear?.id}-end`} name="end_date" type="date" {...fieldA11y("report-end_date", "end_date" in reportFieldErrors)} defaultValue={tab === "changesInEquity" ? changesInEquityYear?.end_date : years[0]?.end_date} required /></label>
-              {Object.values(reportFieldErrors).some(Boolean) && <div className="ac-tab__field-errors">{Object.entries(reportFieldErrors).filter(([, m]) => m).map(([n, m]) => <FieldError key={n} id={`report-${n}-error`}>{m}</FieldError>)}</div>}
             </>}
+              {Object.values(reportFieldErrors).some(Boolean) && <div className="ac-tab__field-errors">{Object.entries(reportFieldErrors).filter(([, m]) => m).map(([n, m]) => <FieldError key={n} id={`report-${n}-error`}>{m}</FieldError>)}</div>}
             </>}
             <button className="primary ac-tab__primary" disabled={scopeNotReady}>{t("accounting.run")}</button>
           </form>
