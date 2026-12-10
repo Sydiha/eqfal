@@ -83,4 +83,11 @@ Merge to main; applying any migration in any environment (incl. 138); Zakat poli
 
 ## Remediation batch 1 (2026-12-10, PR pending Owner review)
 - AUD-01..05, 07, 08 (partial), 09 addressed: stable validation codes + field errors, display-time AR/EN journal text, period-scope fixes, browser-found UI fixes. No migration, accounting rule or posted record changed. See the PR for the finding-to-fix matrix.
+
+## Remediation batch 2 (2026-12-10, PR open, not merged; base 953a689)
+- AUD-06: actionable Home alerts (payroll/corrections/monthly-close added; `GET /home-alerts/:key/items` with record, reason, required action; company-isolated, capability-gated).
+- AUD-10/G7: group run row lock (duplicate journal_no, approve-vs-late-draft race fixed, PG regression test); request log without query string, error serializer redaction; route authorization sweep test (no gap found).
+- Validation: explicit codes/fields for VAT and monthly-close period create, WHT reviews, aging date, malformed path ids (INVALID_IDENTIFIER). Remaining ~100 sites still generic VALIDATION_FAILED.
+- UI: text contrast darkened (brand fills untouched), localized opening-balance memo. No migration, accounting or posted-record change.
+
 *Keep under 100 lines.*

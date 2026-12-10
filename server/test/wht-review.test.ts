@@ -108,6 +108,17 @@ describe('WHT review API authorization and validation', () => {
     expect(db.connect).not.toHaveBeenCalled();
   });
 
+  it('names the refused field and its issue instead of a generic rejection (AUD-03)', async () => {
+    mocks.pool = database([initial()]); setContext(['wht_review.edit', 'wht_review.create']);
+    const patched = await request(app).patch(`/api/wht-reviews/${YEAR}/${REVIEW}`).send({ version: 1, source_id: 'not-a-uuid', basis_reference: '   ', payment_service_category: 'x'.repeat(201) });
+    expect(patched.status).toBe(400);
+    expect(patched.body).toMatchObject({ code: 'VALIDATION_FAILED', fields: { source_id: 'INVALID_IDENTIFIER', basis_reference: 'REQUIRED', payment_service_category: 'VALUE_TOO_LONG' } });
+    const created = await request(app).post(`/api/wht-reviews/${YEAR}`).send({});
+    expect(created.status).toBe(400);
+    expect(created.body.fields).toMatchObject({ source_type: 'REQUIRED', source_id: 'REQUIRED', non_resident_assessment: 'REQUIRED', payment_service_category: 'REQUIRED', basis_reference: 'REQUIRED', professional_review_required: 'REQUIRED' });
+    expect(created.body.fields).not.toHaveProperty('reviewer_note');
+  });
+
   it('accepts and validates only the supplied PATCH fields', async () => {
     mocks.pool = database([initial()]); setContext(['wht_review.edit']);
     expect((await request(app).patch(`/api/wht-reviews/${YEAR}/${REVIEW}`).send({ version: 1, reviewer_note: 'Evidence checked' })).status).toBe(200);

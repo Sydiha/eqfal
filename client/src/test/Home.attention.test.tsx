@@ -12,8 +12,9 @@ const alert = (key: string, ownership: HomeAlert['ownership'], count: number, ex
 });
 const navigateToDiscovery = vi.fn();
 
+let itemsResponse: (url: string) => Promise<Response> = () => Promise.resolve(new Response('{"items":[]}', { status: 200 }));
 function renderHome(capabilities: string[], response: () => Promise<Response>) {
-  const fetchMock = vi.fn((url: string) => (url === '/api/home-alerts' ? response() : Promise.resolve(new Response('{}', { status: 200 }))));
+  const fetchMock = vi.fn((url: string) => (url === '/api/home-alerts' ? response() : url.startsWith('/api/home-alerts/') ? itemsResponse(url) : Promise.resolve(new Response('{}', { status: 200 }))));
   vi.stubGlobal('fetch', fetchMock);
   render(
     <HomeAlertsProvider capabilities={capabilities} companyId="co-1" onUnauthorized={vi.fn()}>
@@ -40,6 +41,30 @@ describe('Home needs-attention section', () => {
     expect(navigateToDiscovery).toHaveBeenCalledWith('documents', { status: 'needs_review' });
   });
 
+  it('opens an alert to the affected record, the actual reason and the required action', async () => {
+    itemsResponse = (url) => {
+      expect(url).toBe('/api/home-alerts/overdue_obligations/items');
+      return Promise.resolve(new Response(JSON.stringify({ items: [{ id: 'o1', label: 'Gulf Supplies', date: '2026-09-01', amount: '1500.00', reason: 'obligation_overdue', action: 'settle_obligation', days: 16, destination: 'obligations', parameters: { obligation: 'o1' } }] }), { status: 200 }));
+    };
+    renderHome(['obligation.view'], ok([alert('overdue_obligations', 'current_user', 3, { class: 'needs_action_now', destination: 'obligations', parameters: { overdue: '1' } })]));
+    fireEvent.click(await screen.findByRole('button', { name: 'Show records' }));
+    expect(await screen.findByText(/Gulf Supplies · 2026-09-01/)).toBeInTheDocument();
+    expect(screen.getByText('16 days past its due date')).toBeInTheDocument();
+    expect(screen.getByText(/Record a settlement or review the due date/)).toBeInTheDocument();
+    expect(screen.getByText('and 2 more. Open the full list on the page.')).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/Gulf Supplies/));
+    expect(navigateToDiscovery).toHaveBeenCalledWith('obligations', { obligation: 'o1' });
+  });
+
+  it('describes closing blockers by category in Arabic', async () => {
+    await i18n.changeLanguage('ar');
+    itemsResponse = () => Promise.resolve(new Response(JSON.stringify({ items: [{ id: 'p1', label: '2026-08-01 → 2026-08-31', date: '2026-08-31', amount: null, reason: 'monthly_close_blocked', action: 'clear_blockers', days: null, destination: 'monthlyClose', parameters: {}, blockers: { documents: 2, vat: 1, hidden: 1 } }] }), { status: 200 }));
+    renderHome(['monthly_close.view'], ok([alert('monthly_close_blocked', 'current_user', 1, { class: 'needs_action_now', destination: 'monthlyClose', parameters: {} })]));
+    fireEvent.click(await screen.findByRole('button', { name: 'عرض السجلات' }));
+    expect(await screen.findByText(/انتهت الفترة وفيها بنود تمنع الإقفال \(2 مستندات، 1 ضريبة القيمة المضافة، بنود أخرى لا تملك صلاحية عرضها\)/)).toBeInTheDocument();
+    expect(screen.getByText(/عالج البنود المانعة ثم أقفل الفترة/)).toBeInTheDocument();
+  });
+
   it('shows empty state when nothing needs attention', async () => {
     renderHome(['document.view'], ok([alert('documents_needs_review', 'current_user', 0)]));
     expect(await screen.findByText('Nothing needs your attention right now.')).toBeInTheDocument();
@@ -62,6 +87,34 @@ describe('Home needs-attention section', () => {
     renderHome(['document.view'], ok([alert('documents_needs_review', 'current_user', 1)]));
     expect(await screen.findByText('بانتظارك')).toBeInTheDocument();
     expect(screen.getByText('مستندات تحتاج مراجعة')).toBeInTheDocument();
+  });
+});
+
+describe('company scope of alerts', () => {
+  it('never shows the previous company\'s alerts while the next company loads', async () => {
+    await i18n.changeLanguage('en');
+    let release!: () => void;
+    const pending = new Promise<Response>((resolve) => { release = () => resolve(new Response(JSON.stringify({ as_of: '2026-10-30', alerts: [alert('documents_needs_review', 'current_user', 7)] }), { status: 200 })); });
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      calls.push(url);
+      if (url !== '/api/home-alerts') return Promise.resolve(new Response('{}', { status: 200 }));
+      return calls.filter((u) => u === '/api/home-alerts').length === 1
+        ? Promise.resolve(new Response(JSON.stringify({ as_of: '2026-10-30', alerts: [alert('documents_needs_review', 'current_user', 3)] }), { status: 200 }))
+        : pending;
+    }));
+    const tree = (companyId: string) => (
+      <HomeAlertsProvider capabilities={['document.view']} companyId={companyId} onUnauthorized={vi.fn()}>
+        <Home capabilities={['document.view']} navigate={vi.fn()} navigateToDiscovery={vi.fn()} onUnauthorized={vi.fn()} />
+      </HomeAlertsProvider>
+    );
+    const view = render(tree('co-1'));
+    expect(await screen.findByText('3')).toBeInTheDocument();
+    view.rerender(tree('co-2'));
+    await waitFor(() => expect(screen.queryByText('3')).toBeNull());
+    expect(screen.queryByText('Documents needing review')).toBeNull();
+    release();
+    expect(await screen.findByText('7')).toBeInTheDocument();
   });
 });
 

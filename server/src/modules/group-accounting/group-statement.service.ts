@@ -27,7 +27,7 @@ export class GroupStatementService {
     return this.elim.list(user, groupId, runId);
   }
   async decideElimination(user: string, groupId: string, runId: string, proposalId: string, version: number, action: 'apply' | 'dismiss', reason: string, evidence: string) {
-    return this.elim.decide(user, groupId, runId, proposalId, version, action, reason, evidence, (c) => this.runs.runAccess(user, groupId, runId, 'group.elimination.decide', c));
+    return this.elim.decide(user, groupId, runId, proposalId, version, action, reason, evidence, (c) => this.runs.runAccess(user, groupId, runId, 'group.elimination.decide', c, true));
   }
 
   async equity(user: string, groupId: string, runId: string) {

@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import pool from '../../db/pool';
 import { getAuthenticatedContext, requireActiveCompany, requireAuth, requireCapability } from '../auth/auth.middleware';
+import { FieldIssues, validationBody, VALIDATION_FAILED } from '../../shared/validation-errors';
 import { requireSameOrigin } from '../auth/origin.middleware';
 import { WhtReviewConflictError, WhtReviewNotFoundError, WhtReviewService, WhtReviewValidationError } from './wht-review.service';
 
@@ -35,6 +36,28 @@ const fieldIsValid = (field: typeof mutableFields[number], value: unknown) => {
     case 'professional_review_required': return typeof value === 'boolean';
   }
 };
+
+/** Per-field reasons a WHT review body was refused, from the same checks `fieldIsValid` applies. */
+const whtIssues = (body: unknown, create: boolean): FieldIssues => {
+  const out: FieldIssues = {};
+  if (!isObject(body)) return out;
+  for (const field of mutableFields) {
+    const optional = ['counterparty_id', 'reviewer_note'].includes(field);
+    if (!hasOwn(body, field)) { if (create && !optional) out[field] = 'REQUIRED'; continue; }
+    if (fieldIsValid(field, body[field])) continue;
+    const value = body[field];
+    if (typeof value === 'string' && value.trim().length === 0) out[field] = 'REQUIRED';
+    else if (typeof value === 'string' && value.length > 200 && field !== 'reviewer_note' && field !== 'basis_reference') out[field] = 'VALUE_TOO_LONG';
+    else if (typeof value === 'string' && ['payment_service_category', 'basis_reference', 'reviewer_note'].includes(field)) out[field] = 'VALUE_TOO_LONG';
+    else out[field] = field.endsWith('_id') ? 'INVALID_IDENTIFIER' : 'INVALID_VALUE';
+  }
+  return out;
+};
+const refuse = (response: Response, body: unknown, create: boolean) => {
+  const fields = whtIssues(body, create);
+  if (Object.keys(fields).length) response.status(400).json(validationBody(VALIDATION_FAILED, fields, 'Invalid request'));
+  else response.status(400).json({ error: 'Invalid request' });
+};
 const validCreate = (body: unknown) => isObject(body)
   && mutableFields.every(field => ['counterparty_id', 'reviewer_note'].includes(field) || hasOwn(body, field))
   && Object.keys(body).every(field => (mutableFields as readonly string[]).includes(field))
@@ -53,12 +76,12 @@ whtReviewRouter.get('/wht-reviews/:fiscalYearId', ...base, requireCapability('wh
   response.json({ reviews: await service().list(context(request).activeCompanyId!, request.params.fiscalYearId) });
 }));
 whtReviewRouter.post('/wht-reviews/:fiscalYearId', ...write, requireCapability('wht_review.create'), route(async (request, response, next) => {
-  if (!validCreate(request.body)) { response.status(400).json({ error: 'Invalid request' }); return; }
+  if (!validCreate(request.body)) { refuse(response, request.body, true); return; }
   try { response.status(201).json({ review: await service().create(context(request).activeCompanyId!, request.params.fiscalYearId, context(request).user.id, request.body) }); }
   catch (error) { fail(error, response, next); }
 }));
 whtReviewRouter.patch('/wht-reviews/:fiscalYearId/:id', ...write, requireCapability('wht_review.edit'), route(async (request, response, next) => {
-  if (!validPatch(request.body)) { response.status(400).json({ error: 'Invalid request' }); return; }
+  if (!validPatch(request.body)) { refuse(response, request.body, false); return; }
   try { response.json({ review: await service().update(context(request).activeCompanyId!, request.params.fiscalYearId, request.params.id, context(request).user.id, request.body) }); }
   catch (error) { fail(error, response, next); }
 }));

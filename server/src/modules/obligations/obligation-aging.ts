@@ -1,3 +1,4 @@
+import { INVALID_DATE, isCalendarDate, validationBody } from '../../shared/validation-errors';
 import { NextFunction, Request, RequestHandler, Response, Router } from 'express';
 import { Pool } from 'pg';
 import pool from '../../db/pool';
@@ -83,13 +84,13 @@ export const obligationAgingRouter = Router();
 const route = (handler: (req: Request, res: Response) => Promise<void>): RequestHandler => (req, res, next: NextFunction) => void handler(req, res).catch(next);
 obligationAgingRouter.get('/obligations/aging', requireAuth, requireActiveCompany, requireCapability('obligation.view'), route(async (req, res) => {
   const raw = req.query.as_of_date;
-  if (raw !== undefined && typeof raw !== 'string') { res.status(400).json({ error: 'Invalid request' }); return; }
+  if (raw !== undefined && (typeof raw !== 'string' || !isCalendarDate(raw))) { res.status(400).json(validationBody(INVALID_DATE, { as_of_date: INVALID_DATE }, 'as_of_date must be a valid calendar date')); return; }
   if (!pool) { res.status(503).json({ error: 'Database unavailable', code: 'DB_UNAVAILABLE' }); return; }
   try {
     const companyId = getAuthenticatedContext(req)!.activeCompanyId!;
     res.json(await new ObligationAgingService(pool).report(companyId, raw ?? operationalDate()));
   } catch (error) {
-    if (error instanceof AgingValidationError) { res.status(400).json({ error: 'Invalid request' }); return; }
+    if (error instanceof AgingValidationError) { res.status(400).json(validationBody(INVALID_DATE, { as_of_date: INVALID_DATE }, 'as_of_date must be a valid calendar date')); return; }
     throw error;
   }
 }));

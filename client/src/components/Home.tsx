@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import { formatDisplayDate, formatDisplayDateLtr } from "../date-format";
 import { isMonthOnlyPeriodId, MONTH_PERIOD_PREFIX, useDateContext } from "../context/DateContext";
 import { formatMoney, sumMoney } from '../money-format';
-import { isActionable, useHomeAlerts, visibleHomeAlerts, type HomeAlert } from "./homeAlerts";
+import { describeAlertItem, fetchAlertItems, isActionable, useHomeAlerts, visibleHomeAlerts, type HomeAlert, type HomeAlertItem } from "./homeAlerts";
 
 // Figma Home KPI and status icons (presentation only).
 const svgProps = { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
@@ -40,6 +40,9 @@ type HomePage =
   | "purchases";
 
 type DiscoveryPage =
+  | "monthlyPayroll"
+  | "corrections"
+  | "monthlyClose"
   | "documents"
   | "banks"
   | "obligations"
@@ -117,11 +120,55 @@ const ALERT_LABELS: Record<string, { ar: string; en: string }> = {
   documents_incomplete: { ar: "مستندات غير مكتملة", en: "Incomplete documents" },
   bank_transactions_unmatched: { ar: "حركات بنكية غير مطابقة", en: "Unmatched bank transactions" },
   bank_transactions_matched: { ar: "حركات بنكية مطابقة بانتظار التسوية", en: "Matched transactions awaiting reconciliation" },
+  payroll_pending_approval: { ar: "مسودات رواتب بانتظار الاعتماد", en: "Payroll drafts awaiting approval" },
+  corrections_pending_assessment: { ar: "تصحيحات بانتظار التقييم", en: "Corrections awaiting assessment" },
+  corrections_pending_approval: { ar: "تصحيحات بانتظار الاعتماد", en: "Corrections awaiting approval" },
+  corrections_pending_posting: { ar: "تصحيحات معتمدة بانتظار الترحيل", en: "Approved corrections awaiting posting" },
+  monthly_close_blocked: { ar: "فترات منتهية يمنع الإقفال فيها بنود مفتوحة", en: "Ended periods blocked from closing" },
+  monthly_close_ready: { ar: "فترات منتهية جاهزة للإقفال", en: "Ended periods ready to close" },
 };
 
-function AttentionSection({ isArabic, navigateToDiscovery }: { isArabic: boolean; navigateToDiscovery: Props["navigateToDiscovery"] }) {
+function AlertDetails({ alert, companyId, isArabic, navigateToDiscovery, onUnauthorized }: { alert: HomeAlert; companyId: string; isArabic: boolean; navigateToDiscovery: Props["navigateToDiscovery"]; onUnauthorized: () => void }) {
+  const [state, setState] = useState<{ status: "loading" } | { status: "error" | "denied" } | { status: "ok"; items: HomeAlertItem[] }>({ status: "loading" });
+  useEffect(() => {
+    const controller = new AbortController();
+    setState({ status: "loading" });
+    void fetchAlertItems(alert.key, controller.signal).then((result) => {
+      if (controller.signal.aborted) return;
+      if (result.status === "unauthorized") { onUnauthorized(); return; }
+      setState(result.status === "ok" ? { status: "ok", items: result.items } : { status: result.status });
+    });
+    return () => controller.abort();
+  }, [alert.key, alert.count, companyId]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (state.status === "loading") return <p role="status" className="home__attention-note">{isArabic ? "جارٍ تحميل السجلات…" : "Loading records…"}</p>;
+  if (state.status !== "ok") return <p role="alert" className="home__attention-note">{isArabic ? "تعذر تحميل السجلات المتأثرة." : "Could not load the affected records."}</p>;
+  const hidden = Math.max(0, alert.count - state.items.length);
+  return (
+    <ul className="home__attention-details" data-testid={`alert-details-${alert.key}`}>
+      {state.items.map((item) => {
+        const text = describeAlertItem(item, isArabic);
+        return (
+          <li key={item.id}>
+            <button type="button" className="home__attention-record" onClick={() => navigateToDiscovery(item.destination, item.parameters)}>
+              <span className="home__attention-record-title" dir="auto">{item.label || (isArabic ? "بدون وصف" : "No description")}{item.date ? ` · ${item.date}` : ""}{item.amount ? ` · ${formatMoney(item.amount)}` : ""}</span>
+              <span className="home__attention-record-reason">{text.reason}{text.blockers.length ? ` (${text.blockers.join(isArabic ? "، " : ", ")})` : ""}</span>
+              <span className="home__attention-record-action">{isArabic ? "المطلوب: " : "Required: "}{text.action}</span>
+            </button>
+          </li>
+        );
+      })}
+      {hidden > 0 && <li className="home__attention-note">{isArabic ? `و${hidden} سجلات أخرى. افتح القائمة الكاملة من الصفحة.` : `and ${hidden} more. Open the full list on the page.`}</li>}
+    </ul>
+  );
+}
+
+function AttentionSection({ isArabic, navigateToDiscovery, onUnauthorized }: { isArabic: boolean; navigateToDiscovery: Props["navigateToDiscovery"]; onUnauthorized: () => void }) {
   const state = useHomeAlerts();
+  const [expanded, setExpanded] = useState<string | null>(null);
   const reload = state?.reload;
+  const alertsCompany = state?.companyId;
+  // A company switch closes any open record list: it belongs to the previous company.
+  useEffect(() => { setExpanded(null); }, [alertsCompany]);
   const settled = state?.status === "ready" || state?.status === "error";
   // Refresh when returning to Home; the first load is already started by the provider.
   useEffect(() => { if (settled) reload?.(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -152,10 +199,16 @@ function AttentionSection({ isArabic, navigateToDiscovery }: { isArabic: boolean
       <ul className="home__attention-list">
         {group.rows.map((alert) => (
           <li key={alert.key}>
-            <button type="button" className="home__attention-item" data-alert-key={alert.key} onClick={() => navigateToDiscovery(alert.destination, alert.parameters)}>
-              <span className="home__attention-count">{alert.count}</span>
-              <span className="home__attention-label">{isArabic ? ALERT_LABELS[alert.key].ar : ALERT_LABELS[alert.key].en}</span>
-            </button>
+            <div className="home__attention-row">
+              <button type="button" className="home__attention-item" data-alert-key={alert.key} onClick={() => navigateToDiscovery(alert.destination, alert.parameters)}>
+                <span className="home__attention-count">{alert.count}</span>
+                <span className="home__attention-label">{isArabic ? ALERT_LABELS[alert.key].ar : ALERT_LABELS[alert.key].en}</span>
+              </button>
+              <button type="button" className="home__attention-toggle" aria-expanded={expanded === alert.key} aria-controls={`alert-details-${alert.key}`} onClick={() => setExpanded(expanded === alert.key ? null : alert.key)}>
+                {expanded === alert.key ? (isArabic ? "إخفاء السجلات" : "Hide records") : (isArabic ? "عرض السجلات" : "Show records")}
+              </button>
+            </div>
+            {expanded === alert.key && <div id={`alert-details-${alert.key}`}><AlertDetails alert={alert} companyId={state.companyId} isArabic={isArabic} navigateToDiscovery={navigateToDiscovery} onUnauthorized={onUnauthorized} /></div>}
           </li>
         ))}
       </ul>
@@ -674,7 +727,7 @@ export function Home({
         </section>
       )}
 
-      <AttentionSection isArabic={isArabic} navigateToDiscovery={navigateToDiscovery} />
+      <AttentionSection isArabic={isArabic} navigateToDiscovery={navigateToDiscovery} onUnauthorized={onUnauthorized} />
 
       {canViewClose && !loading && !error && monthOnlySelected && (
         <p className="home__month-note" role="status">

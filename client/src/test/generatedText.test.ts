@@ -40,4 +40,14 @@ describe('AUD-05 generated journal text is localized for display only', () => {
     expect(m('some_typed_key', 'en')).toBe('some_typed_key');
     expect(m(null, 'ar')).toBe('');
   });
+  it('localizes the opening-balance journal and the type keys written as line memos by partner, related-party and bank postings', () => {
+    expect(d('Opening balance', 'ar')).toBe('أرصدة افتتاحية');
+    expect(d('Opening balance', 'en')).toBe('Opening balance');
+    expect(d('Opening balance for 2027', 'ar')).toBe('Opening balance for 2027');
+    expect(m('dividend_declaration', 'ar')).toBe('إعلان توزيعات');
+    expect(m('loan_given', 'ar')).toBe('قرض ممنوح');
+    expect(m('bank_charge', 'ar')).toBe('رسوم بنكية');
+    expect(m('bank_charge', 'en')).toBe('Bank charge');
+    expect(m('bank_charge_note', 'ar')).toBe('bank_charge_note');
+  });
 });

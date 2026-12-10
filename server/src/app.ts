@@ -78,7 +78,7 @@ app.use('/api', validationErrorCodes);
 
 // Structured request logging. Never log bodies/cookies/auth tokens.
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  logger.info({ method: req.method, url: req.url }, 'request');
+  logger.info({ method: req.method, url: req.path }, 'request'); // path only: query strings can carry search terms, names or tokens (AUD-10)
   next();
 });
 

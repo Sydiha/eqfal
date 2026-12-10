@@ -36,7 +36,12 @@ export function validationErrorCodes(_req: Request, res: Response, next: NextFun
   res.json = ((body: unknown) => {
     if (res.statusCode === 400 && body && typeof body === 'object' && !Array.isArray(body)) {
       const b = body as Record<string, unknown>;
-      if (typeof b['error'] === 'string' && typeof b['code'] !== 'string') return json({ ...b, code: VALIDATION_FAILED });
+      if (typeof b['error'] === 'string' && typeof b['code'] !== 'string') {
+        // A malformed path identifier is a fact about the URL, not a guess: name it. Anything else stays generic.
+        const bad = badIdentifierParams((_req.params ?? {}) as Record<string, string | undefined>, typeof _req.route?.path === 'string' ? _req.route.path : '');
+        if (Object.keys(bad).length) return json({ ...b, code: INVALID_IDENTIFIER, fields: bad });
+        return json({ ...b, code: VALIDATION_FAILED });
+      }
     }
     return json(body);
   }) as Response['json'];
@@ -58,4 +63,52 @@ export function reportRangeIssue(from: string, to: string, yearStart: string, ye
   if (to > yearEnd) fields[keys.to] = REPORT_DATE_OUT_OF_YEAR;
   if (Object.keys(fields).length) return { code: REPORT_DATE_OUT_OF_YEAR, fields, message: 'The report dates must fall inside the selected fiscal year' };
   return null;
+}
+
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export const isUuidShape = (value: unknown): value is string => typeof value === 'string' && UUID_SHAPE.test(value);
+
+/**
+ * Exact reason a "create a period" body (fiscal_year_id, period_start, period_end) was refused, by field. Used by the VAT and
+ * monthly-close create routes. Only checks the same conditions their parsers enforce; null means the shape is valid.
+ */
+export function periodBodyIssues(body: unknown): { code: string; fields: FieldIssues; message: string } | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { code: INVALID_REQUEST_BODY, fields: {}, message: 'The request body must be a JSON object' };
+  const x = body as Record<string, unknown>;
+  const fields: FieldIssues = {};
+  if (x['fiscal_year_id'] === undefined || x['fiscal_year_id'] === null || x['fiscal_year_id'] === '') fields['fiscal_year_id'] = 'REQUIRED';
+  else if (!isUuidShape(x['fiscal_year_id'])) fields['fiscal_year_id'] = INVALID_IDENTIFIER;
+  for (const name of ['period_start', 'period_end']) {
+    if (x[name] === undefined || x[name] === null || x[name] === '') fields[name] = 'REQUIRED';
+    else if (!isCalendarDate(x[name])) fields[name] = INVALID_DATE;
+  }
+  if (Object.keys(fields).length) return { code: VALIDATION_FAILED, fields, message: 'Invalid period request' };
+  if ((x['period_end'] as string) < (x['period_start'] as string)) return { code: DATE_RANGE_INVALID, fields: { period_start: DATE_RANGE_INVALID, period_end: DATE_RANGE_INVALID }, message: 'The end date must not precede the start date' };
+  const unknown = Object.keys(x).filter((k) => !['fiscal_year_id', 'period_start', 'period_end'].includes(k));
+  if (unknown.length) return { code: INVALID_REQUEST_BODY, fields: {}, message: 'The request contains unsupported fields' };
+  return null;
+}
+export const INVALID_REQUEST_BODY = 'INVALID_REQUEST_BODY';
+
+/**
+ * Route patterns whose handler is verified to reject a non-UUID path identifier (each performs a UUID test on the named
+ * parameter before anything else). A parameter name alone proves nothing: other routes may take codes, keys or slugs, so
+ * every other route keeps the generic code. Add a pattern here only after checking its handler.
+ */
+export const VERIFIED_UUID_ROUTE_PARAMS: Readonly<Record<string, readonly string[]>> = {
+  '/vat-periods/:id': ['id'],
+  '/vat-periods/:id/close': ['id'],
+  '/vat-periods/:id/reopen': ['id'],
+  '/vat-adjustments/:id/review': ['id'],
+  '/vat-adjustments/:id/apply': ['id'],
+  '/employee-salary-advances/:id/approve': ['id'],
+  '/employee-salary-advances/:id/cancel-pending': ['id'],
+  '/employee-salary-advances/:id/issue': ['id'],
+};
+
+/** Names the verified UUID path parameters of this route that are not UUIDs. Unlisted routes yield nothing. */
+export function badIdentifierParams(params: Record<string, string | undefined>, routePath = ''): FieldIssues {
+  const out: FieldIssues = {};
+  for (const name of VERIFIED_UUID_ROUTE_PARAMS[routePath] ?? []) { const v = params[name]; if (typeof v === 'string' && !isUuidShape(v)) out[name] = INVALID_IDENTIFIER; }
+  return out;
 }
