@@ -2,6 +2,9 @@
 export const wave01Ar = {
   "independentScope": {
     "label": "نطاق البيانات",
+    "vat": "فترات ضريبة القيمة المضافة تُدار هنا بتواريخها الخاصة داخل السنة المالية، ولا تتبع الفترة المحددة في الشريط العلوي.",
+    "corrections": "حالات التصحيح لهذه الشركة بكل سنواتها. التواريخ داخل كل حالة مستقلة عن الفترة المحددة في الشريط العلوي.",
+    "sourceAuthority": "سلطة المصدر المحاسبي تُحدَّد لكل سنة مالية على حدة. تبدأ الصفحة بالسنة المحددة في الشريط العلوي، واختيارك للسنة هنا محلي ولا يغيّر الشريط العلوي.",
     "documents": "كل مستندات هذه الشركة. لا تتبع الفترة أو السنة المالية المحددة في الشريط العلوي؛ استخدم عوامل التصفية في الصفحة.",
     "auditLog": "سجل التدقيق لهذه الشركة ضمن عوامل التصفية أدناه. لا يتبع الفترة المحددة في الشريط العلوي.",
     "historicalRecords": "السجلات التاريخية المسجلة لهذه الشركة. مستقلة عن الفترة المحددة في الشريط العلوي.",
@@ -656,6 +659,9 @@ export const wave01Ar = {
 export const wave01En = {
   "independentScope": {
     "label": "Data scope",
+    "vat": "VAT periods are managed here on their own dates within a fiscal year. They are not driven by the header period.",
+    "corrections": "Correction cases of this company across all years. Dates inside each case are independent of the header period.",
+    "sourceAuthority": "Ledger source authority is set per fiscal year. This page starts from the header fiscal year; the year you pick here is local and does not change the header.",
     "documents": "All documents of this company. Not filtered by the header period or fiscal year; use the page filters.",
     "auditLog": "Audit trail of this company, within the filters below. Not filtered by the header period.",
     "historicalRecords": "Recorded historical records of this company. Independent of the header period.",

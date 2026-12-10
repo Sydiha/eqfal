@@ -1,3 +1,6 @@
+import { apiFieldErrors, dateRangeErrors, focusFirstInvalid, type FieldErrors } from "../forms/apiFieldErrors";
+import { FieldError, fieldA11y } from "./FieldError";
+import { localizeJournalDescription } from "../labels/generatedText";
 import { formatMoney, sumMoney } from "../money-format";
 import { ApiError, apiErrorMessage, parseApiError, toApiError } from "../api/apiError";
 import { DeleteRecordAction } from "./DeleteRecordAction";
@@ -260,6 +263,7 @@ export function Accounting({
   const [sources, setSources] = useState<OperationalSource[]>([]);
   const [loading, setLoading] = useState(canView);
   const [error, setError] = useState(false);
+  const [reportFieldErrors, setReportFieldErrors] = useState<FieldErrors>({});
   const [vatRecognitionError, setVatRecognitionError] = useState(false);
   const [codedError, setCodedError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<
@@ -503,9 +507,11 @@ export function Accounting({
   const changesInEquityYear = years.find((year) => year.id === changesInEquityYearId) ?? years[0];
   const resolvedScope = financialScope ? resolveReportScope(financialScope, years) : null;
   const globalReports = !!financialScope && !reportOverride;
+  const textLang = i18n.language.toLowerCase().startsWith("ar") ? "ar" : "en";
+  // AUD-05: generated descriptions are localized only for display; the stored text and audit evidence are unchanged.
   const journalDescription = (journal: Journal) => journal.reversal_of_journal_id
-    ? t("journalReversal.description", { description: journal.description.replace(/^Reversal of journal:\s*/i, "") })
-    : journal.description;
+    ? t("journalReversal.description", { description: localizeJournalDescription(journal.description.replace(/^Reversal of journal:\s*/i, ""), textLang) })
+    : localizeJournalDescription(journal.description, textLang);
   if (!canView)
     return (
       <section className="panel">
@@ -839,6 +845,7 @@ export function Accounting({
     e: FormEvent<HTMLFormElement>,
   ) => {
     e.preventDefault();
+    const formElement = e.currentTarget;
     const d = new FormData(e.currentTarget);
     // B3: in global mode the fiscal year and dates come only from DateContext; the form supplies just the ledger account.
     const scoped = globalReports ? (resolvedScope?.status === "ready" ? resolvedScope : null) : undefined;
@@ -849,6 +856,21 @@ export function Accounting({
       scopedRequest ? String((name === "start_date" ? scopedRequest.start : name === "end_date" ? scopedRequest.end : scopedRequest.asOf) ?? "") : String(d.get(name));
     const yearName = years.find((y) => y.id === year)?.name ?? "";
     const yearLabel = scoped ? scopeLabel(scoped, kind) : `${t("accounting.fiscalYear")}: ${yearName}`;
+    // AUD-01: a reversed or out-of-year range is explained next to the date fields before anything is sent.
+    setReportFieldErrors({});
+    if (kind !== "trial" && kind !== "ledger" && kind !== "financialPosition" && !scopedRequest) {
+      const bounds = years.find((y) => y.id === year);
+      const rangeProblems = dateRangeErrors(
+        { from: field("start_date"), to: field("end_date"), fromName: "start_date", toName: "end_date" },
+        t,
+        bounds ? { start: bounds.start_date, end: bounds.end_date } : undefined,
+      );
+      if (Object.keys(rangeProblems).length) {
+        setReportFieldErrors(rangeProblems);
+        focusFirstInvalid(e.currentTarget);
+        return;
+      }
+    }
     const seq = ++reportSeq.current;
     const current = () => seq === reportSeq.current;
     setStatementBlocked(false);
@@ -902,7 +924,13 @@ export function Accounting({
         setStatementBlocked(true);
         if (reportError.code === "CASH_FLOW_CLASSIFICATION_BLOCKED" && Array.isArray(reportError.details)) setCashFlowBlockers(reportError.details as CashFlowBlockerView[]);
       }
-      else setError(true);
+      else {
+        const problems = apiFieldErrors(reportError, t);
+        if (problems) {
+          setReportFieldErrors({ ...problems.messages, ...Object.fromEntries(problems.invalid.filter((n) => !(n in problems.messages)).map((n) => [n, ""])) });
+          focusFirstInvalid(formElement);
+        } else failMutation(reportError);
+      }
     }
   };
   const externalNoticeView = (kind: ReportKind) => {
@@ -917,7 +945,7 @@ export function Accounting({
   };
   const exportBase = { ar: i18n.language.startsWith("ar"), company: companyName, generatedAt: generatedStamp() };
   const trialExport = reportScope.trial && exportMeta.trial && trial.length > 0 ? trialBalanceExport({ ...exportBase, t, accountName, sum: sumAmounts, rows: trial, yearName: exportMeta.trial.yearName }) : null;
-  const ledgerExport = reportScope.ledger && exportMeta.ledger && ledger.length > 0 ? generalLedgerExport({ ...exportBase, t, sum: sumAmounts, rows: ledger, ...exportMeta.ledger }) : null;
+  const ledgerExport = reportScope.ledger && exportMeta.ledger && ledger.length > 0 ? generalLedgerExport({ ...exportBase, t, sum: sumAmounts, rows: ledger.map((row) => ({ ...row, description: localizeJournalDescription(row.description, textLang).replace(/[\u2066-\u2069]/g, "") })), ...exportMeta.ledger }) : null;
   const statementMeta = exportMeta.statement;
   // Cut-over years only: imported (to D) / native (after D) profit-or-loss columns.
   const split = tab === "profitOrLoss" && statement?.profit_or_loss_split ? statement.profit_or_loss_split : null;
@@ -1347,7 +1375,7 @@ export function Accounting({
                       <tr key={`${source.source_type}-${source.source_id}`}>
                         <td className="ac-tab__num">{source.accounting_date}</td>
                         <td>{source.source_type}</td>
-                        <td className="ac-tab__wide">{source.description}</td>
+                        <td className="ac-tab__wide">{localizeJournalDescription(source.description, textLang)}</td>
                         <td className="ac-tab__num">{formatMoney(source.amount)}</td>
                         <td className="ac-tab__num">{source.reference ?? "—"}</td>
                         <td>
@@ -1943,7 +1971,7 @@ export function Accounting({
                     >
                       <td className="ac-tab__num">{r.accounting_date}</td>
                       <td className="ac-tab__num">{r.reference ?? r.journal_id.slice(0, 8)}</td>
-                      <td className="ac-tab__wide">{r.description}</td>
+                      <td className="ac-tab__wide">{localizeJournalDescription(r.description, textLang)}</td>
                       <td className="ac-tab__num">{formatMoney(r.debit)}</td>
                       <td className="ac-tab__num">{formatMoney(r.credit)}</td>
                       <td className="ac-tab__num">{formatMoney(r.running_balance)}</td>
@@ -1975,8 +2003,9 @@ export function Accounting({
             {!globalReports && <>
             <label className="ac-tab__field ac-tab__field--year"><span>{t("accounting.fiscalYear")}</span><select name="fiscal_year_id" required {...(tab === "changesInEquity" || tab === "cashFlow" ? { value: changesInEquityYear?.id ?? "", onChange: (event) => setChangesInEquityYearId(event.target.value) } : {})}>{years.map((y) => <option key={y.id} value={y.id}>{y.name}</option>)}</select></label>
             {tab === "financialPosition" ? <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.statements.asOf")}</span><input name="as_of_date" type="date" defaultValue={years[0]?.end_date} required /></label> : <>
-              <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.discovery.from")}</span><input key={`${tab}-${changesInEquityYear?.id}-start`} name="start_date" type="date" defaultValue={tab === "changesInEquity" ? changesInEquityYear?.start_date : years[0]?.start_date} required /></label>
-              <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.discovery.to")}</span><input key={`${tab}-${changesInEquityYear?.id}-end`} name="end_date" type="date" defaultValue={tab === "changesInEquity" ? changesInEquityYear?.end_date : years[0]?.end_date} required /></label>
+              <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.discovery.from")}</span><input key={`${tab}-${changesInEquityYear?.id}-start`} name="start_date" type="date" {...fieldA11y("report-start_date", "start_date" in reportFieldErrors)} defaultValue={tab === "changesInEquity" ? changesInEquityYear?.start_date : years[0]?.start_date} required /></label>
+              <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.discovery.to")}</span><input key={`${tab}-${changesInEquityYear?.id}-end`} name="end_date" type="date" {...fieldA11y("report-end_date", "end_date" in reportFieldErrors)} defaultValue={tab === "changesInEquity" ? changesInEquityYear?.end_date : years[0]?.end_date} required /></label>
+              {Object.values(reportFieldErrors).some(Boolean) && <div className="ac-tab__field-errors">{Object.entries(reportFieldErrors).filter(([, m]) => m).map(([n, m]) => <FieldError key={n} id={`report-${n}-error`}>{m}</FieldError>)}</div>}
             </>}
             </>}
             <button className="primary ac-tab__primary" disabled={scopeNotReady}>{t("accounting.run")}</button>

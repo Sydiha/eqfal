@@ -106,3 +106,33 @@ body>.modal-backdrop{z-index:1000}
 .date-input__native{position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none;border:0;padding:0}
 .date-input__row{display:flex;align-items:center;gap:6px;max-width:100%}.date-input__row .date-input{flex:1 1 auto;min-width:0}.date-input__row .date-input__picker{margin-inline-start:0;flex:none}
 .form-validation-error{display:block;margin-top:.25rem;color:var(--danger,#ad2e2e);font-size:.875rem;line-height:1.35}
+
+/* Shared inline field errors (AUD-04): one pattern for every screen. */
+.eq-field { display: flex; flex-direction: column; gap: .3rem; min-width: 0; }
+.eq-field-hint { margin: 0; color: var(--muted, #5b6472); font-size: .8rem; }
+.eq-field-error { margin: 0; color: var(--danger, #b42318); font-size: .82rem; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.eq-field-error::before { content: "⚠ "; }
+input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--danger, #b42318) !important; outline-color: var(--danger, #b42318); }
+.ac-tab__field-errors { flex: 1 1 100%; display: flex; flex-direction: column; gap: .25rem; }
+
+/* Contrast (AUD UI): muted/secondary text was ~2.4:1 on the light surfaces; keep the same hue, reach >= 4.5:1. */
+:root { --muted: #566474; --home-muted: #566474; }
+.home__kpi-label, .home__kpi-scope, .home__date, .home__greeting, .home__month-note { color: #566474 !important; }
+.user-role { color: #3f4c5a !important; }
+/* White on the #00b894 accent was 2.5:1; filled primary buttons use the palette's deeper green (#047857, 5.5:1). */
+.pt-view .pt-primary { background: #047857; }
+.pt-view .pt-primary:hover { background: #065f46; }
+.mantine-Tabs-tabLabel, .mantine-InputWrapper-label { color: #3f4c5a !important; }
+
+/* Mobile: a row of tabs/actions must never hide an action off-screen with no cue; let it wrap instead. */
+@media (max-width: 640px) {
+  [role="tablist"], .shared-subnavigation { flex-wrap: wrap; overflow-x: visible; row-gap: 4px; }
+  [role="tablist"] > [role="tab"] { flex: 0 1 auto; white-space: normal; text-align: center; }
+}
+
+/* Annual closing: the package manifest repeats the readiness domains, so it starts collapsed to cut the crowding. */
+details.ac-collapsible > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: .5rem; }
+details.ac-collapsible > summary::-webkit-details-marker { display: none; }
+details.ac-collapsible > summary::before { content: "▸"; color: var(--muted, #566474); }
+details.ac-collapsible[open] > summary::before { content: "▾"; }
+details.ac-collapsible > summary h2 { margin: 0; }

@@ -1,11 +1,11 @@
 # EQFAL Project State
 
-**Last updated:** 2026-12-07
+**Last updated:** 2026-12-10
 **Repository:** Sydiha/eqfal
 **Branch:** main
 
 ## Current Baseline
-- **Reconciled against main:** `2dd9c0e08f8c3087c0f69449830d48adc8e79a4b` (PR #640). GitHub `main` is the source of truth and may be ahead.
+- **Reconciled against main:** `0d766e848c94c0950f462a971e442e5ed9e53c3d` (PR #651). Merged since Wave 02: #641–#651 (migrations 139–143). Open old PRs #464 and #600 are untouched. GitHub `main` is the source of truth and may be ahead.
 - **Wave 02 (B1–B6): DEVELOPMENT-COMPLETE, CONDITIONALLY ACCEPTED by the Owner.** Merged: #633 B1, #634 B2, #635 B3, #636 B4, #638 B5, #639 B6, #637 (CI flake fixes), #640 (acceptance fixes #3 cut-over messages, #4 reversed journal range). Client-only; no server, schema, accounting, or permission change. Not deployed.
 - **Owner manual UAT (stated by Owner, not repository evidence):** reversed journal date-range validation; monthly P&L scope; VAT missing-match; VAT manual selection; VAT quarterly matching; company switch in VAT UI.
 - **Last recorded automated evidence (acceptance branch, 2026-12-06):** client 1445/1445, typecheck and build passed; server 2136 passed, 935 PG tests skipped (no DATABASE_URL), 0 failed. Not re-run in this docs task.
@@ -30,7 +30,7 @@ Note: `TODO.md`/`docs/EXECUTION_ROADMAP.md` use a separate 1–15 numbering (las
 - **R3 historical years rebuild:** historical-records foundation exists (mig 096); completeness not assessed.
 - **Mode 3 external accounting (098), extended opening reconciliation, CoA import navigation:** Deferred.
 
-## Migration Inventory (repo: 001–097, 099–138; **098 intentionally absent**, reserved, NOT authorized)
+## Migration Inventory (repo: 001–097, 099–143; **098 intentionally absent**, reserved, NOT authorized)
 Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical report = a past report, not re-verified. Unknown = no evidence.
 | Mig | Feature | Status |
 |-----|---------|--------|
@@ -40,6 +40,7 @@ Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical repor
 | 089–095 | Personal payments … user display_name | Unknown |
 | 104–137 | Drafts, Zakat, bank/cash, employee cost, payroll, authorization, advances, bonuses | Unknown (files present) |
 | 138 | Employee advance installments (ADVANCE-PLAN-01 PR-A) | Current application status unverified; last historical report says not applied. |
+| 139–143 | Banking/partners/related parties (139–140), corrections (141), group reporting (142), eliminations/restatements (143) | Applied only on disposable local/CI databases; NOT applied on any shared environment. |
 Other environments (Production/Staging): Unknown for all. Server start applies pending migrations, so applying anywhere needs Owner approval. Known: 059/060 failed on an empty DB (historical report).
 
 ## Release Blockers (pending verification)
@@ -73,12 +74,13 @@ Merge to main; applying any migration in any environment (incl. 138); Zakat poli
 ## Next Exact Step (Phase F)
 - Owner decides whether to approve applying migrations 104–138 to Replit TEST. After that, run UAT on Replit TEST at one SHA (payroll and bonuses first), together with the PostgreSQL verification and the Wave 02 AR/EN desktop/mobile and Cutover checks. No new features.
 
----
+## CI and PostgreSQL coverage (read from `.github/workflows/ci.yml`)
+- CI job `verify` starts a `postgres:16` service, sets `DATABASE_URL` and `REQUIRE_POSTGRES_TESTS=true`, runs typecheck, `migrate-cli.ts`, `npm test` and build. PostgreSQL-dependent tests therefore DO run in CI (older notes saying otherwise are wrong).
+
+## C4/C5, group and corrections: implemented vs unsupported (after #647, #648, #649)
+- Implemented: post-closing correction cases (C1–C3); group aggregation, evidence-backed eliminations, group statements, group comparatives and approved restatement overlays (company scope only with an approved correction case; group scope on an approved run).
+- Unsupported / needs accountant policy: company-level comparative restatement policy, cumulative-effect entries, FX translation, associates/joint arrangements, goodwill/NCI, unrealized intercompany profit, carry-forward of prior-period adjustments. Group statements stay blocked unless complete and exactly reconciled.
+
+## Remediation batch 1 (2026-12-10, PR pending Owner review)
+- AUD-01..05, 07, 08 (partial), 09 addressed: stable validation codes + field errors, display-time AR/EN journal text, period-scope fixes, browser-found UI fixes. No migration, accounting rule or posted record changed. See the PR for the finding-to-fix matrix.
 *Keep under 100 lines.*
-
-## Post-closing accounting corrections (C1+C2+C3, 2026-12-08, PR pending review, mig 141 NOT applied anywhere)
-- Case workflow (draft→assessed→approved→fully_posted), evidence, impact view, versioned addendum to finalized auditor packages. Closed years and posted journals are never modified; corrections post as new journals in open periods.
-- Accountant decides classification, materiality, treatment and accounts (no thresholds, no default retained earnings). Material prior-period errors, tax/VAT/Zakat and source-controlled/subledger accounts cannot be posted here. C4 (comparatives) and C5 (restatement) deferred.
-
-## Group eliminations, statements, comparatives, restatements (2026-12-08, PR pending review, mig 143 NOT applied anywhere)
-- Needs 141+142 first (139-142 still unapplied). Evidence-backed elimination proposals from related-party ledger journals; apply/dismiss need reason+evidence; run approval blocked while open. Group equity/cash-flow/comparative statements are supported only when complete and reconciled, else blocked. Restatements = approved overlay (company: via approved restatement-deferred case; group: on approved run); no ledger/run/package change. Details: docs/GROUP_ELIMINATIONS_RESTATEMENTS.md.

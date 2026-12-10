@@ -1,3 +1,4 @@
+import { IndependentScopeNote } from './IndependentScopeNote';
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from './Dialog';
@@ -64,6 +65,7 @@ function CorrectionsView({ capabilities, onUnauthorized }: { capabilities: strin
   return <section className="pt-view rp-view" aria-labelledby="cor-title">
     <h2 id="cor-title">{t('corrections.title')}</h2>
     <p className="pt-muted">{t('corrections.description')}</p>
+    <IndependentScopeNote page="corrections"/>
     {problem && <WorkspaceState tone="error">{problem}</WorkspaceState>}
     <div className="rp-tabs" role="tablist">{(['cases', 'addenda', ...(has('restatement.view') ? ['restatements', 'comparative'] : [])] as Array<'cases' | 'addenda' | 'restatements' | 'comparative'>).map((k) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'is-active' : ''} onClick={() => setTab(k)}>{t(`corrections.tabs.${k}`)}</button>)}</div>
     {loading ? <WorkspaceState>{t('corrections.loading')}</WorkspaceState> : tab === 'cases' ? <div>

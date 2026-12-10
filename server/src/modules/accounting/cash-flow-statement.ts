@@ -1,3 +1,4 @@
+import { reportRangeIssue, type FieldIssues } from '../../shared/validation-errors';
 import { Pool, PoolClient } from 'pg';
 import type { CashFlowCategory, CashRole } from './account-classification.router';
 import { assertCashFlowRange, CUTOVER_BOUNDS_SQL, CutoverBounds } from './external-period-guard';
@@ -6,7 +7,7 @@ import { cents, money as exactMoney, SupplementLine } from './cutover-supplement
 
 export const CASH_FLOW_CLASSIFICATION_CODE='CASH_FLOW_CLASSIFICATION_BLOCKED';
 
-export class CashFlowValidationError extends Error{}
+export class CashFlowValidationError extends Error{constructor(message:string,readonly code?:string,readonly fields?:FieldIssues){super(message);}}
 export class CashFlowNotFoundError extends Error{}
 export class CashFlowClassificationError extends Error{
   constructor(readonly blockers:CashFlowBlocker[]){super('Cash flow statement is blocked by unmapped or ambiguous cash activity');}
@@ -40,7 +41,7 @@ export class CashFlowStatementService{
       )).rows[0];
       if(!year)throw new CashFlowNotFoundError();
       const from=start??year.start_date,to=end??year.end_date;
-      if(!validDate(from)||!validDate(to)||from>to||from<year.start_date||to>year.end_date)throw new CashFlowValidationError('Invalid report date range');
+      {const rangeIssue=reportRangeIssue(from,to,year.start_date,year.end_date);if(rangeIssue)throw new CashFlowValidationError(rangeIssue.message,rangeIssue.code,rangeIssue.fields);}
       // S2: a cut-over year's statement may start on 1 Jan only with an approved, reconciled cash-flow supplement (spec v2 E/F); otherwise the
       // S1 rule stands (no period on or before D). January-1 companies never reach the supplement query.
       const disclosure=year.cutover_to?await loadCutoverDisclosure(client,companyId,fiscalYearId):null;

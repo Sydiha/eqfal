@@ -318,4 +318,42 @@ describe('Owner-approved Home financial overview', () => {
     fireEvent.click(screen.getByText('switch'));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/manager-financial-snapshot?period_id=period-2', expect.anything()));
   });
+
+  it('AUD-07: a slow response for the previous period never overwrites the figures of the selected period', async () => {
+    const metric = (amount: string) => ({ metrics: { current_month_sales: { state: 'available', amount } } });
+    let releaseFirst: (r: Response) => void = () => {};
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url === '/api/auth/session') return Promise.resolve(new Response(JSON.stringify({ user: { id: 'u1', email: 'user@example.com' }, allowedCompanies: [], activeCompanyId: null, capabilities: [] }), { status: 200 }));
+      if (url === '/api/manager-financial-snapshot?period_id=period-1') return new Promise<Response>((resolve) => { releaseFirst = resolve; });
+      if (url === '/api/manager-financial-snapshot?period_id=period-2') return Promise.resolve(new Response(JSON.stringify(metric('222.00')), { status: 200 }));
+      return Promise.resolve(new Response(JSON.stringify({ metrics: {} }), { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const base: DateContextState = {
+      companyId: 'co-1', selectedFiscalYearId: 'fy-1', availableFiscalYears: [], selectedPeriodId: 'period-1',
+      availablePeriodsForSelectedYear: [], periodMode: 'specific', isLoading: false, error: null,
+      onSelectFiscalYear: async () => {}, onSelectPeriod: () => {}, loadFiscalYears: async () => {}, loadPeriodsForYear: async () => [],
+    };
+    function Harness() {
+      const [periodId, setPeriodId] = useState('period-1');
+      return (
+        <DateContext.Provider value={{ ...base, selectedPeriodId: periodId }}>
+          <button onClick={() => setPeriodId('period-2')}>switch</button>
+          <AuthProvider>
+            <CompanyProvider allowedCompanies={[{ id: 'co-1', name: 'Company One' }]} initialCompanyId="co-1">
+              <Home capabilities={['document.view']} navigate={navigate} navigateToDiscovery={navigateToDiscovery} onUnauthorized={onUnauthorized} />
+            </CompanyProvider>
+          </AuthProvider>
+        </DateContext.Provider>
+      );
+    }
+    render(<Harness />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/manager-financial-snapshot?period_id=period-1', expect.anything()));
+    fireEvent.click(screen.getByText('switch'));
+    expect(await screen.findByText(/222\.00/)).toBeInTheDocument();
+    releaseFirst(new Response(JSON.stringify(metric('111.00')), { status: 200 }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByText(/111\.00/)).toBeNull();
+    expect(screen.getAllByText(/222\.00/).length).toBeGreaterThan(0);
+  });
 });

@@ -1,6 +1,7 @@
 import { NextFunction, Request, RequestHandler, Response, Router } from 'express';
 import pool from '../../db/pool';
 import { getAuthenticatedContext, requireActiveCompany, requireAuth, requireCapability } from '../auth/auth.middleware';
+import { DATE_RANGE_INVALID, INVALID_DATE, VALIDATION_FAILED, validationBody, type FieldIssues } from '../../shared/validation-errors';
 import { auditLogFacets, searchAuditLog, AuditLogFilters } from './audit-log.query';
 
 /**
@@ -14,8 +15,22 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const asyncRoute = (handler: (req: Request, res: Response) => Promise<void>): RequestHandler =>
   (req: Request, res: Response, next: NextFunction) => void handler(req, res).catch(next);
 const guards = [requireAuth, requireActiveCompany, requireCapability('audit.view')];
-const BAD = { error: 'Invalid audit log request' };
 const MAX_LIMIT = 100;
+
+/** Names the filter(s) that made the request invalid so the screen can point at them (AUD-02). */
+function auditLogIssue(query: Request['query']) {
+  const fields: FieldIssues = {};
+  const from = single(query.from, 10), to = single(query.to, 10);
+  if (from === null || (from && !validDate(from))) fields['from'] = INVALID_DATE;
+  if (to === null || (to && !validDate(to))) fields['to'] = INVALID_DATE;
+  if (!fields['from'] && !fields['to'] && from && to && from > to) { fields['from'] = DATE_RANGE_INVALID; fields['to'] = DATE_RANGE_INVALID; }
+  for (const key of ['entity_id', 'actor_user_id']) { const v = single(query[key], 36); if (v === null || (v && !UUID.test(v))) fields[key] = 'INVALID_IDENTIFIER'; }
+  for (const [key, max] of [['q', 200], ['action', 100], ['entity_type', 100]] as const) if (single(query[key], max) === null) fields[key] = 'VALUE_TOO_LONG';
+  for (const key of ['limit', 'offset']) { const v = single(query[key], 9); if (v === null || (v !== undefined && !/^\d+$/.test(v))) fields[key] = 'INVALID_NUMBER'; }
+  const issues = Object.values(fields);
+  const code = issues.includes(DATE_RANGE_INVALID) ? DATE_RANGE_INVALID : issues.includes(INVALID_DATE) ? INVALID_DATE : VALIDATION_FAILED;
+  return validationBody(code, fields, 'Invalid audit log request');
+}
 
 function single(value: unknown, max: number): string | null | undefined {
   if (value === undefined) return undefined;
@@ -48,7 +63,7 @@ function parseFilters(query: Request['query']): AuditLogFilters | null {
 auditLogRouter.get('/audit-log', ...guards, asyncRoute(async (req, res) => {
   if (!pool) { res.status(503).json({ error: 'Database unavailable', code: 'DB_UNAVAILABLE' }); return; }
   const filters = parseFilters(req.query);
-  if (!filters) { res.status(400).json(BAD); return; }
+  if (!filters) { res.status(400).json(auditLogIssue(req.query)); return; }
   const companyId = getAuthenticatedContext(req)!.activeCompanyId!;
   const salaryVisible = getAuthenticatedContext(req)!.capabilities.includes('employee_cost.salary.view');
   const result = await searchAuditLog(pool, companyId, filters, salaryVisible, getAuthenticatedContext(req)!.capabilities.includes('payroll.view'));

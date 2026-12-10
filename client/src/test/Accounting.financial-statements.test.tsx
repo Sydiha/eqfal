@@ -105,4 +105,40 @@ describe('Accounting financial statements',()=>{
   expect(fetchMock.mock.calls.some(([url])=>url===`/api/journals/${reversal.id}`)).toBe(true);
   expect(reversal.description).toBe('Reversal of journal: Original expense');
  });
+
+ it('AUD-01: a reversed range is explained next to the end date, nothing is requested, and focus moves to the field',async()=>{
+  const fetchMock=vi.fn(async(url:string)=>new Response(JSON.stringify(url.startsWith('/api/financial-statements/')?profit:base(url))));
+  vi.stubGlobal('fetch',fetchMock);
+  render(<Accounting canView canCreateChart={false} canEditChart={false} canCreateJournal={false} canEditJournal={false} canPost={false} onUnauthorized={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('tab',{name:'Profit or Loss'}));
+  fireEvent.change(screen.getByLabelText('From accounting date'),{target:{value:'2026-06-01'}});
+  fireEvent.change(screen.getByLabelText('To accounting date'),{target:{value:'2026-02-01'}});
+  fireEvent.click(screen.getByRole('button',{name:'Run report'}));
+  expect(await screen.findByText('The end date must not precede the start date.')).toBeInTheDocument();
+  expect(screen.getByLabelText('From accounting date')).toHaveAttribute('aria-invalid','true');
+  expect(fetchMock.mock.calls.some(([u])=>String(u).includes('/api/financial-statements/'))).toBe(false);
+ });
+
+ it('AUD-01: a range outside the fiscal year is explained in Arabic beside the offending date',async()=>{
+  await i18n.changeLanguage('ar');
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>new Response(JSON.stringify(url.startsWith('/api/financial-statements/')?profit:base(url)))));
+  render(<Accounting canView canCreateChart={false} canEditChart={false} canCreateJournal={false} canEditJournal={false} canPost={false} onUnauthorized={vi.fn()}/>);
+  const tab=await screen.findByRole('tab',{name:i18n.t('accounting.tabs.profitOrLoss')});
+  fireEvent.click(tab);
+  const to=document.querySelector('input[name="end_date"]') as HTMLInputElement;
+  fireEvent.change(to,{target:{value:'2027-03-01'}});
+  fireEvent.click(screen.getByRole('button',{name:i18n.t('accounting.run')}));
+  expect(await screen.findByText(i18n.t('errors.REPORT_DATE_OUT_OF_YEAR'))).toBeInTheDocument();
+  expect(i18n.t('errors.REPORT_DATE_OUT_OF_YEAR')).toMatch(/السنة المالية/);
+  expect(to).toHaveAttribute('aria-invalid','true');
+ });
+
+ it('AUD-01: a server DATE_RANGE_INVALID names the fields instead of a generic failure',async()=>{
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.startsWith('/api/financial-statements/')?new Response(JSON.stringify({error:'Invalid request',code:'DATE_RANGE_INVALID',fields:{start_date:'DATE_RANGE_INVALID',end_date:'DATE_RANGE_INVALID'}}),{status:400}):new Response(JSON.stringify(base(url)))));
+  render(<Accounting canView canCreateChart={false} canEditChart={false} canCreateJournal={false} canEditJournal={false} canPost={false} onUnauthorized={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('tab',{name:'Profit or Loss'}));
+  fireEvent.click(screen.getByRole('button',{name:'Run report'}));
+  expect(await screen.findByText('The end date must not precede the start date.')).toBeInTheDocument();
+  expect(screen.queryByText(/could not be loaded|error/i)).not.toBeInTheDocument();
+ });
 });

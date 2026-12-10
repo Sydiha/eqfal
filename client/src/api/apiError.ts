@@ -204,3 +204,9 @@ export function screenErrorMessage(reason: unknown, t: Translate, fallback: stri
   if (error.status === 403) return t('errors.FORBIDDEN');
   return fallback;
 }
+
+/** Localized message only when the failure is a real API refusal with a known code; '' otherwise so the caller keeps its own fallback. */
+export function codedErrorMessage(reason: unknown, t: Translate): string {
+  if (!(reason instanceof ApiError) || reason.network) return '';
+  return screenErrorMessage(reason, t, '');
+}

@@ -97,6 +97,11 @@ describe('Accruals & Prepayments workspace',()=>{
   (fetch as ReturnType<typeof vi.fn>).mockImplementationOnce(async()=>new Response('stack trace secret',{status:409}));
   fireEvent.click(buttons[0]);expect(await screen.findByRole('alert')).toHaveTextContent('Could not load or save data.');expect(screen.queryByText(/stack trace/)).not.toBeInTheDocument();
  });
+ it('AUD-04: a coded 400 refusal explains what to fix instead of the generic banner',async()=>{
+  mount();await openSchedule();const buttons=await screen.findAllByRole('button',{name:'Post period'});
+  (fetch as ReturnType<typeof vi.fn>).mockImplementationOnce(async()=>new Response(JSON.stringify({error:'Invalid request',code:'INVALID_DATE',fields:{recognition_date:'INVALID_DATE'}}),{status:400}));
+  fireEvent.click(buttons[0]);expect(await screen.findByRole('alert')).toHaveTextContent('Enter a valid date, for example 2026-03-31.');
+ });
  it('offers editing only for draft adjustments',async()=>{
   mount();await screen.findByText('Prepaid rent');expect(screen.getAllByRole('button',{name:'Update'})).toHaveLength(1);
  });

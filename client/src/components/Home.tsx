@@ -1,11 +1,11 @@
 import { ExportButtons } from "./ExportButtons";
 import { useActiveCompanyName } from "../context/CompanyContext";
 import { generatedStamp, managementSummaryExport, sumDecimals, type ManagementMetric } from "../export/reportExport";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "@fontsource/readex-pro";
 import "./HomeApproved.css";
 import { useTranslation } from "react-i18next";
-import { formatDisplayDate } from "../date-format";
+import { formatDisplayDate, formatDisplayDateLtr } from "../date-format";
 import { isMonthOnlyPeriodId, MONTH_PERIOD_PREFIX, useDateContext } from "../context/DateContext";
 import { formatMoney, sumMoney } from '../money-format';
 import { isActionable, useHomeAlerts, visibleHomeAlerts, type HomeAlert } from "./homeAlerts";
@@ -264,8 +264,13 @@ export function Home({
     if (canViewClose) void load();
   }, [canViewClose]);
 
+  // AUD-07: only the response for the CURRENT period may populate the KPIs; a slower earlier response is dropped
+  // and the previous period's figures are cleared at once so they never sit under another period's label.
+  const snapshotRequest = useRef(0);
   const loadSnapshot = async () => {
     if (!canViewSnapshot) return;
+    const requestId = ++snapshotRequest.current;
+    setSnapshot(null);
     try {
       // Period is resolved server-side within the active company; "all" mode scopes to the fiscal year.
       const params = new URLSearchParams();
@@ -283,6 +288,7 @@ export function Home({
       if (!response.ok) throw new Error(String(response.status));
       const payload = (await response.json()) as Partial<FinancialSnapshot>;
       if (!payload.metrics) throw new Error("Invalid snapshot");
+      if (requestId !== snapshotRequest.current) return;
       setSnapshot(payload as FinancialSnapshot);
     } catch {
       // Snapshot load error - will display unavailable values in KPI cards
@@ -623,7 +629,7 @@ export function Home({
             <>
               {" "}
               <bdi dir="ltr" className="home__subtitle-range" data-testid="home-period-range">
-                ({formatDisplayDate(periodRange.from, i18n.language)} – {formatDisplayDate(periodRange.to, i18n.language)})
+                ({formatDisplayDateLtr(periodRange.from, i18n.language)} – {formatDisplayDateLtr(periodRange.to, i18n.language)})
               </bdi>
             </>
           )}
