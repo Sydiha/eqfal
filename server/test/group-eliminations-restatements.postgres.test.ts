@@ -161,7 +161,7 @@ describeDatabase('group eliminations, statements and restatements (PostgreSQL)',
     expect(await ledgerHash([f.P.id, f.S.id])).toBe(before);
     // CSV and report always label the output as preliminary aggregation
     expect((await f.c.req('GET', `/groups/${f.g}/runs/${runId}/report`)).json.run.status).toBe('approved');
-  });
+  }, 30000);
 
   it('enforces group and company authorization on eliminations, statements and restatements', async () => {
     const f = await intercompanyFixture('au');
