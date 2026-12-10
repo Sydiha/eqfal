@@ -108,6 +108,7 @@ personalPaymentRouter.get('/personal-payments', ...read, run(async (s, q, r) => 
   const from = q.query['from'];
   const to = q.query['to'];
   if (payerId === null || (status !== undefined && (typeof status !== 'string' || !STATUSES.includes(status))) || (from !== undefined && !validDate(from)) || (to !== undefined && !validDate(to))) throw bad();
+  if (typeof from === 'string' && typeof to === 'string' && to < from) throw bad('Invalid date range: the "to" date is before the "from" date');
   const limit = q.query['limit'] === undefined ? 200 : Number(q.query['limit']);
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw bad();
   r.json(await s.list(ctx(q).activeCompanyId, { payerId, status: status as string | undefined, from: from as string | undefined, to: to as string | undefined, limit }));

@@ -28,6 +28,9 @@ const date = (v: unknown) => {
   if (Number.isNaN(t) || year < 1900 || year > 2999 || new Date(t).toISOString().slice(0, 10) !== v) throw bad('Invalid date');
   return v;
 };
+/** A reversed or empty range gets its own stable code so the client can point at the two date fields instead of a generic message. */
+const rangeErr = () => gErr(400, 'GROUP_DATE_RANGE_INVALID', 'Invalid date range: the end date is before the start date');
+const span = (from: string, to: string | null) => { if (to && to < from) throw rangeErr(); };
 const optDate = (v: unknown) => (v === undefined || v === null || v === '' ? null : date(v));
 const str = (v: unknown, min: number, max: number) => { if (typeof v !== 'string') throw bad(); const t = v.trim(); if (t.length < min || t.length > max) throw bad(); return t; };
 const optStr = (v: unknown, max: number) => (v === undefined || v === null || v === '' ? null : str(v, 1, max));
@@ -83,6 +86,7 @@ groupRouter.delete('/groups/:gid/companies/:cid', ...write, route(async (q, s, g
 groupRouter.post('/groups/:gid/assessments', ...write, route(async (q, s, g) => {
   const b = body(q, ['group_company_id', 'conclusion', 'effective_from', 'effective_to', 'basis', 'evidence_reference']);
   if (!['control', 'significant_influence', 'joint_control', 'none'].includes(String(b['conclusion']))) throw bad();
+  span(date(b['effective_from']), optDate(b['effective_to']));
   s.status(201).json(await g.createAssessment(user(q), p(q, 'gid'), { groupCompanyId: id(b['group_company_id']), conclusion: String(b['conclusion']), from: date(b['effective_from']), to: optDate(b['effective_to']),
     basis: str(b['basis'], 10, 4000), evidence: str(b['evidence_reference'], 1, 500) }));
 }));
@@ -95,6 +99,7 @@ groupRouter.post('/groups/:gid/investments', ...write, route(async (q, s, g) => 
   if (!['subsidiary', 'associate', 'joint_arrangement', 'excluded'].includes(cls)) throw bad();
   const pct = b['ownership_percentage'];
   if (typeof pct !== 'string' || !PCT.test(pct)) throw bad('Ownership percentage must be a decimal string');
+  span(date(b['effective_from']), optDate(b['effective_to']));
   s.status(201).json(await g.createInvestment(user(q), p(q, 'gid'), { investor: id(b['investor_group_company_id']), investee: id(b['investee_group_company_id']), classification: cls as 'subsidiary', percentage: pct,
     from: date(b['effective_from']), to: optDate(b['effective_to']), assessmentId: optId(b['control_assessment_id']), exclusionReason: optStr(b['exclusion_reason'], 1000) }));
 }));
@@ -118,10 +123,11 @@ groupRouter.put('/groups/:gid/companies/:cid/mappings', ...write, route(async (q
   s.json(await g.setMapping(user(q), p(q, 'gid'), p(q, 'cid'), id(b['company_account_id']), optId(b['group_account_id'])));
 }));
 
-groupRouter.get('/groups/:gid/readiness', ...read, route(async (q, s, _g, r) => { s.json(await r.readiness(user(q), p(q, 'gid'), date(q.query['period_start']), date(q.query['period_end']))); }));
+groupRouter.get('/groups/:gid/readiness', ...read, route(async (q, s, _g, r) => { const a = date(q.query['period_start']), z = date(q.query['period_end']); if (z <= a) throw rangeErr();
+  s.json(await r.readiness(user(q), p(q, 'gid'), a, z)); }));
 groupRouter.get('/groups/:gid/runs', ...read, route(async (q, s, _g, r) => { s.json(await r.listRuns(user(q), p(q, 'gid'))); }));
 groupRouter.post('/groups/:gid/runs', ...write, route(async (q, s, _g, r) => {
-  const b = body(q, ['period_start', 'period_end']); const a = date(b['period_start']), z = date(b['period_end']); if (z <= a) throw bad();
+  const b = body(q, ['period_start', 'period_end']); const a = date(b['period_start']), z = date(b['period_end']); if (z <= a) throw rangeErr();
   s.status(201).json(await r.capture(user(q), p(q, 'gid'), a, z));
 }));
 groupRouter.get('/groups/:gid/runs/:rid', ...read, route(async (q, s, _g, r) => { s.json(await r.getRun(user(q), p(q, 'gid'), p(q, 'rid'))); }));

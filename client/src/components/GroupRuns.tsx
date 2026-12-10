@@ -5,6 +5,7 @@ import { StatusBadge, WorkspaceState } from './SharedUI';
 import { Detail, GroupApiError, GroupAccount, groupApi, jsonInit } from './groupApi';
 import { ReasonDialog, useGroupError } from './GroupAccounting';
 import { GroupRunExtras } from './GroupRunExtras';
+import { Field, FieldErrors, focusFirstInvalid, hasErrors, isRangeError } from './GroupFields';
 
 type Blocker = { code: string; company_name?: string; account_code?: string; detail?: string };
 type RunRow = { id: string; period_start: string; period_end: string; run_no: number; status: string; version: number; source_fingerprint: string; draft_adjustments: number };
@@ -29,22 +30,34 @@ export function GroupRuns({ detail, has, onUnauthorized }: { detail: Detail; has
   const year = new Date().getFullYear() - 1;
   const [start, setStart] = useState(`${year}-01-01`); const [end, setEnd] = useState(`${year}-12-31`);
   const [runs, setRuns] = useState<RunRow[]>([]); const [blockers, setBlockers] = useState<Blocker[] | null>(null); const [ready, setReady] = useState<boolean | null>(null);
-  const [m, setM] = useState<string | null>(null); const [open, setOpen] = useState('');
+  const [m, setM] = useState<string | null>(null); const [open, setOpen] = useState(''); const [fe, setFe] = useState<FieldErrors>({});
   const load = useCallback(async () => { try { setRuns(await groupApi<RunRow[]>(`/api/groups/${g}/runs`, undefined, onUnauthorized)); setM(null); } catch (e) { setM(err(e)); } }, [g, onUnauthorized, err]);
   useEffect(() => { void load(); }, [load]);
-  const check = async () => { try { const r = await groupApi<{ ready: boolean; blockers: Blocker[] }>(`/api/groups/${g}/readiness?period_start=${start}&period_end=${end}`, undefined, onUnauthorized); setReady(r.ready); setBlockers(r.blockers); setM(null); } catch (e) { setM(err(e)); } };
-  const capture = async () => {
+  /** Same rule as the server (end strictly after start), checked before anything is sent. */
+  const validatePeriod = (): FieldErrors => {
+    const e: FieldErrors = {};
+    if (!start) e['start'] = t('groupAccounting.val.required', { field: t('groupAccounting.periodStart') });
+    if (!end) e['end'] = t('groupAccounting.val.required', { field: t('groupAccounting.periodEnd') });
+    if (start && end && end <= start) e['end'] = t('groupAccounting.val.rangeOrder');
+    return e;
+  };
+  const guardPeriod = (root: HTMLElement | null) => { const errs = validatePeriod(); setFe(errs); if (hasErrors(errs)) { setM(t('groupAccounting.val.fixBelow')); setReady(null); setBlockers(null); focusFirstInvalid(root); return false; } return true; };
+  const check = async (root: HTMLElement | null) => { if (!guardPeriod(root)) return; try { const r = await groupApi<{ ready: boolean; blockers: Blocker[] }>(`/api/groups/${g}/readiness?period_start=${start}&period_end=${end}`, undefined, onUnauthorized); setReady(r.ready); setBlockers(r.blockers); setM(null); } catch (e) { if (isRangeError(e)) setFe({ end: t('groupAccounting.val.rangeOrder') }); setM(err(e)); } };
+  const capture = async (root: HTMLElement | null) => {
+    if (!guardPeriod(root)) return;
     try { await groupApi(`/api/groups/${g}/runs`, jsonInit('POST', { period_start: start, period_end: end }), onUnauthorized); setBlockers(null); setReady(null); await load(); }
-    catch (e) { if (e instanceof GroupApiError && e.code === 'GROUP_RUN_BLOCKED') { setBlockers((e.details as { blockers: Blocker[] }).blockers); setReady(false); } setM(err(e)); }
+    catch (e) { if (e instanceof GroupApiError && e.code === 'GROUP_RUN_BLOCKED') { setBlockers((e.details as { blockers: Blocker[] }).blockers); setReady(false); } if (isRangeError(e)) setFe({ end: t('groupAccounting.val.rangeOrder') }); setM(err(e)); }
   };
   if (open) return <RunView groupId={g} runId={open} has={has} onBack={() => { setOpen(''); void load(); }} onUnauthorized={onUnauthorized} />;
   return <div><h3>{t('groupAccounting.runs')}</h3><p className="ga-small">{t('groupAccounting.runHelp')}</p>
     {m && <WorkspaceState tone="error">{m}</WorkspaceState>}
-    <div className="ga-row"><label>{t('groupAccounting.periodStart')}<input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></label><label>{t('groupAccounting.periodEnd')}<input type="date" value={end} onChange={(e) => setEnd(e.target.value)} /></label>
-      <button type="button" onClick={() => void check()}>{t('groupAccounting.checkReadiness')}</button>
-      {has('group.run.create') && <button type="button" className="pt-primary" onClick={() => void capture()}>{t('groupAccounting.capture')}</button>}</div>
+    <div className="ga-section ga-card-form"><div className="ga-row">
+      <Field label={t('groupAccounting.periodStart')} error={fe['start']}>{(c) => <input {...c} type="date" value={start} max={end || undefined} onChange={(e) => { setStart(e.target.value); setFe({}); }} />}</Field>
+      <Field label={t('groupAccounting.periodEnd')} error={fe['end']}>{(c) => <input {...c} type="date" value={end} min={start || undefined} onChange={(e) => { setEnd(e.target.value); setFe({}); }} />}</Field>
+      <button type="button" onClick={(e) => void check(e.currentTarget.closest('.ga-row'))}>{t('groupAccounting.checkReadiness')}</button>
+      {has('group.run.create') && <button type="button" className="pt-primary" onClick={(e) => void capture(e.currentTarget.closest('.ga-row'))}>{t('groupAccounting.capture')}</button>}</div></div>
     {ready === true && <WorkspaceState>{t('groupAccounting.ready')}</WorkspaceState>}
-    {blockers && blockers.length > 0 && <div role="alert"><p><strong>{t('groupAccounting.blocked')}</strong></p><ul className="ga-blockers">{blockers.map((b, i) => <li key={i}>{b.company_name ? `${b.company_name}: ` : ''}{b.account_code ? <bdi dir="ltr">{b.account_code} </bdi> : null}{t(`groupAccounting.blockers.${b.code}`, { defaultValue: b.code })}</li>)}</ul></div>}
+    {blockers && blockers.length > 0 && <div role="alert" className="ga-section ga-blocked"><p><strong>{t('groupAccounting.blocked')}</strong></p><ul className="ga-blockers">{blockers.map((b, i) => <li key={i}>{b.company_name ? `${b.company_name}: ` : ''}{b.account_code ? <bdi dir="ltr">{b.account_code} </bdi> : null}{t(`groupAccounting.blockers.${b.code}`, { defaultValue: b.code })}</li>)}</ul></div>}
     {runs.length === 0 ? <WorkspaceState>{t('groupAccounting.noRuns')}</WorkspaceState> : <div className="ptx-table-wrap"><table className="ptx-table ga-stack"><thead><tr><th>{t('groupAccounting.period')}</th><th>{t('groupAccounting.runNo')}</th><th>{t('groupAccounting.status')}</th><th>{t('groupAccounting.fingerprint')}</th><th>{t('groupAccounting.actions')}</th></tr></thead><tbody>
       {runs.map((r) => <tr key={r.id}><td data-label={t('groupAccounting.period')}><bdi dir="ltr">{r.period_start} → {r.period_end}</bdi></td><td data-label={t('groupAccounting.runNo')}>{r.run_no}</td>
         <td data-label={t('groupAccounting.status')}><StatusBadge status={r.status === 'approved' ? 'open' : r.status === 'draft' ? 'draft' : 'closed'}>{t(`groupAccounting.runStatus.${r.status}`)}</StatusBadge></td>
@@ -72,10 +85,10 @@ function RunView({ groupId, runId, has, onBack, onUnauthorized }: { groupId: str
   if (!rep) return <div><button type="button" onClick={onBack}>{t('groupAccounting.back')}</button>{m ? <WorkspaceState tone="error">{m}</WorkspaceState> : <WorkspaceState>{t('groupAccounting.loading')}</WorkspaceState>}</div>;
   const draft = runMeta?.status === 'draft';
   const nm = (c: { company_name: string; company_name_ar: string | null }) => (ar && c.company_name_ar ? c.company_name_ar : c.company_name);
-  const colHead = <><th>{t('groupAccounting.aggregated')}</th><th>{t('groupAccounting.adjustments')}</th><th>{t('groupAccounting.adjusted')}</th></>;
+  const colHead = <><th className="ga-num">{t('groupAccounting.aggregated')}</th><th className="ga-num">{t('groupAccounting.adjustments')}</th><th className="ga-num">{t('groupAccounting.adjusted')}</th></>;
   const cols = (c: Col) => <><td className="ga-num">{num(c.aggregated)}</td><td className="ga-num">{num(c.adjustments)}</td><td className="ga-num">{num(c.adjusted)}</td></>;
   const byCo = (c: Col) => rep.companies.map((x) => <td key={x.company_id} className="ga-num">{num(c.by_company[x.company_id] ?? '0.00')}</td>);
-  const table = (title: string, sections: Section[], extra: Array<[string, Col]>) => <div className="ga-section"><h3>{title}</h3><div className="ptx-table-wrap"><table className="ptx-table"><thead><tr><th>{t('groupAccounting.code')}</th><th>{t('groupAccounting.groupAccount')}</th>{rep.companies.map((c) => <th key={c.company_id}>{nm(c)}</th>)}{colHead}</tr></thead><tbody>
+  const table = (title: string, sections: Section[], extra: Array<[string, Col]>) => <div className="ga-section"><h3>{title}</h3><div className="ptx-table-wrap"><table className="ptx-table"><thead><tr><th>{t('groupAccounting.code')}</th><th>{t('groupAccounting.groupAccount')}</th>{rep.companies.map((c) => <th key={c.company_id} className="ga-num">{nm(c)}</th>)}{colHead}</tr></thead><tbody>
     {sections.map((s) => <FragmentRows key={s.category} s={s} head={t(`groupAccounting.categories.${s.category}`)} ar={ar} byCo={byCo} cols={cols} span={2 + rep.companies.length + 3} totalLabel={t('groupAccounting.categories.' + s.category)} />)}
     {extra.map(([label, c]) => <tr key={label} className="ga-total"><td colSpan={2}>{label}</td>{byCo(c)}{cols(c)}</tr>)}
   </tbody></table></div></div>;
@@ -124,7 +137,7 @@ function RunView({ groupId, runId, has, onBack, onUnauthorized }: { groupId: str
 function FragmentRows({ s, head, ar, byCo, cols, span, totalLabel }: { s: Section; head: string; ar: boolean; byCo: (c: Col) => JSX.Element[]; cols: (c: Col) => JSX.Element; span: number; totalLabel: string }) {
   if (s.accounts.length === 0) return null;
   return <>
-    <tr><th colSpan={span} scope="colgroup" style={{ textAlign: 'start' }}>{head}</th></tr>
+    <tr><th colSpan={span} scope="colgroup">{head}</th></tr>
     {s.accounts.map((a) => <tr key={a.group_account_id}><td><bdi dir="ltr">{a.code}</bdi></td><td>{ar ? a.name_ar : a.name_en}</td>{byCo(a)}{cols(a)}</tr>)}
     <tr className="ga-total"><td colSpan={2}>{totalLabel}</td>{byCo(s.total)}{cols(s.total)}</tr>
   </>;
@@ -134,26 +147,46 @@ function AdjustmentDialog({ accounts, ar, onClose, onSave }: { accounts: GroupAc
   const { t } = useTranslation(); const err = useGroupError();
   /** Exact decimal-string to integer cents; no floating point. */
   const toCents = (x: string): bigint => { const [w, f = ''] = x.split('.'); return BigInt(w) * 100n + BigInt(f.padEnd(2, '0')); };
+  const fmt = (c: bigint) => `${c / 100n}.${String(c % 100n).padStart(2, '0')}`;
   const [v, setV] = useState({ category: 'intercompany_balance', description: '', reason: '', evidence_reference: '' });
-  const [lines, setLines] = useState([{ account: '', debit: '', credit: '' }, { account: '', debit: '', credit: '' }]); const [m, setM] = useState<string | null>(null);
+  const [lines, setLines] = useState([{ account: '', debit: '', credit: '' }, { account: '', debit: '', credit: '' }]); const [m, setM] = useState<string | null>(null); const [fe, setFe] = useState<FieldErrors>({});
   const setLine = (i: number, k: string, x: string) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: x } : l)));
+  const req = (k: string) => t('groupAccounting.val.required', { field: t(`groupAccounting.${k}`) });
+  const AMT = /^\d{1,13}(\.\d{1,2})?$/;
+  const validate = (): FieldErrors => {
+    const e: FieldErrors = {};
+    if (!v.description.trim()) e['description'] = req('description2');
+    if (!v.reason.trim()) e['reason'] = req('reason');
+    if (!v.evidence_reference.trim()) e['evidence'] = req('evidenceRef');
+    lines.forEach((l, i) => {
+      if (!l.account) e[`acc${i}`] = t('groupAccounting.val.lineAccount', { n: i + 1 });
+      const both = !!l.debit && !!l.credit, none = !l.debit && !l.credit;
+      if (both || none) e[`amt${i}`] = t('groupAccounting.val.debitOrCredit', { n: i + 1 });
+      else { const x = l.debit || l.credit; if (!AMT.test(x) || toCents(x) <= 0n) e[`amt${i}`] = t('groupAccounting.val.amount', { n: i + 1 }); }
+    });
+    if (!Object.keys(e).some((k) => k.startsWith('amt'))) {
+      const d = lines.reduce((x, l) => x + toCents(l.debit || '0'), 0n), c = lines.reduce((x, l) => x + toCents(l.credit || '0'), 0n);
+      if (d !== c) e['balance'] = t('groupAccounting.val.unbalanced', { d: fmt(d), c: fmt(c), diff: fmt(d > c ? d - c : c - d) });
+    }
+    return e;
+  };
   const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const ok = lines.every((l) => l.account && (!!l.debit !== !!l.credit) && /^\d{1,13}(\.\d{1,2})?$/.test(l.debit || l.credit) && toCents(l.debit || l.credit) > 0n);
-    const d = ok ? lines.reduce((s, l) => s + toCents(l.debit || '0'), 0n) : 0n, c = ok ? lines.reduce((s, l) => s + toCents(l.credit || '0'), 0n) : 0n;
-    if (!ok || d !== c || !v.description.trim() || !v.reason.trim() || !v.evidence_reference.trim()) { setM(d !== c && ok ? t('groupAccounting.errors.GROUP_ADJUSTMENT_UNBALANCED') : t('groupAccounting.errors.GROUP_INVALID')); return; }
+    e.preventDefault(); const form = e.currentTarget as HTMLElement; const errs = validate(); setFe(errs);
+    if (hasErrors(errs)) { setM(t('groupAccounting.val.fixBelow')); focusFirstInvalid(form); return; }
+    setM(null);
     onSave({ ...v, lines: lines.map((l) => ({ group_account_id: l.account, ...(l.debit ? { debit: l.debit } : { credit: l.credit }) })) }).catch((x) => setM(err(x)));
   };
-  return <Dialog title={t('groupAccounting.newAdjustment')} onClose={onClose} size="wide"><form className="pt-form" onSubmit={submit} noValidate>
+  return <Dialog title={t('groupAccounting.newAdjustment')} onClose={onClose} size="wide" className="ga-dialog"><form className="pt-form" onSubmit={submit} noValidate>
     {m && <WorkspaceState tone="error">{m}</WorkspaceState>}
-    <label>{t('groupAccounting.category')}<select value={v.category} onChange={(e) => setV({ ...v, category: e.target.value })}>{ADJ_CATS.map((k) => <option key={k} value={k}>{t(`groupAccounting.adjCategories.${k}`)}</option>)}</select></label>
-    <label>{t('groupAccounting.description2')}<input value={v.description} maxLength={500} onChange={(e) => setV({ ...v, description: e.target.value })} /></label>
-    <label>{t('groupAccounting.reason')}<textarea value={v.reason} maxLength={1000} onChange={(e) => setV({ ...v, reason: e.target.value })} /></label>
-    <label>{t('groupAccounting.evidenceRef')}<input value={v.evidence_reference} maxLength={500} onChange={(e) => setV({ ...v, evidence_reference: e.target.value })} /></label>
+    <Field label={t('groupAccounting.category')}>{(c) => <select {...c} value={v.category} onChange={(e) => setV({ ...v, category: e.target.value })}>{ADJ_CATS.map((k) => <option key={k} value={k}>{t(`groupAccounting.adjCategories.${k}`)}</option>)}</select>}</Field>
+    <Field label={t('groupAccounting.description2')} error={fe['description']}>{(c) => <input {...c} value={v.description} maxLength={500} onChange={(e) => setV({ ...v, description: e.target.value })} />}</Field>
+    <Field label={t('groupAccounting.reason')} error={fe['reason']}>{(c) => <textarea {...c} value={v.reason} maxLength={1000} onChange={(e) => setV({ ...v, reason: e.target.value })} />}</Field>
+    <Field label={t('groupAccounting.evidenceRef')} error={fe['evidence']}>{(c) => <input {...c} value={v.evidence_reference} maxLength={500} onChange={(e) => setV({ ...v, evidence_reference: e.target.value })} />}</Field>
     {lines.map((l, i) => <div className="ga-line" key={i}>
-      <select aria-label={`${t('groupAccounting.line')} ${i + 1}`} value={l.account} onChange={(e) => setLine(i, 'account', e.target.value)}><option value="">—</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {ar ? a.name_ar : a.name_en}</option>)}</select>
-      <input aria-label={t('groupAccounting.debit')} placeholder={t('groupAccounting.debit')} inputMode="decimal" dir="ltr" value={l.debit} onChange={(e) => setLine(i, 'debit', e.target.value)} />
-      <input aria-label={t('groupAccounting.credit')} placeholder={t('groupAccounting.credit')} inputMode="decimal" dir="ltr" value={l.credit} onChange={(e) => setLine(i, 'credit', e.target.value)} /></div>)}
-    <button type="button" onClick={() => setLines([...lines, { account: '', debit: '', credit: '' }])}>{t('groupAccounting.addLine')}</button>
+      <Field label={`${t('groupAccounting.line')} ${i + 1}`} error={fe[`acc${i}`]}>{(c) => <select {...c} value={l.account} onChange={(e) => setLine(i, 'account', e.target.value)}><option value="">—</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {ar ? a.name_ar : a.name_en}</option>)}</select>}</Field>
+      <Field label={t('groupAccounting.debit')} error={fe[`amt${i}`]}>{(c) => <input {...c} inputMode="decimal" dir="ltr" value={l.debit} onChange={(e) => setLine(i, 'debit', e.target.value)} />}</Field>
+      <Field label={t('groupAccounting.credit')}>{(c) => <input {...c} inputMode="decimal" dir="ltr" value={l.credit} onChange={(e) => setLine(i, 'credit', e.target.value)} />}</Field></div>)}
+    {fe['balance'] && <p className="ga-field-error" role="alert">{fe['balance']}</p>}
+    <div><button type="button" onClick={() => setLines([...lines, { account: '', debit: '', credit: '' }])}>{t('groupAccounting.addLine')}</button></div>
     <div className="pt-actions"><button type="button" onClick={onClose}>{t('groupAccounting.cancel')}</button><button type="submit" className="pt-primary">{t('groupAccounting.save')}</button></div></form></Dialog>;
 }

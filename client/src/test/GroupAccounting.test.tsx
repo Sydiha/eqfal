@@ -69,3 +69,21 @@ describe.each([['en', 'Preliminary group aggregated', '1 group company(ies) you 
     expect(screen.queryByRole('button', { name: lng === 'en' ? 'New control assessment' : 'تقييم سيطرة جديد' })).toBeNull();
   });
 });
+
+describe.each([['en', 'The end date must be after the start date', 'Reporting runs', 'Check readiness'], ['ar', 'يجب أن يكون تاريخ النهاية بعد تاريخ البداية', 'تشغيلات التقارير', 'فحص الجاهزية']])('group run period validation (%s)', (lng, message, runsTab, check) => {
+  it('blocks a reversed range before any request and shows the error beside the end date', async () => {
+    await i18n.changeLanguage(lng as string);
+    mockApi();
+    render(<CompanyProvider allowedCompanies={[{ id: 'c1', name: 'Parent Co' }]} initialCompanyId="c1"><GroupAccounting onUnauthorized={() => undefined} /></CompanyProvider>);
+    fireEvent.click(await screen.findByRole('tab', { name: runsTab as string }));
+    const dates = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="date"]'));
+    fireEvent.change(dates[0]!, { target: { value: '2026-12-31' } });
+    fireEvent.change(dates[1]!, { target: { value: '2026-01-01' } });
+    const calls = () => (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
+    fireEvent.click(await screen.findByRole('button', { name: check as string }));
+    const alert = await screen.findByText(new RegExp(message as string));
+    expect(alert.closest('.ga-field')).toContainElement(dates[1]!);
+    expect(dates[1]).toHaveAttribute('aria-invalid', 'true');
+    expect(calls().some((u) => u.includes('/readiness'))).toBe(false);
+  });
+});
