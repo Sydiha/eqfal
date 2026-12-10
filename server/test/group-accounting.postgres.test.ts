@@ -299,4 +299,19 @@ describeDatabase('group accounting foundation (PostgreSQL)', () => {
     expect((await f.c.req('POST', `/groups/${f.g}/runs`, { period_start: '1000-01-01', period_end: '2026-12-31' })).status).toBe(400);
     expect((await f.c.req('POST', `/groups/${f.g}/runs`, { period_start: '2026-01-01', period_end: '2026-12-31', extra: 1 })).status).toBe(400);
   });
+
+  it('answers a reversed or empty date range with the specific GROUP_DATE_RANGE_INVALID code (not a generic error)', async () => {
+    const f = await fixture('rg');
+    const a = await structure(f);
+    for (const [from, to] of [['2026-12-31', '2026-01-01'], ['2026-06-30', '2026-06-30']] as const) {
+      const run = await f.c.req('POST', `/groups/${f.g}/runs`, { period_start: from, period_end: to });
+      expect([run.status, run.json?.code]).toEqual([400, 'GROUP_DATE_RANGE_INVALID']);
+      const ready = await f.c.req('GET', `/groups/${f.g}/readiness?period_start=${from}&period_end=${to}`);
+      expect([ready.status, ready.json?.code]).toEqual([400, 'GROUP_DATE_RANGE_INVALID']);
+    }
+    const as = await f.c.req('POST', `/groups/${f.g}/assessments`, { group_company_id: f.gs, conclusion: 'control', effective_from: '2026-05-01', effective_to: '2026-01-01', basis: 'Documented basis of control', evidence_reference: 'E-1' });
+    expect([as.status, as.json?.code]).toEqual([400, 'GROUP_DATE_RANGE_INVALID']);
+    const inv = await f.c.req('POST', `/groups/${f.g}/investments`, { investor_group_company_id: f.gp, investee_group_company_id: f.gs, classification: 'subsidiary', ownership_percentage: '100', effective_from: '2026-05-01', effective_to: '2026-01-01', control_assessment_id: a });
+    expect([inv.status, inv.json?.code]).toEqual([400, 'GROUP_DATE_RANGE_INVALID']);
+  });
 });

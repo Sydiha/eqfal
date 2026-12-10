@@ -202,6 +202,7 @@ export class GroupService {
       if (!before) throw gErr(404, 'GROUP_INVESTMENT_NOT_FOUND', 'Ownership record not found');
       await this.requireGroupCompanyAccess(user, groupId, [before.investor_group_company_id, before.investee_group_company_id], c);
       if (before.version !== version) throw gErr(409, 'GROUP_VERSION_CONFLICT', 'The record changed; reload and retry');
+      if (!(await c.query('SELECT $1::date >= effective_from AS ok FROM group_investments WHERE id=$2', [to, id])).rows[0]?.ok) throw gErr(400, 'GROUP_DATE_RANGE_INVALID', 'Invalid date range: the end date is before the start date');
       const row = (await c.query('UPDATE group_investments SET effective_to=$2 WHERE id=$1 RETURNING id,effective_to::text,version', [id, to])).rows[0];
       await this.access.audit(c, groupId, user, 'group.investment.ended', 'group_investment', id, { effective_to: before.effective_to }, { effective_to: row.effective_to });
       return row;

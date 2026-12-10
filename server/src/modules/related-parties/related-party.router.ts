@@ -94,6 +94,7 @@ relatedPartyRouter.get('/related-parties/transactions', ...read, run(async (s, q
   const status = q.query['status']; const from = q.query['from']; const to = q.query['to'];
   const limit = q.query['limit'] === undefined ? 200 : Number(q.query['limit']);
   if (partyId === null || (status !== undefined && (typeof status !== 'string' || !['draft', 'posted', 'reversed'].includes(status))) || (from !== undefined && !validDate(from)) || (to !== undefined && !validDate(to)) || !Number.isInteger(limit) || limit < 1 || limit > 500) throw bad();
+  if (typeof from === 'string' && typeof to === 'string' && to < from) throw bad('Invalid date range: the "to" date is before the "from" date');
   r.json(await s.list(ctx(q).activeCompanyId, { partyId, status: status as string | undefined, from: from as string | undefined, to: to as string | undefined, limit }));
 }));
 relatedPartyRouter.get('/related-parties/transactions/:id', ...read, run(async (s, q, r) => {

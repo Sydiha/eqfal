@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from './Dialog';
+import { Field, FieldErrors, focusFirstInvalid, hasErrors } from './GroupFields';
 import { StatusBadge, WorkspaceState } from './SharedUI';
 import { GroupAccount, groupApi, jsonInit } from './groupApi';
 import { useGroupError } from './GroupAccounting';
@@ -42,12 +43,18 @@ function useLoad<T>(url: string | null, onUnauthorized: () => void) {
 }
 
 function DecisionDialog({ title, onClose, onSave, fields }: { title: string; onClose: () => void; onSave: (reason: string, evidence: string) => Promise<void>; fields: 'both' | 'reason' }) {
-  const { t } = useTranslation(); const err = useGroupError(); const [reason, setReason] = useState(''); const [ev, setEv] = useState(''); const [m, setM] = useState<string | null>(null);
-  const submit = (e: FormEvent) => { e.preventDefault(); if (!reason.trim() || (fields === 'both' && !ev.trim())) { setM(t('groupAccounting.errors.GROUP_INVALID')); return; } onSave(reason.trim(), ev.trim()).catch((x) => setM(err(x))); };
-  return <Dialog title={title} onClose={onClose}><form className="pt-form" noValidate onSubmit={submit}>
+  const { t } = useTranslation(); const err = useGroupError(); const [reason, setReason] = useState(''); const [ev, setEv] = useState(''); const [m, setM] = useState<string | null>(null); const [fe, setFe] = useState<FieldErrors>({});
+  const submit = (e: FormEvent) => {
+    e.preventDefault(); const form = e.currentTarget as HTMLElement; const errs: FieldErrors = {};
+    if (!reason.trim()) errs['reason'] = t('groupAccounting.val.required', { field: t('groupAccounting.reason') });
+    if (fields === 'both' && !ev.trim()) errs['ev'] = t('groupAccounting.val.required', { field: t('groupAccounting.evidenceRef') });
+    setFe(errs); if (hasErrors(errs)) { setM(t('groupAccounting.val.fixBelow')); focusFirstInvalid(form); return; }
+    setM(null); onSave(reason.trim(), ev.trim()).catch((x) => setM(err(x)));
+  };
+  return <Dialog title={title} onClose={onClose} className="ga-dialog"><form className="pt-form" noValidate onSubmit={submit}>
     {m && <WorkspaceState tone="error">{m}</WorkspaceState>}
-    <label>{t('groupAccounting.reason')}<textarea value={reason} maxLength={1000} onChange={(e) => setReason(e.target.value)} /></label>
-    {fields === 'both' && <label>{t('groupAccounting.evidenceRef')}<input value={ev} maxLength={500} onChange={(e) => setEv(e.target.value)} /></label>}
+    <Field label={t('groupAccounting.reason')} error={fe['reason']}>{(c) => <textarea {...c} value={reason} maxLength={1000} onChange={(e) => setReason(e.target.value)} />}</Field>
+    {fields === 'both' && <Field label={t('groupAccounting.evidenceRef')} error={fe['ev']}>{(c) => <input {...c} value={ev} maxLength={500} onChange={(e) => setEv(e.target.value)} />}</Field>}
     <div className="pt-actions"><button type="button" onClick={onClose}>{t('groupAccounting.cancel')}</button><button type="submit" className="pt-primary">{t('groupAccounting.save')}</button></div></form></Dialog>;
 }
 
@@ -146,25 +153,43 @@ function Restatements({ groupId, runId, runStatus, has, accounts, onUnauthorized
 function RestatementDialog({ accounts, ar, onClose, onSave }: { accounts: GroupAccount[]; ar: boolean; onClose: () => void; onSave: (b: Record<string, unknown>) => Promise<void> }) {
   const { t } = useTranslation(); const err = useGroupError();
   const toCents = (x: string): bigint => { const [w, f = ''] = x.split('.'); return BigInt(w) * 100n + BigInt(f.padEnd(2, '0')); };
+  const fmt = (c: bigint) => `${c / 100n}.${String(c % 100n).padStart(2, '0')}`;
   const [v, setV] = useState({ title: '', treatment_description: '', basis_reference: '', evidence_reference: '', materiality_note: '' });
-  const [lines, setLines] = useState([{ account: '', debit: '', credit: '' }, { account: '', debit: '', credit: '' }]); const [m, setM] = useState<string | null>(null);
+  const [lines, setLines] = useState([{ account: '', debit: '', credit: '' }, { account: '', debit: '', credit: '' }]); const [m, setM] = useState<string | null>(null); const [fe, setFe] = useState<FieldErrors>({});
   const setLine = (i: number, k: string, x: string) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: x } : l)));
+  const labels: Record<keyof typeof v, string> = { title: t('groupAccounting.ext.restateTitle'), treatment_description: t('groupAccounting.ext.treatment'), basis_reference: t('groupAccounting.ext.basis'), evidence_reference: t('groupAccounting.evidenceRef'), materiality_note: t('groupAccounting.ext.materialityNote') };
+  const validate = (): FieldErrors => {
+    const e: FieldErrors = {};
+    (Object.keys(v) as Array<keyof typeof v>).forEach((k) => { if (!v[k].trim()) e[k] = t('groupAccounting.val.required', { field: labels[k] }); });
+    if (v.treatment_description.trim() && v.treatment_description.trim().length < 10) e['treatment_description'] = t('groupAccounting.val.treatmentShort', { n: v.treatment_description.trim().length });
+    lines.forEach((l, i) => {
+      if (!l.account) e[`acc${i}`] = t('groupAccounting.val.lineAccount', { n: i + 1 });
+      const both = !!l.debit && !!l.credit, none = !l.debit && !l.credit;
+      if (both || none) e[`amt${i}`] = t('groupAccounting.val.debitOrCredit', { n: i + 1 });
+      else { const x = l.debit || l.credit; if (!MONEY.test(x) || toCents(x) <= 0n) e[`amt${i}`] = t('groupAccounting.val.amount', { n: i + 1 }); }
+    });
+    if (!Object.keys(e).some((k) => k.startsWith('amt'))) {
+      const d = lines.reduce((x, l) => x + toCents(l.debit || '0'), 0n), c = lines.reduce((x, l) => x + toCents(l.credit || '0'), 0n);
+      if (d !== c) e['balance'] = t('groupAccounting.val.unbalanced', { d: fmt(d), c: fmt(c), diff: fmt(d > c ? d - c : c - d) });
+    }
+    return e;
+  };
   const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const ok = lines.every((l) => l.account && !!l.debit !== !!l.credit && MONEY.test(l.debit || l.credit) && toCents(l.debit || l.credit) > 0n);
-    const d = ok ? lines.reduce((s, l) => s + toCents(l.debit || '0'), 0n) : 0n, c = ok ? lines.reduce((s, l) => s + toCents(l.credit || '0'), 0n) : 0n;
-    if (!ok || d !== c || v.treatment_description.trim().length < 10 || !v.title.trim() || !v.basis_reference.trim() || !v.evidence_reference.trim() || !v.materiality_note.trim()) { setM(ok && d !== c ? t('groupAccounting.errors.RESTATEMENT_UNBALANCED') : t('groupAccounting.errors.GROUP_INVALID')); return; }
+    e.preventDefault(); const form = e.currentTarget as HTMLElement; const errs = validate(); setFe(errs);
+    if (hasErrors(errs)) { setM(t('groupAccounting.val.fixBelow')); focusFirstInvalid(form); return; }
+    setM(null);
     onSave({ ...v, lines: lines.map((l) => ({ group_account_id: l.account, ...(l.debit ? { debit: l.debit } : { credit: l.credit }) })) }).catch((x) => setM(err(x)));
   };
-  const f = (k: keyof typeof v, label: string, area = false) => <label>{label}{area ? <textarea value={v[k]} maxLength={4000} onChange={(e) => setV({ ...v, [k]: e.target.value })} /> : <input value={v[k]} maxLength={500} onChange={(e) => setV({ ...v, [k]: e.target.value })} />}</label>;
-  return <Dialog title={t('groupAccounting.ext.newRestatement')} onClose={onClose} size="wide"><form className="pt-form" onSubmit={submit} noValidate>
+  const f = (k: keyof typeof v, area = false) => <Field label={labels[k]} error={fe[k]}>{(c) => area ? <textarea {...c} value={v[k]} maxLength={4000} onChange={(e) => setV({ ...v, [k]: e.target.value })} /> : <input {...c} value={v[k]} maxLength={500} onChange={(e) => setV({ ...v, [k]: e.target.value })} />}</Field>;
+  return <Dialog title={t('groupAccounting.ext.newRestatement')} onClose={onClose} size="wide" className="ga-dialog"><form className="pt-form" onSubmit={submit} noValidate>
     {m && <WorkspaceState tone="error">{m}</WorkspaceState>}
     <p className="ga-small">{t('groupAccounting.ext.restateAccountantNote')}</p>
-    {f('title', t('groupAccounting.ext.restateTitle'))}{f('treatment_description', t('groupAccounting.ext.treatment'), true)}{f('basis_reference', t('groupAccounting.ext.basis'))}{f('evidence_reference', t('groupAccounting.evidenceRef'))}{f('materiality_note', t('groupAccounting.ext.materialityNote'), true)}
+    {f('title')}{f('treatment_description', true)}{f('basis_reference')}{f('evidence_reference')}{f('materiality_note', true)}
     {lines.map((l, i) => <div className="ga-line" key={i}>
-      <select aria-label={`${t('groupAccounting.line')} ${i + 1}`} value={l.account} onChange={(e) => setLine(i, 'account', e.target.value)}><option value="">—</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {ar ? a.name_ar : a.name_en}</option>)}</select>
-      <input aria-label={t('groupAccounting.debit')} placeholder={t('groupAccounting.debit')} inputMode="decimal" dir="ltr" value={l.debit} onChange={(e) => setLine(i, 'debit', e.target.value)} />
-      <input aria-label={t('groupAccounting.credit')} placeholder={t('groupAccounting.credit')} inputMode="decimal" dir="ltr" value={l.credit} onChange={(e) => setLine(i, 'credit', e.target.value)} /></div>)}
-    <button type="button" onClick={() => setLines([...lines, { account: '', debit: '', credit: '' }])}>{t('groupAccounting.addLine')}</button>
+      <Field label={`${t('groupAccounting.line')} ${i + 1}`} error={fe[`acc${i}`]}>{(c) => <select {...c} value={l.account} onChange={(e) => setLine(i, 'account', e.target.value)}><option value="">—</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {ar ? a.name_ar : a.name_en}</option>)}</select>}</Field>
+      <Field label={t('groupAccounting.debit')} error={fe[`amt${i}`]}>{(c) => <input {...c} inputMode="decimal" dir="ltr" value={l.debit} onChange={(e) => setLine(i, 'debit', e.target.value)} />}</Field>
+      <Field label={t('groupAccounting.credit')}>{(c) => <input {...c} inputMode="decimal" dir="ltr" value={l.credit} onChange={(e) => setLine(i, 'credit', e.target.value)} />}</Field></div>)}
+    {fe['balance'] && <p className="ga-field-error" role="alert">{fe['balance']}</p>}
+    <div><button type="button" onClick={() => setLines([...lines, { account: '', debit: '', credit: '' }])}>{t('groupAccounting.addLine')}</button></div>
     <div className="pt-actions"><button type="button" onClick={onClose}>{t('groupAccounting.cancel')}</button><button type="submit" className="pt-primary">{t('groupAccounting.save')}</button></div></form></Dialog>;
 }

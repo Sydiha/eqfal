@@ -91,6 +91,9 @@ export function pickDefaultPeriodId(year: FiscalYear | undefined, periods: Perio
 
 export const DateContext = createContext<DateContextState | undefined>(undefined);
 
+/** Same context, but null when no provider is mounted (screens that only use it for a default). */
+export const useOptionalDateContext = () => useContext(DateContext);
+
 export const useDateContext = () => {
   const context = useContext(DateContext);
   if (!context) {
