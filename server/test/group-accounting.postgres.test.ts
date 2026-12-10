@@ -314,4 +314,29 @@ describeDatabase('group accounting foundation (PostgreSQL)', () => {
     const inv = await f.c.req('POST', `/groups/${f.g}/investments`, { investor_group_company_id: f.gp, investee_group_company_id: f.gs, classification: 'subsidiary', ownership_percentage: '100', effective_from: '2026-05-01', effective_to: '2026-01-01', control_assessment_id: a });
     expect([inv.status, inv.json?.code]).toEqual([400, 'GROUP_DATE_RANGE_INVALID']);
   });
+
+  // G7 / AUD-10: journal numbers of a run are allocated under the run lock, and no draft can slip in after approval.
+  it('creates concurrent adjustments with distinct journal numbers and never leaves a draft on an approved run', async () => {
+    const f = await fixture('cc');
+    await structure(f); await f.mapAll(f.P, f.gp); await f.mapAll(f.S, f.gs);
+    const run = await f.c.req('POST', `/groups/${f.g}/runs`, { period_start: '2026-01-01', period_end: '2026-12-31' });
+    expect(run.status).toBe(201);
+    const url = `/groups/${f.g}/runs/${run.json.id}/adjustments`;
+    const create = (n: number) => f.c.req('POST', url, { category: 'other', description: `c${n}`, reason: 'concurrent', evidence_reference: 'WP-C',
+      lines: [{ group_account_id: f.acc['cap'], debit: '1.00' }, { group_account_id: f.acc['inv'], credit: '1.00' }] });
+    const results = await Promise.all(Array.from({ length: 8 }, (_, n) => create(n)));
+    expect(results.map((r) => r.status)).toEqual(Array(8).fill(201));
+    expect(new Set(results.map((r) => r.json.journal_no)).size).toBe(8);
+    // Approve every draft, then race the run approval against late adjustment creation.
+    for (const r of results) expect((await f.c.req('POST', `${url}/${r.json.id}/approve`, { version: 1 })).status).toBe(200);
+    const [approve, ...late] = await Promise.all([
+      f.c.req('POST', `/groups/${f.g}/runs/${run.json.id}/approve`, { version: 1 }),
+      ...Array.from({ length: 4 }, (_, n) => create(100 + n)),
+    ]);
+    for (const r of [approve, ...late]) expect(r.status).toBeLessThan(500);
+    const state = (await h.q<{ status: string }>('SELECT status FROM group_runs WHERE id=$1', [run.json.id]))[0]!.status;
+    const drafts = Number((await h.q<{ n: string }>("SELECT COUNT(*)::text n FROM group_adjustment_journals WHERE run_id=$1 AND status='draft'", [run.json.id]))[0]!.n);
+    if (state === 'approved') expect(drafts).toBe(0);
+    else expect(approve.status).toBe(409);
+  });
 });

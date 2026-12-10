@@ -40,7 +40,7 @@ describe('VAT period creation error codes',()=>{
  ];
  for(const [label,opts,dates,status,error,code] of cases)it(`rejects a period ${label} with ${status} ${code}`,async()=>{as('vat.close');mocks.pool=createPool(opts);const response=await create(...(dates as [string,string]));expect(response.status).toBe(status);expect(response.body).toEqual({error,code})});
  it('still creates a valid period',async()=>{as('vat.close');mocks.pool=createPool();expect((await create()).status).toBe(201)});
- it('keeps malformed requests and a missing or foreign fiscal year code-free',async()=>{as('vat.close');mocks.pool=createPool();const malformed=await request(app).post('/api/vat-periods').send({});expect(malformed.status).toBe(400);expect(malformed.body).toEqual({error:'Invalid request'});mocks.pool=createPool({fy:null});const missing=await create();expect(missing.status).toBe(404);expect(missing.body).toEqual({error:'Not found'})});
+ it('keeps malformed requests and a missing or foreign fiscal year code-free',async()=>{as('vat.close');mocks.pool=createPool();const malformed=await request(app).post('/api/vat-periods').send({});expect(malformed.status).toBe(400);expect(malformed.body).toEqual({error:'Invalid period request',code:'VALIDATION_FAILED',fields:{fiscal_year_id:'REQUIRED',period_start:'REQUIRED',period_end:'REQUIRED'}});const reversed=await request(app).post('/api/vat-periods').send({fiscal_year_id:'6f1d2c3b-1111-4a2b-8c3d-123456789abc',period_start:'2026-02-01',period_end:'2026-01-31'});expect(reversed.body.code).toBe('DATE_RANGE_INVALID');mocks.pool=createPool({fy:null});const missing=await create();expect(missing.status).toBe(404);expect(missing.body).toEqual({error:'Not found'})});
 });
 
 describe('VAT period close/reopen and review error codes',()=>{

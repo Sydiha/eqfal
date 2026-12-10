@@ -8,6 +8,9 @@ import './ObligationsAging.css';
 import { formatMoney } from '../money-format';
 import { formatDisplayDateLtr } from '../date-format';
 import { DateInput } from './DateInput';
+import { parseApiError } from '../api/apiError';
+import { apiFieldErrors } from '../forms/apiFieldErrors';
+import { FieldError, fieldA11y } from './FieldError';
 import { readQueryParameter, writeQueryParameters } from '../navigation/queryState';
 
 type Bucket = 'current' | 'days_1_30' | 'days_31_60' | 'days_61_90' | 'days_over_90';
@@ -46,14 +49,21 @@ export function ObligationsAging({ onUnauthorized }: { onUnauthorized: () => voi
   useEffect(()=>{const restore=()=>setSide(readQueryParameter('agingSide',{allowedValues:['receivables','payables']}) as 'receivables'|'payables'|null??'receivables');window.addEventListener('popstate',restore);return()=>window.removeEventListener('popstate',restore)},[]);
   const selectSide=(next:'receivables'|'payables')=>{setSide(next);writeQueryParameters({agingSide:next==='receivables'?null:next})};
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [dateError, setDateError] = useState<string | null>(null);
 
   // With no date the server picks the operational (Riyadh) date and echoes it back, so the
   // browser clock never decides how an obligation is classified.
   const load = async (date?: string) => {
     setState('loading');
+    setDateError(null);
     try {
       const response = await fetch(`/api/obligations/aging${date ? `?as_of_date=${encodeURIComponent(date)}` : ''}`, { credentials: 'same-origin' });
       if (response.status === 401) { onUnauthorized(); return; }
+      if (response.status === 400) {
+        // The server names the field it refused; show it beside the date and keep the last report on screen.
+        const named = apiFieldErrors(await parseApiError(response), t);
+        if (named?.messages['as_of_date']) { setDateError(named.messages['as_of_date']); setState(report ? 'ready' : 'error'); return; }
+      }
       if (!response.ok) throw new Error();
       const next = (await response.json()) as AgingReport;
       setReport(next);
@@ -77,7 +87,7 @@ export function ObligationsAging({ onUnauthorized }: { onUnauthorized: () => voi
     </div>
     <div className="ob-aging__toolbar">
       <form className="ob-aging__form" onSubmit={submit}>
-        <label><span>{L.asOf}</span><DateInput required value={asOf} onChange={setAsOf} /></label>
+        <label><span>{L.asOf}</span><DateInput required value={asOf} onChange={setAsOf} {...fieldA11y('aging-as-of', dateError !== null)} />{dateError && <FieldError id="aging-as-of-error">{dateError}</FieldError>}</label>
         <button className="primary" disabled={state === 'loading' || !asOf}>{L.run}</button>
       </form>
       <ExportButtons language={i18n.language} document={exportDoc} landscape />

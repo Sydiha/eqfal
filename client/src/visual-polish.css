@@ -757,3 +757,11 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Batch 2 contrast pass (WCAG AA, text only). --muted is now #566474 (visual-foundation.css); green/amber TEXT is darkened, brand fills (buttons, logo) are unchanged.
+   Brand green #00b894 under white button text (2.5:1) is left for the Owner's brand decision. */
+body .home__action-button, body .home__step-link, body .mc-period__month, body .mc-period__selected, body .user-avatar { color: #0b7a69; }
+body .home__action-button { border-color: #0b7a69; }
+body .home__status-badge.warning, body .home__step-status.warning, body .home__step-status[class*="progress"] { color: #6b4100; }
+body .mc-badge--neutral, body .ob-approved__badge--open { color: #475569; }
+body .home__step-status { color: #0b6b5b; }

@@ -45,7 +45,7 @@ describeDatabase('report and list validation codes (PostgreSQL)', () => {
   });
   it('gives every other generic 400 a stable code and never leaks internals', async () => {
     const r = await get('/obligations/aging?as_of_date=not-a-date');
-    expect([r.status, r.json.code, r.json.fields]).toEqual([400, 'VALIDATION_FAILED', undefined]);
+    expect([r.status, r.json.code, r.json.fields]).toEqual([400, 'INVALID_DATE', { as_of_date: 'INVALID_DATE' }]);
     expect(JSON.stringify(r.json)).not.toMatch(/select|stack|pg_|ECONN/i);
   });
   it('names the exact field for every statement form (position, P&L, equity, cash flow) and keeps ambiguity generic', async () => {
@@ -70,9 +70,6 @@ describeDatabase('report and list validation codes (PostgreSQL)', () => {
     }
     const ledger = await get(`/general-ledger?account_id=${bank}&fiscal_year_id=${fy}&start_date=2026-06-01&end_date=2026-02-01`);
     expect([ledger.json.code, ledger.json.fields]).toEqual(['DATE_RANGE_INVALID', { start_date: 'DATE_RANGE_INVALID', end_date: 'DATE_RANGE_INVALID' }]);
-    // Ambiguous: a malformed id on an endpoint with no explicit validation is never blamed on a field the server did not check.
-    const generic = await get('/obligations/aging?as_of_date=not-a-date');
-    expect(generic.json.fields).toBeUndefined();
   });
   it('a valid in-year range still succeeds', async () => {
     const r = await get(`/trial-balance?fiscal_year_id=${fy}&start_date=2026-02-01&end_date=2026-03-01`);

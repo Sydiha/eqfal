@@ -37,6 +37,7 @@ const BANK_KIND_AR: Record<string, string> = {
 type Rule = { test: RegExp; ar: (m: RegExpExecArray) => string };
 const RULES: Rule[] = [
   { test: /^Payroll (\d{4}-\d{2})$/, ar: (m) => `رواتب ${lri(m[1])}` },
+  { test: /^Opening balance$/, ar: () => 'أرصدة افتتاحية' },
   { test: /^Payroll liability settlement$/, ar: () => 'تسوية التزام الرواتب' },
   { test: /^Cut-over balances as at (\d{4}-\d{2}-\d{2})$/, ar: (m) => `أرصدة الانتقال كما في ${lri(m[1])}` },
   { test: /^Obligation settlement: (.+)$/s, ar: (m) => `تسوية التزام: ${fsi(m[1])}` },
@@ -79,6 +80,8 @@ const MEMO_AR: Record<string, string> = {
   VAT_OUTPUT: 'ضريبة القيمة المضافة على المبيعات', VAT_INPUT: 'ضريبة القيمة المضافة على المشتريات',
   partner_transaction: 'معاملة شريك', related_party_transaction: 'معاملة طرف ذي علاقة',
 };
+// Line memos written by the partner, related-party and bank-classification postings are their transaction type / classification key.
+Object.assign(MEMO_AR, ...[PARTNER_TYPE_AR, RELATED_TYPE_AR, BANK_KIND_AR].map((map) => Object.fromEntries(Object.entries(map).filter(([k]) => !(k in MEMO_AR)))));
 const SNAKE = /^[A-Za-z]+(?:_[A-Za-z]+)+$/;
 
 /** Label for a journal line memo. System keys never show raw; free text a person typed is returned as stored. */

@@ -58,3 +58,16 @@ export function dateRangeErrors(
 export function focusFirstInvalid(root: HTMLElement | null) {
   window.setTimeout(() => root?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(), 0);
 }
+
+/**
+ * Client-side check of a "create a period" form (fiscal year + start + end) with the same wording as the server's REQUIRED /
+ * INVALID_DATE / DATE_RANGE_INVALID refusals, so the user is told before sending. Names match the API fields.
+ */
+export function periodFormErrors(v: { fiscal_year_id: string; period_start: string; period_end: string }, t: Translate): FieldErrors {
+  const out: FieldErrors = {};
+  if (!v.fiscal_year_id) out['fiscal_year_id'] = t('errors.fieldIssues.FISCAL_YEAR_REQUIRED');
+  if (!v.period_start) out['period_start'] = t('errors.fieldIssues.REQUIRED');
+  if (!v.period_end) out['period_end'] = t('errors.fieldIssues.REQUIRED');
+  if (Object.keys(out).length) return out;
+  return dateRangeErrors({ from: v.period_start, to: v.period_end, fromName: 'period_start', toName: 'period_end' }, t);
+}

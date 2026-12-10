@@ -1,5 +1,8 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { parseApiError } from '../api/apiError';
+import { apiFieldErrors, type FieldErrors } from '../forms/apiFieldErrors';
+import { FieldError, fieldA11y } from './FieldError';
 
 type Review = {
   id: string;
@@ -30,6 +33,8 @@ export function WhtReviews({ fiscalYearId, canView, canCreate, canEdit, canSubmi
   const { t } = useTranslation();
   const [items, setItems] = useState<Review[]>([]);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const fieldMessage = (name: string) => fieldErrors[name] ? <FieldError id={`wht-${name}-error`}>{fieldErrors[name]}</FieldError> : null;
   const [sourceType, setSourceType] = useState('document');
   const [sourceId, setSourceId] = useState('');
   const [category, setCategory] = useState('');
@@ -54,12 +59,17 @@ export function WhtReviews({ fiscalYearId, canView, canCreate, canEdit, canSubmi
 
   const request = async (path: string, method: 'POST' | 'PATCH', body: unknown) => {
     setError('');
+    setFieldErrors({});
     const response = await fetch(`/api/wht-reviews/${encodeURIComponent(fiscalYearId)}${path}`, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     if (response.status === 401) { onUnauthorized(); return false; }
+    if (response.status === 400) {
+      const named = apiFieldErrors(await parseApiError(response), t);
+      if (named) { setFieldErrors({ ...Object.fromEntries(named.invalid.map(name => [name, ''])), ...named.messages }); return false; }
+    }
     if (!response.ok) { setError(t('whtReviews.actionError')); return false; }
     load();
     onChanged();
@@ -103,14 +113,14 @@ export function WhtReviews({ fiscalYearId, canView, canCreate, canEdit, canSubmi
     {error && <p role="alert">{error}</p>}
     {canCreate && <form onSubmit={event => void create(event)}>
       <label>{t('whtReviews.sourceType')}<select value={sourceType} onChange={event => setSourceType(event.target.value)}><option value="document">{t('whtReviews.sourceTypes.document')}</option><option value="obligation">{t('whtReviews.sourceTypes.obligation')}</option><option value="bank_transaction">{t('whtReviews.sourceTypes.bank_transaction')}</option></select></label>
-      <label>{t('whtReviews.sourceId')}<input required value={sourceId} onChange={event => setSourceId(event.target.value)}/></label>
-      <label>{t('whtReviews.category')}<input required maxLength={200} value={category} onChange={event => setCategory(event.target.value)}/></label>
-      <label>{t('whtReviews.basis')}<input required maxLength={2000} value={basis} onChange={event => setBasis(event.target.value)}/></label>
+      <label>{t('whtReviews.sourceId')}<input required value={sourceId} onChange={event => setSourceId(event.target.value)} {...fieldA11y('wht-source_id', 'source_id' in fieldErrors)}/>{fieldMessage('source_id')}</label>
+      <label>{t('whtReviews.category')}<input required maxLength={200} value={category} onChange={event => setCategory(event.target.value)} {...fieldA11y('wht-payment_service_category', 'payment_service_category' in fieldErrors)}/>{fieldMessage('payment_service_category')}</label>
+      <label>{t('whtReviews.basis')}<input required maxLength={2000} value={basis} onChange={event => setBasis(event.target.value)} {...fieldA11y('wht-basis_reference', 'basis_reference' in fieldErrors)}/>{fieldMessage('basis_reference')}</label>
       <button>{t('whtReviews.create')}</button>
     </form>}
     {editing && <form aria-label={t('whtReviews.edit')} onSubmit={event => void saveEdit(event)}>
-      <label>{t('whtReviews.category')}<input required maxLength={200} value={editCategory} onChange={event => setEditCategory(event.target.value)}/></label>
-      <label>{t('whtReviews.basis')}<input required maxLength={2000} value={editBasis} onChange={event => setEditBasis(event.target.value)}/></label>
+      <label>{t('whtReviews.category')}<input required maxLength={200} value={editCategory} onChange={event => setEditCategory(event.target.value)} {...fieldA11y('wht-payment_service_category', 'payment_service_category' in fieldErrors)}/>{fieldMessage('payment_service_category')}</label>
+      <label>{t('whtReviews.basis')}<input required maxLength={2000} value={editBasis} onChange={event => setEditBasis(event.target.value)} {...fieldA11y('wht-basis_reference', 'basis_reference' in fieldErrors)}/>{fieldMessage('basis_reference')}</label>
       <button>{t('whtReviews.save')}</button>
       <button type="button" onClick={() => setEditing(null)}>{t('whtReviews.cancel')}</button>
     </form>}

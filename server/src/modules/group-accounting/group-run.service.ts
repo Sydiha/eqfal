@@ -182,9 +182,10 @@ export class GroupRunService {
   }
 
   // ------------------------------------------------------------------ run access: group capability + every company in the snapshot AND the current perimeter
-  async runAccess(user: string, groupId: string, runId: string, cap: GroupCapability, r: Runner = this.db) {
+  /** `lock` takes the run row FOR UPDATE: every writer of a draft run's adjustments/eliminations serializes with run approval and with each other (journal numbers, no draft added after approval). */
+  async runAccess(user: string, groupId: string, runId: string, cap: GroupCapability, r: Runner = this.db, lock = false) {
     await this.access.requireGroup(user, groupId, cap, r);
-    const run = (await r.query<{ id: string; status: string; version: number }>('SELECT id,status,version FROM group_runs WHERE id=$1 AND group_id=$2', [runId, groupId])).rows[0];
+    const run = (await r.query<{ id: string; status: string; version: number }>(`SELECT id,status,version FROM group_runs WHERE id=$1 AND group_id=$2${lock ? ' FOR UPDATE' : ''}`, [runId, groupId])).rows[0];
     if (!run) throw gErr(404, 'GROUP_RUN_NOT_FOUND', 'Run not found');
     const snap = (await r.query<{ company_id: string }>('SELECT company_id FROM group_run_companies WHERE run_id=$1', [runId])).rows.map((x) => x.company_id);
     await this.access.requireCompanies(user, [...snap, ...(await this.access.activeGroupCompanyIds(groupId, r))], r);
@@ -242,7 +243,7 @@ export class GroupRunService {
   // ------------------------------------------------------------------ adjustments
   async createAdjustment(user: string, groupId: string, runId: string, i: { category: string; description: string; reason: string; evidence: string; lines: Array<{ groupAccountId: string; debit: string; credit: string; memo: string | null }> }) {
     return tx(this.db, async (c) => {
-      const run = await this.runAccess(user, groupId, runId, 'group.adjustment.create', c);
+      const run = await this.runAccess(user, groupId, runId, 'group.adjustment.create', c, true);
       if (run.status !== 'draft') throw gErr(409, 'GROUP_RUN_NOT_DRAFT', 'Adjustments can only be added to a draft run');
       if (!ADJ_CATEGORIES.includes(i.category)) throw gErr(400, 'GROUP_INVALID', 'Unknown adjustment category');
       const dr = i.lines.reduce((t, l) => t + cents(l.debit), 0n), cr = i.lines.reduce((t, l) => t + cents(l.credit), 0n);
@@ -262,7 +263,7 @@ export class GroupRunService {
 
   async decideAdjustment(user: string, groupId: string, runId: string, journalId: string, version: number, action: 'approve' | 'cancel', reason: string | null) {
     return tx(this.db, async (c) => {
-      const run = await this.runAccess(user, groupId, runId, action === 'approve' ? 'group.adjustment.approve' : 'group.adjustment.create', c);
+      const run = await this.runAccess(user, groupId, runId, action === 'approve' ? 'group.adjustment.approve' : 'group.adjustment.create', c, true);
       if (run.status !== 'draft') throw gErr(409, 'GROUP_RUN_NOT_DRAFT', 'The run is no longer a draft');
       const j = (await c.query<{ status: string; version: number }>('SELECT status,version FROM group_adjustment_journals WHERE id=$1 AND run_id=$2 FOR UPDATE', [journalId, runId])).rows[0];
       if (!j) throw gErr(404, 'GROUP_ADJUSTMENT_NOT_FOUND', 'Adjustment not found');
@@ -283,9 +284,11 @@ export class GroupRunService {
       const run = (await c.query<{ status: string; version: number; period_start: string; period_end: string; source_fingerprint: string; config_fingerprint: string }>(
         'SELECT status,version,period_start::text,period_end::text,source_fingerprint,config_fingerprint FROM group_runs WHERE id=$1 FOR UPDATE', [runId])).rows[0]!;
       if (pre.status !== 'draft' || run.status !== 'draft' || run.version !== version) throw gErr(409, 'GROUP_VERSION_CONFLICT', 'Only the current draft run can be approved');
-      const pending = Number((await c.query<{ n: string }>("SELECT COUNT(*)::text n FROM group_adjustment_journals WHERE run_id=$1 AND status='draft'", [runId])).rows[0]!.n);
+      // This transaction is REPEATABLE READ: its snapshot predates the wait for the run lock, so drafts committed by writers that held the lock just before us are invisible to `c`.
+      // We now hold the lock (no writer can add or approve anything), so a separate read-committed connection sees every committed adjustment and proposal.
+      const pending = Number((await this.db.query<{ n: string }>("SELECT COUNT(*)::text n FROM group_adjustment_journals WHERE run_id=$1 AND status='draft'", [runId])).rows[0]!.n);
       if (pending > 0) throw gErr(409, 'GROUP_RUN_PENDING_ADJUSTMENTS', 'Approve or cancel every draft adjustment first', { pending });
-      const openElim = Number((await c.query<{ n: string }>("SELECT COUNT(*)::text n FROM group_elimination_proposals WHERE run_id=$1 AND status IN ('proposed','unresolved')", [runId])).rows[0]!.n);
+      const openElim = Number((await this.db.query<{ n: string }>("SELECT COUNT(*)::text n FROM group_elimination_proposals WHERE run_id=$1 AND status IN ('proposed','unresolved')", [runId])).rows[0]!.n);
       if (openElim > 0) throw gErr(409, 'GROUP_RUN_ELIMINATIONS_PENDING', 'Apply or dismiss (with a documented reason) every intercompany elimination proposal first', { open: openElim });
       const live = await this.compute(c, groupId, run.period_start, run.period_end);
       if (live.blockers.length) throw gErr(409, 'GROUP_RUN_INPUTS_INCOMPLETE', 'Required inputs are no longer complete', { blockers: live.blockers });

@@ -5,11 +5,13 @@ export type HomeAlert = {
   class: 'needs_action_now' | 'upcoming_due' | 'needs_review_completion';
   ownership: 'current_user' | 'waiting_for_accountant' | 'waiting_for_team' | 'upcoming';
   count: number;
-  destination: 'obligations' | 'documents' | 'banks';
+  destination: 'obligations' | 'documents' | 'banks' | 'monthlyPayroll' | 'corrections' | 'monthlyClose';
   parameters: Record<string, string>;
 };
 
 export type HomeAlertsState = {
+  /** Company the alerts belong to; alerts of another company are never shown under this one. */
+  companyId: string;
   status: 'idle' | 'loading' | 'ready' | 'error' | 'denied';
   alerts: HomeAlert[];
   reload: () => void;
@@ -17,7 +19,7 @@ export type HomeAlertsState = {
 
 // The server only returns alert groups the caller can view; mirror that so no request is made without access.
 export const canViewHomeAlerts = (capabilities: readonly string[]) =>
-  ['obligation.view', 'document.view', 'bank.view'].some(capability => capabilities.includes(capability));
+  ['obligation.view', 'document.view', 'bank.view', 'payroll.view', 'correction.view', 'monthly_close.view'].some(capability => capabilities.includes(capability));
 
 /** Alerts that need someone to act now; upcoming-due items are informational and never counted. */
 export const isActionable = (alert: HomeAlert) => alert.count > 0 && alert.class !== 'upcoming_due';
@@ -42,6 +44,7 @@ export function HomeAlertsProvider({ capabilities, companyId, onUnauthorized, ch
   const allowed = canViewHomeAlerts(capabilities);
   const [state, setState] = useState<Pick<HomeAlertsState, 'status' | 'alerts'>>({ status: allowed ? 'loading' : 'denied', alerts: [] });
   const [tick, setTick] = useState(0);
+  const loadedFor = useRef<string | null>(null);
   const unauthorized = useRef(onUnauthorized);
   unauthorized.current = onUnauthorized;
   const reload = useCallback(() => setTick(value => value + 1), []);
@@ -52,7 +55,9 @@ export function HomeAlertsProvider({ capabilities, companyId, onUnauthorized, ch
       return;
     }
     let cancelled = false;
-    setState(current => ({ status: 'loading', alerts: current.alerts }));
+    // Keep the previous list while refreshing the SAME company; a company switch starts empty so another company's counts never show.
+    setState(current => ({ status: 'loading', alerts: loadedFor.current === companyId ? current.alerts : [] }));
+    loadedFor.current = companyId;
     void (async () => {
       try {
         const response = await fetch('/api/home-alerts', { credentials: 'same-origin' });
@@ -69,6 +74,72 @@ export function HomeAlertsProvider({ capabilities, companyId, onUnauthorized, ch
     return () => { cancelled = true; };
   }, [allowed, companyId, tick]);
 
-  const value = useMemo(() => ({ ...state, reload }), [state, reload]);
+  const value = useMemo(() => ({ ...state, companyId, reload }), [state, companyId, reload]);
   return <HomeAlertsContext.Provider value={value}>{children}</HomeAlertsContext.Provider>;
+}
+
+export type HomeAlertItem = {
+  id: string; label: string; date: string | null; amount: string | null; reason: string; action: string; days: number | null;
+  destination: HomeAlert['destination']; parameters: Record<string, string>; blockers?: Record<string, number>;
+};
+
+/** Affected records behind one alert (fetched on demand, scoped by the server to the active company and caller capabilities). */
+export async function fetchAlertItems(key: string, signal?: AbortSignal): Promise<{ status: 'ok'; items: HomeAlertItem[] } | { status: 'denied' | 'error' | 'unauthorized' }> {
+  try {
+    const response = await fetch(`/api/home-alerts/${encodeURIComponent(key)}/items`, { credentials: 'same-origin', signal });
+    if (response.status === 401) return { status: 'unauthorized' };
+    if (response.status === 403 || response.status === 404) return { status: 'denied' };
+    if (!response.ok) return { status: 'error' };
+    const payload = (await response.json()) as { items?: HomeAlertItem[] };
+    return { status: 'ok', items: Array.isArray(payload.items) ? payload.items : [] };
+  } catch {
+    return { status: 'error' };
+  }
+}
+
+const ITEM_TEXT: Record<string, { ar: string; en: string }> = {
+  obligation_overdue: { ar: 'متأخر {days} يوماً عن تاريخ الاستحقاق', en: '{days} days past its due date' },
+  obligation_due_soon: { ar: 'يستحق خلال {days} يوماً', en: 'Due in {days} days' },
+  obligation_unconfirmed: { ar: 'الالتزام غير مؤكد', en: 'Obligation is not confirmed' },
+  document_uploaded: { ar: 'مرفوع ولم يُراجع بعد', en: 'Uploaded and not yet reviewed' },
+  document_needs_review: { ar: 'يحتاج مراجعة', en: 'Needs review' },
+  document_incomplete: { ar: 'بيانات المستند ناقصة', en: 'Document details are missing' },
+  bank_unmatched: { ar: 'لم تُربط الحركة بمستند أو التزام', en: 'Not linked to a document or obligation' },
+  bank_matched: { ar: 'مطابَقة وتنتظر التسوية', en: 'Matched, awaiting reconciliation' },
+  payroll_draft_pending: { ar: 'مسودة الرواتب لم تُعتمد', en: 'Payroll draft is not approved' },
+  correction_assessment: { ar: 'حالة تصحيح بانتظار التقييم', en: 'Correction case awaiting assessment' },
+  correction_approval: { ar: 'حالة تصحيح بانتظار الاعتماد', en: 'Correction case awaiting approval' },
+  correction_posting: { ar: 'حالة تصحيح معتمدة لم تُرحَّل', en: 'Approved correction not yet posted' },
+  monthly_close_blocked: { ar: 'انتهت الفترة وفيها بنود تمنع الإقفال', en: 'The period ended and has items blocking its close' },
+  monthly_close_ready: { ar: 'انتهت الفترة وهي جاهزة للإقفال', en: 'The period ended and is ready to close' },
+};
+const ACTION_TEXT: Record<string, { ar: string; en: string }> = {
+  settle_obligation: { ar: 'سجّل تسوية أو راجع تاريخ الاستحقاق', en: 'Record a settlement or review the due date' },
+  confirm_obligation: { ar: 'أكّد الالتزام أو ألغه', en: 'Confirm or cancel the obligation' },
+  review_document: { ar: 'راجع المستند واعتمده أو ارفضه', en: 'Review, then approve or reject the document' },
+  complete_document: { ar: 'أكمل البيانات الناقصة', en: 'Complete the missing details' },
+  match_transaction: { ar: 'اربط الحركة بمستند أو التزام', en: 'Link the transaction to a document or obligation' },
+  reconcile_transaction: { ar: 'أكمل تسوية الحركة', en: 'Complete the reconciliation' },
+  approve_payroll: { ar: 'راجع المسودة ثم اعتمدها', en: 'Review the draft, then approve it' },
+  correction_assessment: { ar: 'قيّم أثر التصحيح', en: 'Assess the correction' },
+  correction_approval: { ar: 'اعتمد التصحيح أو ارفضه', en: 'Approve or reject the correction' },
+  correction_posting: { ar: 'رحّل قيد التصحيح', en: 'Post the correction entry' },
+  clear_blockers: { ar: 'عالج البنود المانعة ثم أقفل الفترة', en: 'Clear the blocking items, then close the period' },
+  close_period: { ar: 'أقفل الفترة', en: 'Close the period' },
+};
+const BLOCKER_TEXT: Record<string, { ar: string; en: string }> = {
+  documents: { ar: 'مستندات', en: 'documents' }, obligations: { ar: 'التزامات', en: 'obligations' }, bank_transactions: { ar: 'حركات بنكية', en: 'bank transactions' },
+  vat: { ar: 'ضريبة القيمة المضافة', en: 'VAT' }, ledger: { ar: 'قيود', en: 'journals' }, assets: { ar: 'أصول', en: 'assets' },
+  opening_balances: { ar: 'أرصدة افتتاحية', en: 'opening balances' }, periodic_adjustments: { ar: 'تسويات دورية', en: 'periodic adjustments' },
+  hidden: { ar: 'بنود أخرى لا تملك صلاحية عرضها', en: 'other items you cannot view' },
+};
+
+export function describeAlertItem(item: HomeAlertItem, isArabic: boolean) {
+  const lang = isArabic ? 'ar' : 'en';
+  const reason = (ITEM_TEXT[item.reason]?.[lang] ?? item.reason).replace('{days}', String(item.days ?? 0));
+  const action = ACTION_TEXT[item.action]?.[lang] ?? item.action;
+  const blockers = item.blockers
+    ? Object.entries(item.blockers).filter(([, count]) => count > 0).map(([name, count]) => name === 'hidden' ? BLOCKER_TEXT.hidden[lang] : `${count} ${BLOCKER_TEXT[name]?.[lang] ?? name}`)
+    : [];
+  return { reason, action, blockers };
 }

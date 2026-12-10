@@ -25,3 +25,7 @@ Owner reviews the PR; no merge by Claude.
 
 ## Do Not Repeat
 - Do not redo the audit or the crawl; do not touch #464/#600.
+
+## Batch 2 (same day)
+- PR open on `claude/project-thread-ypnlzy` from main 953a689; awaiting Owner review, no merge/deploy.
+- Deferred: brand green contrast, period-selector unification, remaining generic 400 sites, bank/bonus concurrency probes, human UAT.
