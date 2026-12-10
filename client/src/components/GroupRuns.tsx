@@ -5,6 +5,7 @@ import { StatusBadge, WorkspaceState } from './SharedUI';
 import { Detail, GroupApiError, GroupAccount, groupApi, jsonInit } from './groupApi';
 import { ReasonDialog, useGroupError } from './GroupAccounting';
 import { GroupRunExtras } from './GroupRunExtras';
+import { useOptionalDateContext } from '../context/DateContext';
 import { Field, FieldErrors, focusFirstInvalid, hasErrors, isRangeError } from './GroupFields';
 
 type Blocker = { code: string; company_name?: string; account_code?: string; detail?: string };
@@ -27,8 +28,15 @@ const num = (v: string) => <span className="ga-num" dir="ltr">{v}</span>;
 export function GroupRuns({ detail, has, onUnauthorized }: { detail: Detail; has: (c: string) => boolean; onUnauthorized: () => void }) {
   const { t } = useTranslation(); const err = useGroupError();
   const g = detail.group.id;
-  const year = new Date().getFullYear() - 1;
-  const [start, setStart] = useState(`${year}-01-01`); const [end, setEnd] = useState(`${year}-12-31`);
+  // Default period = the selected fiscal year of the active company (group runs need a fiscal year with these exact dates). Falls back to last calendar year only when no fiscal year is known.
+  const dc = useOptionalDateContext();
+  const fy = dc?.availableFiscalYears.find((y) => y.id === dc.selectedFiscalYearId);
+  const fallback = new Date().getFullYear() - 1;
+  const [start, setStart] = useState(fy?.start_date ?? `${fallback}-01-01`); const [end, setEnd] = useState(fy?.end_date ?? `${fallback}-12-31`);
+  const [edited, setEdited] = useState(false);
+  useEffect(() => { setEdited(false); }, [g]);
+  // Follow a changed selection (company or year) only while the person has not typed their own dates; deliberate edits are never overwritten.
+  useEffect(() => { if (!edited && fy) { setStart(fy.start_date); setEnd(fy.end_date); setFe({}); } }, [fy?.id, fy?.start_date, fy?.end_date, edited]); // eslint-disable-line react-hooks/exhaustive-deps
   const [runs, setRuns] = useState<RunRow[]>([]); const [blockers, setBlockers] = useState<Blocker[] | null>(null); const [ready, setReady] = useState<boolean | null>(null);
   const [m, setM] = useState<string | null>(null); const [open, setOpen] = useState(''); const [fe, setFe] = useState<FieldErrors>({});
   const load = useCallback(async () => { try { setRuns(await groupApi<RunRow[]>(`/api/groups/${g}/runs`, undefined, onUnauthorized)); setM(null); } catch (e) { setM(err(e)); } }, [g, onUnauthorized, err]);
@@ -52,8 +60,9 @@ export function GroupRuns({ detail, has, onUnauthorized }: { detail: Detail; has
   return <div><h3>{t('groupAccounting.runs')}</h3><p className="ga-small">{t('groupAccounting.runHelp')}</p>
     {m && <WorkspaceState tone="error">{m}</WorkspaceState>}
     <div className="ga-section ga-card-form"><div className="ga-row">
-      <Field label={t('groupAccounting.periodStart')} error={fe['start']}>{(c) => <input {...c} type="date" value={start} max={end || undefined} onChange={(e) => { setStart(e.target.value); setFe({}); }} />}</Field>
-      <Field label={t('groupAccounting.periodEnd')} error={fe['end']}>{(c) => <input {...c} type="date" value={end} min={start || undefined} onChange={(e) => { setEnd(e.target.value); setFe({}); }} />}</Field>
+      <Field label={t('groupAccounting.periodStart')} error={fe['start']}>{(c) => <input {...c} type="date" value={start} max={end || undefined} onChange={(e) => { setStart(e.target.value); setEdited(true); setFe({}); }} />}</Field>
+      <Field label={t('groupAccounting.periodEnd')} error={fe['end']}>{(c) => <input {...c} type="date" value={end} min={start || undefined} onChange={(e) => { setEnd(e.target.value); setEdited(true); setFe({}); }} />}</Field>
+      {fy && edited && (start !== fy.start_date || end !== fy.end_date) && <button type="button" onClick={() => { setEdited(false); setStart(fy.start_date); setEnd(fy.end_date); setFe({}); setReady(null); setBlockers(null); }}>{t('groupAccounting.val.useFiscalYear', { name: fy.name })}</button>}
       <button type="button" onClick={(e) => void check(e.currentTarget.closest('.ga-row'))}>{t('groupAccounting.checkReadiness')}</button>
       {has('group.run.create') && <button type="button" className="pt-primary" onClick={(e) => void capture(e.currentTarget.closest('.ga-row'))}>{t('groupAccounting.capture')}</button>}</div></div>
     {ready === true && <WorkspaceState>{t('groupAccounting.ready')}</WorkspaceState>}

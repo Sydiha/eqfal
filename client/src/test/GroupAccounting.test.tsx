@@ -4,6 +4,7 @@ import '../i18n';
 import i18n from '../i18n';
 import { GroupAccounting } from '../components/GroupAccounting';
 import { CompanyProvider } from '../context/CompanyContext';
+import { DateContextProvider } from '../context/DateContext';
 import { groupAccountingAr, groupAccountingEn } from '../i18n/locales/groupAccounting';
 
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
@@ -85,5 +86,51 @@ describe.each([['en', 'The end date must be after the start date', 'Reporting ru
     expect(alert.closest('.ga-field')).toContainElement(dates[1]!);
     expect(dates[1]).toHaveAttribute('aria-invalid', 'true');
     expect(calls().some((u) => u.includes('/readiness'))).toBe(false);
+  });
+});
+
+describe('group mapping progress and period defaults', () => {
+  const rowsApi = (rows: unknown[]) => vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+    const u = String(url);
+    if (u === '/api/groups') return json([{ id: 'g1', name: 'Alpha Group', name_ar: null, status: 'active', capabilities: ALL }]);
+    if (u === '/api/groups/g1') return json({ ...detail, companies: [{ id: 'gc1', company_id: 'c1', is_parent: true, is_active: true, name: 'Parent Co', name_ar: null, accessible: true }] });
+    if (u === '/api/groups/g1/accounts') return json([]);
+    if (u.endsWith('/mappings')) return json({ accounts: rows });
+    return json([]);
+  });
+  const mount = () => render(<CompanyProvider allowedCompanies={[{ id: 'c1', name: 'Parent Co' }]} initialCompanyId="c1"><GroupAccounting onUnauthorized={() => undefined} /></CompanyProvider>);
+  const acct = (id: string, cat: string, gid: string | null, act: boolean) => ({ id, code: id, name: id, name_ar: null, account_type: 'asset', statement_category: cat, group_account_id: gid, has_activity: act });
+
+  it('never shows the all-clear message while an unclassified account with activity remains, and separates the two states', async () => {
+    await i18n.changeLanguage('en');
+    rowsApi([acct('A1', 'current_asset', 'ga1', true), acct('U1', 'unmapped', null, true), acct('M1', 'current_asset', null, false)]);
+    mount();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Account mapping' }));
+    await waitFor(() => expect(screen.getAllByRole('combobox').some((x) => x.textContent?.includes('Parent Co'))).toBe(true));
+    fireEvent.change(screen.getAllByRole('combobox').find((x) => x.textContent?.includes('Parent Co'))!, { target: { value: 'gc1' } });
+    expect(await screen.findByText(/1 unclassified account\(s\) have ledger activity/)).toBeInTheDocument();
+    expect(screen.queryByText('Every account of this company is mapped.')).toBeNull();
+    expect(screen.getByText('Classified, not mapped')).toBeInTheDocument();
+    expect(screen.getByText('Unclassified in the company chart')).toBeInTheDocument();
+  });
+
+  it('defaults the run period to the selected fiscal year and keeps deliberate edits', async () => {
+    await i18n.changeLanguage('en');
+    const years = [{ id: 'fy1', company_id: 'c1', name: 'FY2025', start_date: '2025-04-01', end_date: '2026-03-31', status: 'closed' }];
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const u = String(url);
+      if (u === '/api/fiscal-years') return json(years);
+      if (u === '/api/groups') return json([{ id: 'g1', name: 'Alpha Group', name_ar: null, status: 'active', capabilities: ALL }]);
+      if (u === '/api/groups/g1') return json(detail);
+      return json([]);
+    });
+    render(<CompanyProvider allowedCompanies={[{ id: 'c1', name: 'Parent Co' }]} initialCompanyId="c1"><DateContextProvider companyId="c1"><GroupAccounting onUnauthorized={() => undefined} /></DateContextProvider></CompanyProvider>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Reporting runs' }));
+    const dates = () => Array.from(document.querySelectorAll<HTMLInputElement>('input[type="date"]'));
+    await waitFor(() => expect(dates().map((d) => d.value)).toEqual(['2025-04-01', '2026-03-31']));
+    fireEvent.change(dates()[1]!, { target: { value: '2026-02-28' } });
+    expect(dates()[1]!.value).toBe('2026-02-28');
+    fireEvent.click(await screen.findByRole('button', { name: 'Use selected fiscal year (FY2025)' }));
+    expect(dates()[1]!.value).toBe('2026-03-31');
   });
 });

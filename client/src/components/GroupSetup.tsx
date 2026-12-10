@@ -64,25 +64,32 @@ function Mapping({ groupId, accounts, detail, setM, ar, onUnauthorized }: { grou
   const change = async (r: MapRow, value: string) => {
     try { await groupApi(`/api/groups/${groupId}/companies/${gc}/mappings`, { ...jsonInit('PUT', { company_account_id: r.id, group_account_id: value || null }) }, onUnauthorized); await load(gc); } catch (e) { setM(err(e)); }
   };
-  const unmapped = rows.filter((r) => r.statement_category !== 'unmapped' && !r.group_account_id);
-  const withActivity = unmapped.filter((r) => r.has_activity);
+  // Three distinct states. Unclassified accounts (no statement category in the company chart) cannot be mapped at all; the server blocks runs on them (UNCLASSIFIED_ACCOUNT).
+  const unclassified = rows.filter((r) => r.statement_category === 'unmapped');
+  const classifiedUnmapped = rows.filter((r) => r.statement_category !== 'unmapped' && !r.group_account_id);
+  const unresolved = [...unclassified, ...classifiedUnmapped];
+  const unclassifiedActive = unclassified.filter((r) => r.has_activity).length;
+  const unmappedActive = classifiedUnmapped.filter((r) => r.has_activity).length;
   const mapped = rows.filter((r) => !!r.group_account_id).length;
-  const shown = onlyOpen ? unmapped : rows;
+  const shown = onlyOpen ? unresolved : rows;
   return <div className="ga-section"><h3>{t('groupAccounting.mapping')}</h3><p className="ga-small">{t('groupAccounting.mappingHelp')}</p>
     <div className="ga-row"><Field label={t('groupAccounting.company')}>{(c) => <select {...c} value={gc} onChange={(e) => setGc(e.target.value)}><option value="">{t('groupAccounting.chooseCompany')}</option>{companies.map((x) => <option key={x.id} value={x.id}>{ar && x.name_ar ? x.name_ar : x.name}</option>)}</select>}</Field></div>
     {gc && rows.length > 0 && <>
       <div className="ga-summary" aria-label={t('groupAccounting.val.mappingProgress')}>
         <div className="ga-stat"><strong>{rows.length}</strong><span>{t('groupAccounting.val.accountsTotal')}</span></div>
         <div className="ga-stat is-ok"><strong>{mapped}</strong><span>{t('groupAccounting.val.accountsMapped')}</span></div>
-        <div className={`ga-stat${unmapped.length ? ' is-warn' : ' is-ok'}`}><strong>{unmapped.length}</strong><span>{t('groupAccounting.val.accountsUnresolved')}</span></div>
-        <div className={`ga-stat${withActivity.length ? ' is-warn' : ' is-ok'}`}><strong>{withActivity.length}</strong><span>{t('groupAccounting.val.accountsBlocking')}</span></div></div>
-      {withActivity.length > 0 ? <div className="ga-form-error" role="alert">{t('groupAccounting.val.blockingNote', { count: withActivity.length })}</div> : <WorkspaceState>{t('groupAccounting.val.allMapped')}</WorkspaceState>}
+        <div className={`ga-stat${unmappedActive ? ' is-warn' : classifiedUnmapped.length ? ' is-note' : ' is-ok'}`}><strong>{classifiedUnmapped.length}</strong><span>{t('groupAccounting.val.classifiedUnmapped')}</span></div>
+        <div className={`ga-stat${unclassifiedActive ? ' is-warn' : unclassified.length ? ' is-note' : ' is-ok'}`}><strong>{unclassified.length}</strong><span>{t('groupAccounting.val.unclassified')}</span></div></div>
+      {unclassifiedActive > 0 && <div className="ga-form-error" role="alert">{t('groupAccounting.val.unclassifiedActiveNote', { count: unclassifiedActive })}</div>}
+      {unmappedActive > 0 && <div className="ga-form-error" role="alert">{t('groupAccounting.val.blockingNote', { count: unmappedActive })}</div>}
+      {unclassifiedActive === 0 && unmappedActive === 0 && <WorkspaceState>{unresolved.length > 0 ? t('groupAccounting.val.noActivityPending', { count: unresolved.length }) : t('groupAccounting.val.allMapped')}</WorkspaceState>}
+      <p className="ga-small">{t('groupAccounting.val.serverAuthority')}</p>
       <label className="ga-toggle"><input type="checkbox" checked={onlyOpen} onChange={(e) => setOnlyOpen(e.target.checked)} />{t('groupAccounting.val.onlyUnresolved')}</label></>}
     {rows.length > 0 && <div className="ptx-table-wrap"><table className="ptx-table ga-stack"><thead><tr><th>{t('groupAccounting.companyAccount')}</th><th>{t('groupAccounting.accountType')}</th><th>{t('groupAccounting.statementCategory')}</th><th>{t('groupAccounting.groupAccount')}</th></tr></thead><tbody>
       {shown.map((r) => { const options = accounts.filter((a) => a.is_active && a.account_type === r.account_type && a.statement_category === r.statement_category);
-        return <tr key={r.id} className={!r.group_account_id && r.statement_category !== 'unmapped' ? 'is-unmapped' : undefined}><td data-label={t('groupAccounting.companyAccount')}><bdi dir="ltr">{r.code}</bdi> {ar && r.name_ar ? r.name_ar : r.name}{r.has_activity && !r.group_account_id ? <strong> ⚠ {t('groupAccounting.hasActivity')}</strong> : null}</td>
+        return <tr key={r.id} className={r.statement_category === 'unmapped' ? 'is-unclassified' : !r.group_account_id ? 'is-unmapped' : undefined}><td data-label={t('groupAccounting.companyAccount')}><bdi dir="ltr">{r.code}</bdi> {ar && r.name_ar ? r.name_ar : r.name}{r.has_activity && !r.group_account_id ? <strong> ⚠ {t('groupAccounting.hasActivity')}</strong> : null}</td>
           <td data-label={t('groupAccounting.accountType')}>{t(`groupAccounting.accountTypes.${r.account_type}`)}</td><td data-label={t('groupAccounting.statementCategory')}>{t(`groupAccounting.categories.${r.statement_category}`)}</td>
-          <td data-label={t('groupAccounting.groupAccount')}>{r.statement_category === 'unmapped' ? <span>{t('groupAccounting.categories.unmapped')}</span> :
+          <td data-label={t('groupAccounting.groupAccount')}>{r.statement_category === 'unmapped' ? <span>{t('groupAccounting.categories.unmapped')} — {t('groupAccounting.val.classifyFirst')}</span> :
             <select aria-label={t('groupAccounting.groupAccount')} value={r.group_account_id ?? ''} onChange={(e) => void change(r, e.target.value)}><option value="">{t('groupAccounting.notMapped')}</option>{options.map((a) => <option key={a.id} value={a.id}>{a.code} — {ar ? a.name_ar : a.name_en}</option>)}</select>}</td></tr>; })}
     </tbody></table></div>}</div>;
 }

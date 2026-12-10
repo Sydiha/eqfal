@@ -161,7 +161,7 @@ describeDatabase('group eliminations, statements and restatements (PostgreSQL)',
     expect(await ledgerHash([f.P.id, f.S.id])).toBe(before);
     // CSV and report always label the output as preliminary aggregation
     expect((await f.c.req('GET', `/groups/${f.g}/runs/${runId}/report`)).json.run.status).toBe('approved');
-  }, 30000);
+  }, 30000); // CI measured 4.1s on main (5s default) and >5s on a slower runner: the test builds a 2-company group, 6 journals pairs and a run, so it needs headroom
 
   it('enforces group and company authorization on eliminations, statements and restatements', async () => {
     const f = await intercompanyFixture('au');
