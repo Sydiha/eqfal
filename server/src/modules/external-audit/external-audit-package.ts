@@ -3,7 +3,7 @@ import { AccountingService } from '../accounting/accounting.router';
 import { CashFlowStatementService } from '../accounting/cash-flow-statement';
 import { FinancialStatementsService } from '../accounting/financial-statements';
 import { AnnualClosingService } from '../annual-closing/annual-closing.service';
-import { AnnualPackageService, loadLedgerFingerprintSource } from '../annual-closing/annual-package.service';
+import { AnnualPackageService, fingerprint, loadLedgerFingerprintSource } from '../annual-closing/annual-package.service';
 
 /**
  * Financial audit package for an external auditor. It assembles EXISTING authoritative services (trial balance, ledger, statements, annual closing
@@ -41,6 +41,27 @@ export async function buildAuditPackage(pool: Pool, company: string, fiscalYearI
   } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; }
   finally { client.release(); }
 }
+
+export class ExternalAuditSourceChangedError extends Error { code = 'EXTERNAL_AUDIT_SOURCE_CHANGED'; constructor() { super('The audited data changed after the package was generated'); } }
+const snapshot = async <T>(pool: Pool, fn: (db: Pool) => Promise<T>): Promise<T> => {
+  const client = await pool.connect();
+  try { await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'); const v = await fn(client as unknown as Pool); await client.query('ROLLBACK'); return v; }
+  catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; } finally { client.release(); }
+};
+/**
+ * Content token of everything the paged parts depend on: the V2 ledger fingerprint source (posted ledger per account) and the evidence set (ids, status, hash,
+ * date, plus manual obligations without a document). The package carries it; each later page must present it and is refused if the data has moved on.
+ */
+export async function consistencyToken(db: Pool, company: string, fiscalYearId: string): Promise<string> {
+  const fy = (await db.query<{ start_date: string; end_date: string }>('SELECT start_date::text,end_date::text FROM fiscal_years WHERE id=$1 AND company_id=$2', [fiscalYearId, company])).rows[0]!;
+  const ledger = await loadLedgerFingerprintSource(company, fiscalYearId, db);
+  const docs = (await db.query(EVIDENCE_SQL + ' ORDER BY d.id', [company, fy.start_date, fy.end_date])).rows.map((d: any) => [d.id, d.status, d.sha256, d.document_date]);
+  const manual = (await db.query<{ n: string }>(MANUAL_NO_DOC_SQL, [company, fy.start_date, fy.end_date])).rows[0]!.n;
+  return fingerprint({ algorithm: 'external-audit-pages-v1', ledger, docs, manual });
+}
+/** Page reads run in their own snapshot and only after the token still matches the package they belong to. */
+export const pagedRead = <T>(pool: Pool, company: string, fiscalYearId: string, token: string, fn: (db: Pool) => Promise<T>): Promise<T> =>
+  snapshot(pool, async (db) => { if ((await consistencyToken(db, company, fiscalYearId)) !== token) throw new ExternalAuditSourceChangedError(); return fn(db); });
 
 /** One page of detailed ledger accounts with activity (bounded, stable order by account code). */
 export async function ledgerPage(db: Pool, company: string, fiscalYearId: string, offset: number, limit: number) {
@@ -129,10 +150,13 @@ async function assemble(db: Pool, company: string, fiscalYearId: string) {
   await add('supporting_documents', 'documents', async () => {
     const page = await documentsPage(db, company, fiscalYearId, 0, PACKAGE_LIMITS.documents);
     const truncated = page.truncated; const docs = page.documents as any[];
-    const notApproved = (docs as any[]).filter((d: any) => d.status !== 'approved').map((d: any) => ({ document_id: d.id, status: d.status, filename: d.original_filename }));
-    const noDoc = Number((await db.query<{ n: string }>(`SELECT COUNT(*)::text n FROM obligations WHERE company_id=$1 AND document_id IS NULL AND is_cancelled=FALSE AND recognized_on BETWEEN $2 AND $3 AND source_type='manual'`, [company, fy.start_date, fy.end_date])).rows[0]!.n);
-    evidence = { documents: docs, document_count: docs.length, truncated, next_offset: page.next_offset, exceptions: { documents_not_approved: notApproved, manual_obligations_without_document: noDoc } };
-    return { data: evidence, completeness: truncated || notApproved.length || noDoc ? 'incomplete' : 'complete' };
+    // Exceptions cover the WHOLE evidence set (all pages), not just the first page.
+    const naSql = `FROM (${EVIDENCE_SQL}) e WHERE e.status<>'approved'`;
+    const notApprovedCount = Number((await db.query<{ n: string }>(`SELECT COUNT(*)::text n ${naSql}`, [company, fy.start_date, fy.end_date])).rows[0]!.n);
+    const notApproved = (await db.query(`SELECT e.id document_id,e.status,e.original_filename filename ${naSql} ORDER BY e.document_date NULLS LAST,e.id LIMIT 200`, [company, fy.start_date, fy.end_date])).rows;
+    const noDoc = Number((await db.query<{ n: string }>(MANUAL_NO_DOC_SQL, [company, fy.start_date, fy.end_date])).rows[0]!.n);
+    evidence = { documents: docs, document_count: docs.length, truncated, next_offset: page.next_offset, exceptions: { documents_not_approved: notApproved, documents_not_approved_count: notApprovedCount, documents_not_approved_listed_truncated: notApprovedCount > notApproved.length, manual_obligations_without_document: noDoc } };
+    return { data: evidence, completeness: truncated || notApprovedCount || noDoc ? 'incomplete' : 'complete' };
   });
 
   // Reconciliation of exported amounts to the authoritative reports above (all integer halalas).
@@ -148,12 +172,13 @@ async function assemble(db: Pool, company: string, fiscalYearId: string) {
   if (position && pnl) check('profit_or_loss_equals_current_period_earnings', cents(pnl.profit_or_loss), cents(position.current_period_earnings));
   if (cash?.reconciliation) check('cash_flow_reconciles_to_cash_balance', cents(cash.reconciliation.expected), cents(cash.reconciliation.actual));
 
+  const page_token = await consistencyToken(db, company, fiscalYearId);
   const state = (lifecycle?.['state'] as string | undefined) ?? 'unknown';
   const unavailable = sections.filter((s) => s.status === 'unavailable').map((s) => s.key);
   const incomplete = sections.filter((s) => s.completeness === 'incomplete').map((s) => s.key);
   return {
     meta: { company: { id: company_row.id, name: company_row.name, name_ar: company_row.name_ar }, fiscal_year: fy, reporting_period: { start_date: fy.start_date, end_date: fy.end_date }, generated_at: generatedAt,
-      data_basis: 'live', immutable_snapshot: false, consistency: { mode: 'repeatable_read_snapshot', note: 'all sections and reconciliations in this response were read in one database snapshot' },
+      data_basis: 'live', immutable_snapshot: false, page_token, consistency: { mode: 'repeatable_read_snapshot', note: 'all sections and reconciliations in this response were read in one database snapshot' },
       package_complete: unavailable.length === 0 && incomplete.length === 0, package_state: state, fiscal_year_closed: fy.status === 'closed', drift: Boolean(lifecycle?.['drift']),
       fingerprint: { version: lifecycle?.['fingerprint_version'] ?? null, financial_coverage: lifecycle?.['financial_coverage'] ?? null, legacy: lifecycle?.['legacy_fingerprint'] ?? null },
       sources: sections.map((s) => ({ key: s.key, source: s.source, status: s.status })), limitations: LIMITATIONS, excluded_sections: EXCLUDED_SECTIONS, unavailable_sections: unavailable, incomplete_sections: incomplete },
@@ -165,3 +190,5 @@ async function assemble(db: Pool, company: string, fiscalYearId: string) {
 export const EVIDENCE_SQL = `SELECT d.id,d.original_filename,d.mime_type,d.size_bytes,d.sha256,d.status,d.document_type,d.document_date::text FROM documents d
   WHERE d.company_id=$1 AND (d.document_date BETWEEN $2 AND $3 OR EXISTS(SELECT 1 FROM obligations o WHERE o.company_id=d.company_id AND o.document_id=d.id AND o.recognized_on BETWEEN $2 AND $3)
     OR EXISTS(SELECT 1 FROM custody_document_allocations a WHERE a.company_id=d.company_id AND a.document_id=d.id AND a.created_at::date BETWEEN $2 AND $3))`;
+
+const MANUAL_NO_DOC_SQL = `SELECT COUNT(*)::text n FROM obligations WHERE company_id=$1 AND document_id IS NULL AND is_cancelled=FALSE AND recognized_on BETWEEN $2 AND $3 AND source_type='manual'`;

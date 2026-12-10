@@ -186,13 +186,14 @@ describeDatabase('external auditor access (PostgreSQL)', () => {
       expect(gl).toMatchObject({ completeness: 'incomplete' }); expect(gl.data).toMatchObject({ truncated: true, next_offset: 1, accounts_included: 1, accounts_with_activity: 2 });
       expect(ev).toMatchObject({ completeness: 'incomplete' }); expect(ev.data).toMatchObject({ truncated: true, next_offset: 2, document_count: 2 });
       expect(pkg.json.meta.incomplete_sections).toEqual(expect.arrayContaining(['general_ledger', 'supporting_documents']));
-      const gl2 = await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/ledger?offset=1&limit=400`);
+      const tok = pkg.json.meta.page_token; expect(tok).toMatch(/^[0-9a-f]{64}$/);
+      const gl2 = await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/ledger?offset=1&limit=400&token=${tok}`);
       expect(gl2.json).toMatchObject({ next_offset: null, truncated: false }); expect(gl2.json.accounts).toHaveLength(1);
-      const d2 = await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/documents?offset=2&limit=2000`);
+      const d2 = await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/documents?offset=2&limit=2000&token=${tok}`);
       expect(d2.json.documents).toHaveLength(1); expect(d2.json.next_offset).toBeNull();
-      for (const bad of ['offset=-1', 'limit=0', 'limit=999999', 'offset=x']) expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/documents?${bad}`)).status).toBe(400);
-      expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy24}/documents`)).status).toBe(403); // paging is grant-scoped too
-      expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy24}/ledger`)).status).toBe(403);
+      for (const bad of ['offset=-1', 'limit=0', 'limit=999999', 'offset=x', 'limit=5', 'token=zz']) expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/documents?${bad.startsWith('token') || bad === 'limit=5' ? '' : `token=${tok}&`}${bad}`)).status, bad).toBe(400);
+      expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy24}/documents?token=${tok}`)).status).toBe(403); // paging is grant-scoped too
+      expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy24}/ledger?token=${tok}`)).status).toBe(403);
     } finally { Object.assign(PACKAGE_LIMITS, saved); }
   });
 
@@ -241,5 +242,34 @@ describeDatabase('external auditor access (PostgreSQL)', () => {
     expect(await h.count('SELECT COUNT(*) n FROM role_capabilities WHERE role_id=$1', [audRole])).toBe(1);
     const viewer = await h.user('ea12-viewer'); await h.member(w.co, viewer.id, ['accounting.view']); await viewer.client.login();
     expect((await viewer.client.req('POST', '/external-audit/grants', { membership_id: w.mem, fiscal_year_id: w.fy24 })).status).toBe(403);
+  });
+
+  it('refuses later pages once the data changed after the package (no mixed-time export) and counts exceptions on every page', async () => {
+    const w = await world('ea13'); await grant(w);
+    const bank = (await h.q<{ id: string }>('SELECT id FROM accounts WHERE company_id=$1 AND account_type=$2', [w.co, 'asset']))[0]!.id;
+    const rev = (await h.q<{ id: string }>('SELECT id FROM accounts WHERE company_id=$1 AND account_type=$2', [w.co, 'revenue']))[0]!.id;
+    const doc = (date: string, status: string, name: string) => h.q(`INSERT INTO documents(company_id,uploaded_by_user_id,original_filename,mime_type,size_bytes,storage_key,sha256,document_date,status) VALUES($1,$2,$3,'application/pdf',10,$4,$5,$6,$7)`, [w.co, w.owner.id, name, `ea13-${name}-${h.run}`, 'd'.repeat(64), date, status]);
+    await doc('2025-01-05', 'approved', 'first.pdf'); await doc('2025-02-05', 'needs_review', 'later-missing.pdf'); // the problem document sits on page 2
+    const saved = { ...PACKAGE_LIMITS }; PACKAGE_LIMITS.glAccounts = 1; PACKAGE_LIMITS.documents = 1;
+    try {
+      const get = async () => (await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/package`)).json;
+      const pkg = await get(); const ev = pkg.sections.find((x: any) => x.key === 'supporting_documents');
+      expect(ev.data.documents).toHaveLength(1); expect(ev.data.truncated).toBe(true);
+      expect(ev.data.exceptions.documents_not_approved_count).toBe(1); // found although it is not on page 1
+      expect(ev.data.exceptions.documents_not_approved.map((d: any) => d.filename)).toEqual(['later-missing.pdf']);
+      expect(ev.completeness).toBe('incomplete');
+      const tok = pkg.meta.page_token; const url = (k: string, o = 1) => `/external-audit/years/${w.fy25}/${k}?offset=${o}&limit=1&token=${tok}`;
+      expect((await w.auditor.client.req('GET', url('ledger'))).status).toBe(200); expect((await w.auditor.client.req('GET', url('documents'))).status).toBe(200);
+      // a posting after the package: ledger pages and document pages are both refused with a stable code
+      await h.postedJournal(w.co, w.fy25, '2025-03-01', w.owner.id, [[bank, '7.00', '0'], [rev, '0', '7.00']]);
+      for (const k of ['ledger', 'documents']) { const r = await w.auditor.client.req('GET', url(k)); expect(r.status, k).toBe(409); expect(r.json.code).toBe('EXTERNAL_AUDIT_SOURCE_CHANGED'); expect(r.json.accounts).toBeUndefined(); expect(r.json.documents).toBeUndefined(); }
+      const fresh = await get(); expect(fresh.meta.page_token).not.toBe(tok);
+      expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/ledger?offset=1&limit=1&token=${fresh.meta.page_token}`)).status).toBe(200);
+      // a document change alone (status) also invalidates the token
+      await h.q("UPDATE documents SET status='approved' WHERE company_id=$1 AND original_filename='later-missing.pdf'", [w.co]);
+      expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/documents?offset=1&limit=1&token=${fresh.meta.page_token}`)).json.code).toBe('EXTERNAL_AUDIT_SOURCE_CHANGED');
+      // a token from another fiscal year or a guessed token never works
+      expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/documents?offset=0&limit=1&token=${'0'.repeat(64)}`)).status).toBe(409);
+    } finally { Object.assign(PACKAGE_LIMITS, saved); }
   });
 });

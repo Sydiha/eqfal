@@ -40,14 +40,14 @@ describe('external audit UI', () => {
 const acct = { id: 'a1', code: '1000', name: 'Bank', name_ar: 'البنك', name_en: 'Bank', account_type: 'asset' };
 const mkPkg = (over: Record<string, unknown> = {}, glNext: number | null = null) => ({
   meta: { company: { name: 'Co', name_ar: null }, fiscal_year: { id: 'f1', name: 'FY25', start_date: '2025-01-01', end_date: '2025-12-31', status: 'closed', expires_at: null }, reporting_period: { start_date: '2025-01-01', end_date: '2025-12-31' }, generated_at: '2026-01-01T00:00:00Z', package_state: 'draft', fiscal_year_closed: true, drift: false,
-    fingerprint: { version: null }, limitations: ['LIVE_DATA_NOT_IMMUTABLE_SNAPSHOT'], excluded_sections: [], package_complete: glNext === null, unavailable_sections: [], incomplete_sections: glNext === null ? [] : ['general_ledger'], ...over },
+    fingerprint: { version: null }, limitations: ['LIVE_DATA_NOT_IMMUTABLE_SNAPSHOT'], excluded_sections: [], package_complete: glNext === null, page_token: 'a'.repeat(64), unavailable_sections: [], incomplete_sections: glNext === null ? [] : ['general_ledger'], ...over },
   reconciliation: { checks: [] },
   sections: [
     { key: 'trial_balance', source: 's', status: 'available', completeness: 'complete', detail_level: 'full', data: { accounts: [{ account_id: 'a1', code: '1000', name: 'Bank', name_ar: null, name_en: null, debit_movement: '100.00', credit_movement: '0.00', debit_balance: '100.00', credit_balance: '0.00' }] } },
     { key: 'general_ledger', source: 's', status: 'available', completeness: glNext === null ? 'complete' : 'incomplete', detail_level: 'full', data: { accounts: [{ account_id: 'a1', code: '1000', ledger: { account: acct, activity: [{ accounting_date: '2025-02-01', journal_id: 'j1', reference: 'JV-1', description: 'Posted sale', debit: '100.00', credit: '0.00', running_balance: '100.00' }] } }], accounts_with_activity: 2, truncated: glNext !== null, next_offset: glNext } },
     { key: 'statement_of_financial_position', source: 's', status: 'available', completeness: 'complete', detail_level: 'full', data: { statement: 'financial_position', sections: [{ category: 'current_asset', accounts: [{ account_id: 'a1', code: '1000', name: 'Bank', amount: '100.00' }], total: '100.00' }], current_period_earnings: '0.00', accounting_equation: { balanced: true } } },
     { key: 'profit_or_loss', source: 's', status: 'unavailable', completeness: 'unknown', detail_level: 'full', data: null, reason_code: 'FINANCIAL_STATEMENT_UNMAPPED' },
-    { key: 'supporting_documents', source: 's', status: 'available', completeness: 'complete', detail_level: 'full', data: { documents: [], truncated: false, next_offset: null, exceptions: { documents_not_approved: [], manual_obligations_without_document: 0 } } },
+    { key: 'supporting_documents', source: 's', status: 'available', completeness: 'complete', detail_level: 'full', data: { documents: [], truncated: false, next_offset: null, exceptions: { documents_not_approved: [], documents_not_approved_count: 0, manual_obligations_without_document: 0 } } },
   ] });
 const stubApi = (pkg: any, extra: (url: string) => any = () => undefined) => vi.stubGlobal('fetch', vi.fn(async (url: string) => {
   const u = String(url); const x = extra(u); if (x) return x;
@@ -72,7 +72,7 @@ describe('external audit package export and consistency (client)', () => {
     const calls: string[] = [];
     stubApi(mkPkg({}, 1), (u) => { calls.push(u); if (u.includes('/ledger?offset=1')) return new Response(JSON.stringify({ accounts: [{ account_id: 'a2', code: '4000', ledger: { account: { ...acct, id: 'a2', code: '4000', name: 'Sales', name_en: 'Sales', name_ar: 'مبيعات' }, activity: [] } }], accounts_with_activity: 2, offset: 1, next_offset: null, truncated: false }), { status: 200 }); });
     mount(); await openPackage();
-    await waitFor(() => expect(calls.some((u) => u.includes('/ledger?offset=1&limit=400'))).toBe(true));
+    await waitFor(() => expect(calls.some((u) => u.includes(`/ledger?offset=1&limit=400&token=${'a'.repeat(64)}`))).toBe(true));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Export CSV' })); expect(JSON.stringify(exported[0].rows)).toContain('4000 — Sales');
   });
@@ -93,5 +93,27 @@ describe('external audit package export and consistency (client)', () => {
     mount(); fireEvent.click(await screen.findByRole('button', { name: i18n.t('externalAudit.view') }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('externalAudit.errors.EXTERNAL_AUDIT_NOT_GRANTED')));
     expect(screen.queryByText(i18n.t('externalAudit.reconTitle'))).toBeNull();
+  });
+});
+
+describe('paged consistency (client)', () => {
+  it('disables the export and flags the package when a later page reports the data changed', async () => {
+    await i18n.changeLanguage('en'); exported.length = 0;
+    stubApi(mkPkg({}, 1), (u) => u.includes('/ledger?') ? new Response(JSON.stringify({ code: 'EXTERNAL_AUDIT_SOURCE_CHANGED' }), { status: 409 }) : undefined);
+    mount(); await openPackage();
+    expect(await screen.findByText(i18n.t('externalAudit.changedDuringLoad'))).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export CSV' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: i18n.t('externalAudit.reload') })).toBeInTheDocument();
+    expect(screen.queryByText(i18n.t('externalAudit.incompletePackage'))).toBeNull();
+  });
+  it('keeps the package incomplete when a document problem exists only on a later page', async () => {
+    await i18n.changeLanguage('en');
+    const pkg: any = mkPkg(); const ev = pkg.sections.find((x: any) => x.key === 'supporting_documents');
+    ev.completeness = 'incomplete'; ev.data = { documents: [{ id: 'd1', original_filename: 'ok.pdf', document_date: '2025-01-01', status: 'approved', sha256: 'x' }], truncated: true, next_offset: 1, exceptions: { documents_not_approved: [{ document_id: 'd2', status: 'needs_review', filename: 'later.pdf' }], documents_not_approved_count: 1, manual_obligations_without_document: 0 } };
+    stubApi(pkg, (u) => u.includes('/documents?') ? new Response(JSON.stringify({ documents: [{ id: 'd2', original_filename: 'later.pdf', document_date: '2025-02-01', status: 'needs_review', sha256: 'y' }], next_offset: null, truncated: false }), { status: 200 }) : undefined);
+    mount(); await openPackage();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled());
+    expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('externalAudit.incompletePackage'));
+    expect(screen.getByText(`${i18n.t('externalAudit.notApproved')}: 1`)).toBeInTheDocument();
   });
 });

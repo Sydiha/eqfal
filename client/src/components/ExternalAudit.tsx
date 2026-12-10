@@ -15,7 +15,7 @@ type Year = { id: string; name: string; start_date: string; end_date: string; st
 type Section = { key: string; source: string; status: 'available' | 'unavailable'; completeness: 'complete' | 'incomplete' | 'unknown'; detail_level: 'full' | 'summary'; data: any; reason_code?: string };
 type Check = { key: string; ok: boolean | null; expected: string | null; actual: string | null };
 type Pkg = { meta: { company: { name: string; name_ar: string | null }; fiscal_year: Year; reporting_period: { start_date: string; end_date: string }; generated_at: string; package_state: string; fiscal_year_closed: boolean; drift: boolean;
-  fingerprint: { version: number | null }; limitations: string[]; excluded_sections: string[]; package_complete: boolean; unavailable_sections: string[]; incomplete_sections: string[] }; sections: Section[]; reconciliation: { checks: Check[] } };
+  fingerprint: { version: number | null }; limitations: string[]; excluded_sections: string[]; package_complete: boolean; page_token: string; snapshot_consistent?: boolean; unavailable_sections: string[]; incomplete_sections: string[] }; sections: Section[]; reconciliation: { checks: Check[] } };
 type Grant = { id: string; user_email: string; user_display_name: string | null; fiscal_year_name: string; granted_at: string; expires_at: string | null; status: 'active' | 'expired' | 'revoked'; note: string | null };
 type Options = { members: Array<{ membership_id: string; email: string; display_name: string | null }>; fiscal_years: Array<{ id: string; name: string; start_date: string; end_date: string }> };
 
@@ -62,19 +62,25 @@ function AuditorWorkspace({ onUnauthorized }: { onUnauthorized: () => void }) {
   const completePages = useCallback(async (first: Pkg, fy: string): Promise<Pkg> => {
     const next: Pkg = { ...first, sections: first.sections.map((x) => ({ ...x, data: x.data && typeof x.data === 'object' ? { ...x.data } : x.data })) };
     const gl = next.sections.find((x) => x.key === 'general_ledger'); const ev = next.sections.find((x) => x.key === 'supporting_documents');
-    let guard = 0;
+    let guard = 0; let broken = false;
+    const tokenQ = `&token=${first.meta.page_token}`;
+    try {
     while (gl?.status === 'available' && gl.data.next_offset != null && guard++ < 200) {
-      const page = await api<any>(`/api/external-audit/years/${fy}/ledger?offset=${gl.data.next_offset}&limit=400`, {}, onUnauthorized);
+      const page = await api<any>(`/api/external-audit/years/${fy}/ledger?offset=${gl.data.next_offset}&limit=400${tokenQ}`, {}, onUnauthorized);
       gl.data = { ...gl.data, accounts: [...gl.data.accounts, ...page.accounts], accounts_included: gl.data.accounts.length + page.accounts.length, next_offset: page.next_offset, truncated: page.truncated };
       if (!page.truncated) gl.completeness = 'complete';
     }
     while (ev?.status === 'available' && ev.data.next_offset != null && guard++ < 200) {
-      const page = await api<any>(`/api/external-audit/years/${fy}/documents?offset=${ev.data.next_offset}&limit=2000`, {}, onUnauthorized);
+      const page = await api<any>(`/api/external-audit/years/${fy}/documents?offset=${ev.data.next_offset}&limit=2000${tokenQ}`, {}, onUnauthorized);
       const documents = [...ev.data.documents, ...page.documents];
       ev.data = { ...ev.data, documents, document_count: documents.length, next_offset: page.next_offset, truncated: page.truncated };
-      if (!page.truncated) ev.completeness = ev.data.exceptions.documents_not_approved.length || ev.data.exceptions.manual_obligations_without_document ? 'incomplete' : 'complete';
+      if (!page.truncated) ev.completeness = ev.data.exceptions.documents_not_approved_count || ev.data.exceptions.manual_obligations_without_document ? 'incomplete' : 'complete';
     }
-    next.meta = { ...next.meta, incomplete_sections: next.sections.filter((x) => x.completeness === 'incomplete').map((x) => x.key), package_complete: next.sections.every((x) => x.status === 'available' && x.completeness === 'complete') };
+    } catch (e) {
+      // The data moved on after this package was generated: later pages would be a different point in time. Never present the mix as complete or reconciled.
+      if (e instanceof ApiError && e.code === 'EXTERNAL_AUDIT_SOURCE_CHANGED') broken = true; else throw e;
+    }
+    next.meta = { ...next.meta, incomplete_sections: next.sections.filter((x) => x.completeness === 'incomplete').map((x) => x.key), snapshot_consistent: !broken, package_complete: !broken && next.sections.every((x) => x.status === 'available' && x.completeness === 'complete') };
     return next;
   }, [onUnauthorized]);
   const open = useCallback(async () => {
@@ -105,7 +111,7 @@ function AuditorWorkspace({ onUnauthorized }: { onUnauthorized: () => void }) {
   const companyName = pkg ? (ar && pkg.meta.company.name_ar ? pkg.meta.company.name_ar : pkg.meta.company.name) : '';
   const stateLabel = (s: string) => t(`externalAudit.states.${s}`, { defaultValue: t('externalAudit.states.unknown') });
   const exportDoc = useMemo(() => {
-    if (!pkg || paging) return null; const s = (k: string) => t(`externalAudit.sections.${k}`, { defaultValue: k });
+    if (!pkg || paging || pkg.meta.snapshot_consistent === false) return null; const s = (k: string) => t(`externalAudit.sections.${k}`, { defaultValue: k });
     const fy = pkg.meta.fiscal_year; const base = { ar, company: companyName, generatedAt: generatedStamp(new Date(pkg.meta.generated_at)) };
     const accountName = (a: Parameters<typeof localizedAccountName>[0]) => localizedAccountName(a, lang);
     const textLang = ar ? 'ar' : 'en'; const blocks: AuditBlock[] = [];
@@ -152,7 +158,8 @@ function AuditorWorkspace({ onUnauthorized }: { onUnauthorized: () => void }) {
     {pkg && <>
       <div className="warning-alert" role="note"><strong>{t('externalAudit.liveBasis')}.</strong> {t('externalAudit.limits.LIVE_DATA_NOT_IMMUTABLE_SNAPSHOT')}</div>
       {paging && <WorkspaceState>{t('externalAudit.loadingRest')}</WorkspaceState>}
-      {!paging && !pkg.meta.package_complete && <div className="warning-alert" role="alert"><strong>{t('externalAudit.incompletePackage')}</strong><ul>{[...new Set([...pkg.meta.unavailable_sections, ...pkg.meta.incomplete_sections])].map((k) => <li key={k}>{t(`externalAudit.sections.${k}`, { defaultValue: k })}</li>)}</ul></div>}
+      {!paging && pkg.meta.snapshot_consistent === false && <div className="warning-alert" role="alert"><strong>{t('externalAudit.changedDuringLoad')}</strong> <button type="button" onClick={() => void open()}>{t('externalAudit.reload')}</button></div>}
+      {!paging && pkg.meta.snapshot_consistent !== false && !pkg.meta.package_complete && <div className="warning-alert" role="alert"><strong>{t('externalAudit.incompletePackage')}</strong><ul>{[...new Set([...pkg.meta.unavailable_sections, ...pkg.meta.incomplete_sections])].map((k) => <li key={k}>{t(`externalAudit.sections.${k}`, { defaultValue: k })}</li>)}</ul></div>}
       <dl className="ea-meta">
         <div><dt>{t('externalAudit.company')}</dt><dd>{companyName}</dd></div>
         <div><dt>{t('externalAudit.year')}</dt><dd>{pkg.meta.fiscal_year.name} · {pkg.meta.fiscal_year_closed ? t('externalAudit.closed') : t('externalAudit.notClosed')}</dd></div>
@@ -195,8 +202,8 @@ function AuditorWorkspace({ onUnauthorized }: { onUnauthorized: () => void }) {
               <td data-label={t('externalAudit.docStatus')}><StatusBadge status={d.status}>{t(`documents.statuses.${d.status}`, { defaultValue: d.status })}</StatusBadge></td>
               <td data-label={t('externalAudit.actions')}><a className="button-link" href={`/api/external-audit/years/${yearId}/documents/${d.id}/file`}>{t('externalAudit.download')}</a></td></tr>)}</tbody></table></div>}
         <h3>{t('externalAudit.exceptionsTitle')}</h3>
-        {evidence.data.exceptions.documents_not_approved.length === 0 && evidence.data.exceptions.manual_obligations_without_document === 0 ? <WorkspaceState>{t('externalAudit.noExceptions')}</WorkspaceState> :
-          <ul className="ea-list"><li>{t('externalAudit.notApproved')}: {evidence.data.exceptions.documents_not_approved.length}</li><li>{t('externalAudit.manualNoDoc')}: {evidence.data.exceptions.manual_obligations_without_document}</li></ul>}</>}
+        {evidence.data.exceptions.documents_not_approved_count === 0 && evidence.data.exceptions.manual_obligations_without_document === 0 ? <WorkspaceState>{t('externalAudit.noExceptions')}</WorkspaceState> :
+          <ul className="ea-list"><li>{t('externalAudit.notApproved')}: {evidence.data.exceptions.documents_not_approved_count}</li><li>{t('externalAudit.manualNoDoc')}: {evidence.data.exceptions.manual_obligations_without_document}</li></ul>}</>}
 
       <h3>{t('externalAudit.historyTitle')}</h3>
       {!life || life.state === 'no_package' ? <WorkspaceState>{t('externalAudit.noHistory')}</WorkspaceState> :

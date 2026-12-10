@@ -5,7 +5,7 @@ import { getStorage } from '../../storage/storage.factory';
 import { readVerified } from '../../storage/integrity';
 import { getAuthenticatedContext, requireActiveCompany, requireAuth, requireCapability } from '../auth/auth.middleware';
 import { requireSameOrigin } from '../auth/origin.middleware';
-import { buildAuditPackage, documentsPage, EVIDENCE_SQL, ledgerPage } from './external-audit-package';
+import { buildAuditPackage, documentsPage, EVIDENCE_SQL, ExternalAuditSourceChangedError, ledgerPage, pagedRead } from './external-audit-package';
 import { EXTERNAL_AUDIT_ACCESS, EXTERNAL_AUDIT_GRANT_MANAGE, ExternalAuditConflictError, ExternalAuditForbiddenError, ExternalAuditNotFoundError, ExternalAuditService } from './external-audit.service';
 
 export const externalAuditRouter = Router();
@@ -13,16 +13,19 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const storage = getStorage('documents', config.documentStorageDir);
 const noStore: RequestHandler = (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); };
 const base = [noStore, requireAuth, requireActiveCompany];
-const pageParams = (req: Request, max: number): { offset: number; limit: number } | null => {
+const pageParams = (req: Request, max: number): { offset: number; limit: number; token: string } | null => {
+  const token = req.query['token'];
+  if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return null;
   const num = (v: unknown, d: number) => v === undefined ? d : typeof v === 'string' && /^\d{1,7}$/.test(v) ? Number(v) : NaN;
   const offset = num(req.query['offset'], 0), limit = num(req.query['limit'], max);
-  return Number.isNaN(offset) || Number.isNaN(limit) || limit < 1 || limit > max ? null : { offset, limit };
+  return Number.isNaN(offset) || Number.isNaN(limit) || limit < 1 || limit > max ? null : { offset, limit, token };
 };
 const ctx = (req: Request) => getAuthenticatedContext(req)! as NonNullable<ReturnType<typeof getAuthenticatedContext>> & { activeCompanyId: string };
 const route = (fn: (req: Request, res: Response) => Promise<void>): RequestHandler => (req, res, next) => void fn(req, res).catch((e) => handle(e, res, next));
 function handle(e: unknown, res: Response, next: NextFunction) {
   if (e instanceof ExternalAuditNotFoundError) res.status(404).json({ error: 'Not found' });
   else if (e instanceof ExternalAuditForbiddenError) res.status(403).json({ error: 'Forbidden', code: e.code });
+  else if (e instanceof ExternalAuditSourceChangedError) res.status(409).json({ error: e.message, code: e.code });
   else if (e instanceof ExternalAuditConflictError) res.status(409).json({ error: e.message, code: e.code });
   else next(e);
 }
@@ -81,11 +84,11 @@ externalAuditRouter.get('/external-audit/years/:fiscalYearId/package', ...base, 
 }));
 externalAuditRouter.get('/external-audit/years/:fiscalYearId/ledger', ...base, requireCapability(EXTERNAL_AUDIT_ACCESS), onlyAuditor, route(async (req, res) => {
   const fy = yearGate(req, res); if (!fy) return; const s = service(res); if (!s || !pool) return; const p = pageParams(req, 400); if (!p) { res.status(400).json({ error: 'Invalid request', code: 'VALIDATION_FAILED' }); return; }
-  const c = ctx(req); await s.authorize(c.activeCompanyId, c.user.id, fy); res.json(await ledgerPage(pool, c.activeCompanyId, fy, p.offset, p.limit));
+  const c = ctx(req); await s.authorize(c.activeCompanyId, c.user.id, fy); res.json(await pagedRead(pool, c.activeCompanyId, fy, p.token, (db) => ledgerPage(db, c.activeCompanyId, fy, p.offset, p.limit)));
 }));
 externalAuditRouter.get('/external-audit/years/:fiscalYearId/documents', ...base, requireCapability(EXTERNAL_AUDIT_ACCESS), onlyAuditor, route(async (req, res) => {
   const fy = yearGate(req, res); if (!fy) return; const s = service(res); if (!s || !pool) return; const p = pageParams(req, 2000); if (!p) { res.status(400).json({ error: 'Invalid request', code: 'VALIDATION_FAILED' }); return; }
-  const c = ctx(req); await s.authorize(c.activeCompanyId, c.user.id, fy); res.json(await documentsPage(pool, c.activeCompanyId, fy, p.offset, p.limit));
+  const c = ctx(req); await s.authorize(c.activeCompanyId, c.user.id, fy); res.json(await pagedRead(pool, c.activeCompanyId, fy, p.token, (db) => documentsPage(db, c.activeCompanyId, fy, p.offset, p.limit)));
 }));
 externalAuditRouter.get('/external-audit/years/:fiscalYearId/documents/:documentId/file', ...base, requireCapability(EXTERNAL_AUDIT_ACCESS), onlyAuditor, route(async (req, res) => {
   const fy = yearGate(req, res); if (!fy) return; const s = service(res); if (!s || !pool) return;

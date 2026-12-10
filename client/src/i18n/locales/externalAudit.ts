@@ -29,6 +29,7 @@ const excluded: Record<string, [string, string]> = {
 };
 const pair = (m: Record<string, [string, string]>, i: 0 | 1) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v[i]]));
 const errors: Record<string, [string, string]> = {
+  EXTERNAL_AUDIT_SOURCE_CHANGED: ['The data changed after the package was generated. Reload the package.', 'تغيّرت البيانات بعد إنشاء الحزمة. أعد تحميلها.'],
   EXTERNAL_AUDIT_NOT_GRANTED: ['You do not have access to this fiscal year.', 'ليس لديك صلاحية على هذه السنة المالية.'],
   EXTERNAL_AUDIT_ROLE_NOT_RESTRICTED: ['This account is not a restricted external auditor account.', 'هذا الحساب ليس حساب مدقق خارجي مقيّدًا.'],
   EXTERNAL_AUDIT_MEMBERSHIP_INACTIVE: ['The member is not active.', 'العضو غير نشط.'], EXTERNAL_AUDIT_SELF_GRANT: ['You cannot grant audit access to yourself.', 'لا يمكنك منح نفسك صلاحية التدقيق.'],
@@ -39,7 +40,7 @@ const errors: Record<string, [string, string]> = {
   load: ['The data could not be loaded.', 'تعذّر تحميل البيانات.'], default: ['The action could not be completed.', 'تعذّر إكمال الإجراء.'],
 };
 export const externalAuditEn = { externalAudit: {
-  loadingRest: 'Loading the remaining ledger and document pages…', incompletePackage: 'This package is incomplete. Review the sections below before relying on it:', title: 'External audit', portalTitle: 'External auditor workspace', manageTitle: 'External auditor access',
+  changedDuringLoad: 'The data changed while the package was being loaded, so the export is disabled. Reload to get a consistent package.', reload: 'Reload package', loadingRest: 'Loading the remaining ledger and document pages…', incompletePackage: 'This package is incomplete. Review the sections below before relying on it:', title: 'External audit', portalTitle: 'External auditor workspace', manageTitle: 'External auditor access',
   readOnlyNote: 'Read-only access to the fiscal years listed below. You cannot create, edit, post, approve or close anything.',
   manageIntro: 'Give an external auditor read-only access to one fiscal year of this company. Access can be revoked or set to expire at any time and every change is recorded in the audit log.',
   year: 'Fiscal year', noYears: 'No fiscal year has been shared with you, or your access was revoked or has expired.', loading: 'Loading…', view: 'Open package',
@@ -63,7 +64,7 @@ export const externalAuditEn = { externalAudit: {
   sections: pair(sections, 0), checks: pair(checks, 0), limits: pair(limits, 0), excluded: pair(excluded, 0), errors: pair(errors, 0),
 } } as const;
 export const externalAuditAr = { externalAudit: {
-  loadingRest: 'جارٍ تحميل بقية صفحات الدفتر والمستندات…', incompletePackage: 'هذه الحزمة غير مكتملة. راجع الأقسام التالية قبل الاعتماد عليها:', title: 'التدقيق الخارجي', portalTitle: 'مساحة المدقق الخارجي', manageTitle: 'صلاحية المدقق الخارجي',
+  changedDuringLoad: 'تغيّرت البيانات أثناء تحميل الحزمة، لذلك عُطّل التصدير. أعد التحميل للحصول على حزمة متسقة.', reload: 'إعادة تحميل الحزمة', loadingRest: 'جارٍ تحميل بقية صفحات الدفتر والمستندات…', incompletePackage: 'هذه الحزمة غير مكتملة. راجع الأقسام التالية قبل الاعتماد عليها:', title: 'التدقيق الخارجي', portalTitle: 'مساحة المدقق الخارجي', manageTitle: 'صلاحية المدقق الخارجي',
   readOnlyNote: 'صلاحية قراءة فقط للسنوات المالية المعروضة أدناه. لا يمكنك إنشاء أي شيء أو تعديله أو ترحيله أو اعتماده أو إقفاله.',
   manageIntro: 'امنح مدققًا خارجيًا صلاحية قراءة فقط على سنة مالية واحدة لهذه الشركة. يمكن إلغاء الصلاحية أو تحديد تاريخ انتهاء لها في أي وقت، ويُسجَّل كل تغيير في سجل التدقيق.',
   year: 'السنة المالية', noYears: 'لم تُشارَك معك أي سنة مالية، أو أُلغيت صلاحيتك أو انتهت.', loading: 'جارٍ التحميل…', view: 'فتح الحزمة',
