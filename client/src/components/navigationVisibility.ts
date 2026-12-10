@@ -21,6 +21,7 @@ export type NavigationPage =
   | 'assets'
   | 'companyProfile'
   | 'access'
+  | 'externalAudit'
   | 'companies'
   | 'sourceAuthority'
   | 'historicalRecords'
@@ -32,7 +33,7 @@ export const NAVIGATION_PAGES: readonly NavigationPage[] = [
   'home', 'fiscalYears', 'monthlyClose', 'annualClosing', 'vat', 'documents',
   'banks', 'partners', 'relatedParties', 'groupAccounting', 'employeeCosts', 'monthlyPayroll', 'obligations', 'accounting', 'openingBalances',
   'periodicAdjustments', 'sales', 'purchases', 'invoiceMappings', 'assets',
-  'companyProfile', 'access', 'companies', 'sourceAuthority', 'historicalRecords', 'corrections',
+  'companyProfile', 'access', 'externalAudit', 'companies', 'sourceAuthority', 'historicalRecords', 'corrections',
   'auditLog', 'account',
 ];
 
@@ -89,6 +90,8 @@ export function canShowNavigationPage(page: NavigationPage, capabilities: readon
       return has(capabilities, 'fiscal_year.view');
     case 'access':
       return has(capabilities, 'access.view');
+    case 'externalAudit':
+      return has(capabilities, 'external_audit.access') || has(capabilities, 'external_audit.grant.manage');
     case 'sourceAuthority':
       return has(capabilities, 'source_authority.view');
     case 'historicalRecords':

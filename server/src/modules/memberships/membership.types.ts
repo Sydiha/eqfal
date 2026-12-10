@@ -15,6 +15,8 @@ export interface Role {
   company_id: string;
   name: string;
   is_full_access: boolean;
+  /** Restricted external auditor role (migration 144): immutable, assigned only through the external audit grant service. */
+  is_external_auditor?: boolean;
   authorization_policy_key: 'accountant' | 'company_manager' | 'finance_manager' | null;
   authorization_policy_version: number;
   created_at: Date;

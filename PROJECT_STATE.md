@@ -90,4 +90,9 @@ Merge to main; applying any migration in any environment (incl. 138); Zakat poli
 - Validation: explicit codes/fields for VAT and monthly-close period create, WHT reviews, aging date, malformed path ids (INVALID_IDENTIFIER). Remaining ~100 sites still generic VALIDATION_FAILED.
 - UI: text contrast darkened (brand fills untouched), localized opening-balance memo. No migration, accounting or posted-record change.
 
+## External auditor access + audit package (2026-12-10, PR open, not merged; base ef2e048, migration 144 NOT applied anywhere)
+- Auditor = membership with the restricted External Auditor role (exactly `external_audit.access`) + revocable/expiring per-fiscal-year grant (`external_audit_grants`); manage via `external_audit.grant.manage`. Re-checked on every request; role is immutable via generic access APIs.
+- `/api/external-audit/*`: grants, options, years, package (live assembly of existing TB/GL/statements/readiness/package lifecycle), evidence file download (in-scope only). Access is audit-logged.
+- Package is LIVE data, never an immutable snapshot; V2 fingerprint detects drift only. Payroll/salary advances, credentials and other companies/years are excluded.
+
 *Keep under 100 lines.*

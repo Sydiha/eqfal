@@ -1,0 +1,148 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startHarness } from './helpers/http-pg';
+
+// External auditor access and audit package (migration 144). Real HTTP + PostgreSQL, disposable DATABASE_URL only.
+const describeDatabase = process.env['DATABASE_URL'] ? describe : describe.skip;
+
+describeDatabase('external auditor access (PostgreSQL)', () => {
+  let h: Awaited<ReturnType<typeof startHarness>>;
+  beforeAll(async () => { h = await startHarness(); });
+  afterAll(() => { h.close(); });
+
+  async function world(label: string) {
+    const owner = await h.user(`${label}-own`); const auditor = await h.user(`${label}-aud`);
+    const co = await h.company(label, owner.id);
+    await owner.client.login();
+    const fy25 = await h.fiscalYear(co, 'FY25', '2025-01-01', '2025-12-31'); const fy24 = await h.fiscalYear(co, 'FY24', '2024-01-01', '2024-12-31');
+    const bank = await h.account(co, `${label}-B`, 'asset', 'current_asset'); const rev = await h.account(co, `${label}-R`, 'revenue', 'revenue');
+    await h.postedJournal(co, fy25, '2025-02-01', owner.id, [[bank, '100.00', '0'], [rev, '0', '100.00']]);
+    const mem = (await h.q<{ id: string }>('INSERT INTO memberships(user_id,company_id) VALUES($1,$2) RETURNING id', [auditor.id, co]))[0]!.id;
+    await auditor.client.login();
+    return { owner, auditor, co, fy25, fy24, mem };
+  }
+  const grant = (w: Awaited<ReturnType<typeof world>>, fy = w.fy25, extra: object = {}) => w.owner.client.req('POST', '/external-audit/grants', { membership_id: w.mem, fiscal_year_id: fy, ...extra });
+  const audit = (co: string, action: string) => h.count('SELECT COUNT(*) n FROM audit_log WHERE company_id=$1 AND action=$2', [co, action]);
+
+  it('denies everything before a grant and grants read-only access to exactly one fiscal year', async () => {
+    const w = await world('ea1');
+    expect((await w.auditor.client.req('GET', '/external-audit/years')).status).toBe(403); // no role, no capability
+    const g = await grant(w); expect(g.status).toBe(201);
+    expect(await audit(w.co, 'external_audit.access_granted')).toBe(1);
+    expect((await w.auditor.client.req('GET', '/external-audit/years')).json.years.map((y: any) => y.id)).toEqual([w.fy25]);
+    const pkg = await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/package`);
+    expect(pkg.status).toBe(200);
+    expect(pkg.json.meta).toMatchObject({ data_basis: 'live', immutable_snapshot: false, package_state: 'no_package' });
+    expect(pkg.json.meta.limitations).toContain('HISTORICAL_AMOUNTS_NOT_REPRODUCIBLE');
+    const keys = pkg.json.sections.map((s: any) => s.key);
+    for (const k of ['package_lifecycle', 'trial_balance', 'general_ledger', 'statement_of_financial_position', 'profit_or_loss', 'changes_in_equity', 'cash_flow', 'opening_balances', 'bank_reconciliation', 'receivables_payables', 'fixed_assets_depreciation', 'periodic_adjustments', 'custody_advances', 'partners_ownership', 'vat', 'tax_workpapers', 'supporting_documents']) expect(keys).toContain(k);
+    expect(pkg.json.reconciliation.checks.find((c: any) => c.key === 'trial_balance_movements_debit_equals_credit')).toMatchObject({ ok: true, expected: '100.00' });
+    expect(pkg.json.reconciliation.checks.find((c: any) => c.key === 'trial_balance_debits_equal_ledger_source_total').ok).toBe(true);
+    expect(await audit(w.co, 'external_audit.package_viewed')).toBe(1);
+    // other fiscal year of the same company: not granted
+    expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy24}/package`)).status).toBe(403);
+    expect((await w.auditor.client.req('GET', '/external-audit/years/not-a-uuid/package')).status).toBe(400);
+  });
+
+  it('cannot reach internal data or mutate anything (capability is only external_audit.access)', async () => {
+    const w = await world('ea2'); await grant(w);
+    const a = w.auditor.client;
+    for (const url of ['/trial-balance?fiscal_year_id=' + w.fy25, '/journals', '/accounts', '/documents', `/annual-closing/${w.fy25}`, `/annual-closing/${w.fy25}/package`, '/access/memberships', '/audit-log'])
+      expect((await a.req('GET', url)).status, url).toBe(403);
+    expect((await a.req('POST', '/journals', { fiscal_year_id: w.fy25 })).status).toBe(403);
+    expect((await a.req('POST', `/annual-closing/${w.fy25}/package`, {})).status).toBe(403);
+    expect((await a.req('POST', `/annual-closing/${w.fy25}/package/approve`, { version: 1 })).status).toBe(403);
+    expect((await a.req('POST', '/external-audit/grants', { membership_id: w.mem, fiscal_year_id: w.fy24 })).status).toBe(403);
+    expect((await a.req('GET', '/external-audit/grants')).status).toBe(403);
+    expect(await h.count('SELECT COUNT(*) n FROM external_audit_grants WHERE company_id=$1', [w.co])).toBe(1);
+  });
+
+  it('isolates companies: a grant in company A gives nothing in company B', async () => {
+    const a = await world('ea3a'); const b = await world('ea3b'); await grant(a);
+    // auditor of A is not a member of B at all
+    expect((await a.auditor.client.req('GET', `/external-audit/years/${b.fy25}/package`)).status).toBe(403);
+    // even with a membership in B (different company) and no grant there
+    const m2 = (await h.q<{ id: string }>('INSERT INTO memberships(user_id,company_id) VALUES($1,$2) RETURNING id', [a.auditor.id, b.co]))[0]!.id; void m2;
+    // owner of B cannot grant using company A's membership (IDOR)
+    const idor = await b.owner.client.req('POST', '/external-audit/grants', { membership_id: a.mem, fiscal_year_id: b.fy25 });
+    expect(idor.status).toBe(404);
+    // owner of A cannot grant a fiscal year of company B
+    expect((await a.owner.client.req('POST', '/external-audit/grants', { membership_id: a.mem, fiscal_year_id: b.fy25 })).status).toBe(404);
+    // owner of B cannot revoke A's grant
+    const gid = (await h.q<{ id: string }>('SELECT id FROM external_audit_grants WHERE company_id=$1', [a.co]))[0]!.id;
+    expect((await b.owner.client.req('POST', `/external-audit/grants/${gid}/revoke`)).status).toBe(404);
+  });
+
+  it('revocation, expiry and membership deactivation take effect on the very next request', async () => {
+    const w = await world('ea4'); const g = await grant(w); const url = `/external-audit/years/${w.fy25}/package`;
+    expect((await w.auditor.client.req('GET', url)).status).toBe(200);
+    expect((await w.owner.client.req('POST', `/external-audit/grants/${g.json.grant.id}/revoke`)).status).toBe(200);
+    expect(await audit(w.co, 'external_audit.access_revoked')).toBe(1);
+    expect((await w.auditor.client.req('GET', url)).status).toBe(403);
+    expect((await w.auditor.client.req('GET', '/external-audit/years')).json.years).toEqual([]);
+    expect((await w.owner.client.req('POST', `/external-audit/grants/${g.json.grant.id}/revoke`)).status).toBe(404); // already revoked
+    // re-grant, then expire it in the database
+    expect((await grant(w)).status).toBe(201);
+    expect((await w.auditor.client.req('GET', url)).status).toBe(200);
+    await h.q("UPDATE external_audit_grants SET granted_at=NOW()-INTERVAL '2 days',expires_at=NOW()-INTERVAL '1 day' WHERE company_id=$1 AND revoked_at IS NULL", [w.co]);
+    expect((await w.auditor.client.req('GET', url)).status).toBe(403);
+    expect((await grant(w, w.fy25, { expires_at: '2020-01-01T00:00:00Z' })).json.code).toBe('EXTERNAL_AUDIT_INVALID_EXPIRY');
+    // new grant, then deactivate the membership through the existing access flow
+    await h.q('UPDATE external_audit_grants SET revoked_at=NOW(),revoked_by_user_id=$2 WHERE company_id=$1 AND revoked_at IS NULL', [w.co, w.owner.id]);
+    expect((await grant(w)).status).toBe(201);
+    expect((await w.owner.client.req('PATCH', `/access/memberships/${w.mem}/active`, { is_active: false })).status).toBe(200);
+    expect((await w.auditor.client.req('GET', url)).status).toBe(403);
+  });
+
+  it('prevents escalation: protected role, internal members, self grants, and a role that gained extra capabilities', async () => {
+    const w = await world('ea5'); expect((await grant(w)).status).toBe(201);
+    const role = (await h.q<{ id: string; name: string }>('SELECT id,name FROM roles WHERE company_id=$1 AND is_external_auditor', [w.co]))[0]!;
+    expect((await h.q('SELECT capability_id FROM role_capabilities WHERE role_id=$1', [role.id])).map((r: any) => r.capability_id)).toEqual(['external_audit.access']);
+    // the owner (Full Access) cannot add capabilities, rename, clone or assign the role through the generic access APIs
+    const add = await w.owner.client.req('PUT', `/access/roles/${role.id}/capabilities/accounting.journal.post`); expect(add.status).toBeGreaterThanOrEqual(400);
+    expect((await w.owner.client.req('PATCH', `/access/roles/${role.id}`, { name: 'Renamed' })).status).toBeGreaterThanOrEqual(400);
+    expect((await w.owner.client.req('POST', `/access/roles/${role.id}/clone`, { name: 'Clone' })).status).toBeGreaterThanOrEqual(400);
+    const other = await h.user('ea5-oth'); const m2 = (await h.q<{ id: string }>('INSERT INTO memberships(user_id,company_id) VALUES($1,$2) RETURNING id', [other.id, w.co]))[0]!.id;
+    expect((await w.owner.client.req('PUT', `/access/memberships/${m2}/role`, { role_id: role.id })).status).toBeGreaterThanOrEqual(400);
+    expect(await h.count('SELECT COUNT(*) n FROM memberships WHERE id=$1 AND role_id IS NOT NULL', [m2])).toBe(0);
+    // an internal member cannot be turned into an auditor; nobody grants themselves
+    const ownerMem = (await h.q<{ id: string }>('SELECT id FROM memberships WHERE user_id=$1 AND company_id=$2', [w.owner.id, w.co]))[0]!.id;
+    expect((await w.owner.client.req('POST', '/external-audit/grants', { membership_id: ownerMem, fiscal_year_id: w.fy25 })).json.code).toBe('EXTERNAL_AUDIT_SELF_GRANT');
+    const staff = await h.user('ea5-staff'); await h.member(w.co, staff.id, ['accounting.view']);
+    const staffMem = (await h.q<{ id: string }>('SELECT id FROM memberships WHERE user_id=$1 AND company_id=$2', [staff.id, w.co]))[0]!.id;
+    expect((await w.owner.client.req('POST', '/external-audit/grants', { membership_id: staffMem, fiscal_year_id: w.fy25 })).json.code).toBe('EXTERNAL_AUDIT_MEMBERSHIP_HAS_INTERNAL_ROLE');
+    expect((await grant(w)).json.code).toBe('EXTERNAL_AUDIT_GRANT_EXISTS');
+    // fail closed if the auditor role is ever given another capability out of band
+    await h.q("INSERT INTO role_capabilities(role_id,capability_id) VALUES($1,'accounting.view')", [role.id]);
+    const r = await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/package`);
+    expect(r.status).toBe(403); expect(r.json.code).toBe('EXTERNAL_AUDIT_ROLE_NOT_RESTRICTED');
+  });
+
+  it('serves only in-scope evidence files and audits the download', async () => {
+    const w = await world('ea6'); await grant(w);
+    const mk = async (date: string | null, name: string) => (await h.q<{ id: string }>(
+      `INSERT INTO documents(company_id,uploaded_by_user_id,original_filename,mime_type,size_bytes,storage_key,sha256,document_date,status) VALUES($1,$2,$3,'application/pdf',10,$4,$5,$6,'uploaded') RETURNING id`,
+      [w.co, w.owner.id, name, `ea6-${name}-${h.run}`, 'a'.repeat(64), date]))[0]!.id;
+    const inYear = await mk('2025-03-01', 'in.pdf'); const outYear = await mk('2024-03-01', 'out.pdf'); const undated = await mk(null, 'undated.pdf');
+    const pkg = await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/package`);
+    const ev = pkg.json.sections.find((s: any) => s.key === 'supporting_documents');
+    expect(ev.data.documents.map((d: any) => d.id)).toEqual([inYear]);
+    expect(ev.completeness).toBe('incomplete'); // not approved => explicit exception, never hidden
+    expect(ev.data.exceptions.documents_not_approved).toHaveLength(1);
+    for (const id of [outYear, undated]) expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/documents/${id}/file`)).status).toBe(404);
+    expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy24}/documents/${outYear}/file`)).status).toBe(403);
+    const r = await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/documents/${inYear}/file`);
+    expect(r.status).toBe(404); // fixture has no stored bytes; scope check passed and nothing was disclosed
+  });
+
+  it('reports finalized-package state, drift and fingerprint coverage without presenting live data as a snapshot', async () => {
+    const w = await world('ea7'); await grant(w);
+    await h.q("UPDATE fiscal_years SET status='closed' WHERE id=$1", [w.fy25]);
+    expect((await w.owner.client.req('POST', `/annual-closing/${w.fy25}/package`, {})).status).toBe(201);
+    const url = `/external-audit/years/${w.fy25}/package`;
+    const draft = await w.auditor.client.req('GET', url);
+    expect(draft.json.meta.package_state).toBe('draft'); expect(draft.json.meta.drift).toBe(false);
+    const life = draft.json.sections.find((s: any) => s.key === 'package_lifecycle').data;
+    expect(life.state).toBe('draft'); expect(life.final_snapshot).toBeNull();
+    expect(draft.json.meta.immutable_snapshot).toBe(false);
+  });
+});

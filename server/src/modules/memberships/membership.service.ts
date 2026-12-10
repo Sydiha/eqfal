@@ -244,6 +244,7 @@ export class MembershipService {
       const source = await this.repo.findRoleById(sourceRoleId, client);
       if (!source || source.company_id !== companyId) throw new Error('Role not found');
       if (source.is_full_access) throw new AccessPolicyError('Full Access role cannot be cloned', 'ACCESS_FULL_ACCESS_IMMUTABLE');
+      if (source.is_external_auditor) throw new AccessPolicyError('The External Auditor role is managed only through external audit access grants', 'ACCESS_EXTERNAL_AUDITOR_ROLE_MANAGED');
       // Cloning produces an ordinary custom role; copy only the source's stored grants so
       // a versioned target overlay is never materialized into a new role implicitly.
       const sourceCaps = [...(await this.repo.getRoleCapabilities(sourceRoleId, client))].sort();
@@ -269,6 +270,7 @@ export class MembershipService {
       const role = await this.repo.findRoleById(roleId, client);
       if (!role || role.company_id !== companyId) throw new Error('Role not found');
       if (role.is_full_access) throw new AccessPolicyError('Full Access role cannot be renamed', 'ACCESS_FULL_ACCESS_IMMUTABLE');
+      if (role.is_external_auditor) throw new AccessPolicyError('The External Auditor role is managed only through external audit access grants', 'ACCESS_EXTERNAL_AUDITOR_ROLE_MANAGED');
       await this.assertCanEditRole(roleId, companyId, actorUserId, client);
       if (role.name === name) return role;
       const renamed = await this.repo.renameRole(roleId, companyId, name, client);
@@ -328,6 +330,7 @@ export class MembershipService {
       if (SYSTEM_ADMIN_DELEGABLE_FINANCIAL_CAPABILITIES.has(capabilityId)) await this.lockRoleForDelegation(roleId, companyId, client);
       const role = await this.repo.findRoleById(roleId, client);
       if (!role || role.company_id !== companyId) throw new Error('Role not found');
+      if (role.is_external_auditor) throw new AccessPolicyError('The External Auditor role is managed only through external audit access grants', 'ACCESS_EXTERNAL_AUDITOR_ROLE_MANAGED');
       if (role.authorization_policy_version >= 1 && role.authorization_policy_key !== 'accountant') throw new AccessPolicyError('Activated standard policy roles are immutable; create a custom role to override', 'ACCESS_POLICY_ROLE_IMMUTABLE');
       if (role.is_full_access) await this.assertCanChangeFullAccessCapabilities([capabilityId], companyId, actorUserId, client);
       else {
@@ -355,6 +358,7 @@ export class MembershipService {
       if ([...grants, ...revokes].some(id => SYSTEM_ADMIN_DELEGABLE_FINANCIAL_CAPABILITIES.has(id))) await this.lockRoleForDelegation(roleId, companyId, client);
       const role = await this.repo.findRoleById(roleId, client);
       if (!role || role.company_id !== companyId) throw new Error('Role not found');
+      if (role.is_external_auditor) throw new AccessPolicyError('The External Auditor role is managed only through external audit access grants', 'ACCESS_EXTERNAL_AUDITOR_ROLE_MANAGED');
       if (role.authorization_policy_version >= 1 && role.authorization_policy_key !== 'accountant') throw new AccessPolicyError('Activated standard policy roles are immutable; create a custom role to override', 'ACCESS_POLICY_ROLE_IMMUTABLE');
       if (role.is_full_access) await this.assertCanChangeFullAccessCapabilities([...grants, ...revokes], companyId, actorUserId, client);
       else {
@@ -480,6 +484,7 @@ export class MembershipService {
 
   private async assertCanAssign(membership: Membership, role: Role, actorUserId: string, client?: PoolClient): Promise<void> {
     if (role.company_id !== membership.company_id) throw new Error('Cross-company violation');
+    if (role.is_external_auditor) throw new AccessPolicyError('The External Auditor role is assigned only through external audit access grants', 'ACCESS_EXTERNAL_AUDITOR_ROLE_MANAGED');
     if (role.is_full_access) { await this.assertCanGrantFullAccess(membership, actorUserId, client); return; }
     const selfAssign = membership.user_id === actorUserId;
     if (selfAssign && client) await this.lockRoleForDelegation(role.id, role.company_id, client);

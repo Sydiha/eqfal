@@ -42,6 +42,7 @@ import { companyAccountingProfileRouter } from './modules/company-accounting-pro
 import { openingBalancesRouter } from './modules/opening-balances/opening-balances.router';
 import { periodicAdjustmentsRouter } from './modules/periodic-adjustments/periodic-adjustments.router';
 import { annualClosingRouter } from './modules/annual-closing/annual-closing.router';
+import { externalAuditRouter } from './modules/external-audit/external-audit.router';
 import { taxWorkpaperRouter } from './modules/tax-working-papers/tax-working-paper.router';
 import { zakatWorksheetRouter } from './modules/zakat-worksheets/zakat-worksheet.router';
 import { accessAdministrationRouter } from './modules/memberships/access-administration.router';
@@ -128,6 +129,7 @@ app.use('/api', companyAccountingProfileRouter);
 app.use('/api', openingBalancesRouter);
 app.use('/api', periodicAdjustmentsRouter);
 app.use('/api', annualClosingRouter);
+app.use('/api', externalAuditRouter);
 app.use('/api', taxWorkpaperRouter);
 app.use('/api', zakatWorksheetRouter);
 app.use('/api', accessAdministrationRouter);

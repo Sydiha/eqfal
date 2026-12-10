@@ -29,3 +29,7 @@ Owner reviews the PR; no merge by Claude.
 ## Batch 2 (same day)
 - PR open on `claude/project-thread-ypnlzy` from main 953a689; awaiting Owner review, no merge/deploy.
 - Deferred: brand green contrast, period-selector unification, remaining generic 400 sites, bank/bonus concurrency probes, human UAT.
+
+## External auditor access (2026-12-10)
+- PR open from main ef2e048 (branch claude/project-thread-93fdu0); awaiting Owner review; no merge/deploy. Migration 144 must be applied before use (additive).
+- Next: Owner UAT AR/EN of the auditor workspace and grant screen; decide whether section details beyond status summaries are needed.

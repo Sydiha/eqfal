@@ -21,6 +21,7 @@ import { Home } from './components/Home';
 import { Partners } from './components/Partners';
 import { RelatedParties } from './components/RelatedParties';
 import { GroupAccounting } from './components/GroupAccounting';
+import { ExternalAudit, isExternalAuditorOnly } from './components/ExternalAudit';
 import { Corrections } from './components/Corrections';
 import { Obligations } from './components/Obligations';
 import { MonthlyClose } from './components/MonthlyClose';
@@ -176,7 +177,9 @@ function CompanyContentForPage({ page, setPage, navigateToDiscovery, documentEnt
   // Contextual links from the invoice workspace; only pages the workspace itself links to are accepted.
   const navigateFromInvoice = (target: string, parameters: Record<string, string>) => { if (target === 'invoiceMappings' || target === 'obligations' || target === 'accounting' || target === 'vat') navigateToDiscovery(target, parameters); };
   return <div key={companyKey}>
-    {page === 'home' && <Home capabilities={c} navigate={setPage} navigateToDiscovery={navigateToDiscovery} onUnauthorized={handleUnauthorized}/>}
+    {(page === 'home' || page === 'externalAudit') && isExternalAuditorOnly(c) && <ExternalAudit capabilities={c} onUnauthorized={handleUnauthorized}/>}
+    {page === 'externalAudit' && !isExternalAuditorOnly(c) && <ExternalAudit capabilities={c} onUnauthorized={handleUnauthorized}/>}
+    {page === 'home' && !isExternalAuditorOnly(c) && <Home capabilities={c} navigate={setPage} navigateToDiscovery={navigateToDiscovery} onUnauthorized={handleUnauthorized}/>}
     {page === 'fiscalYears' && <FiscalYears canView={c.includes('fiscal_year.view')} canCreate={c.includes('fiscal_year.create')} canEdit={c.includes('fiscal_year.edit')} canClose={c.includes('fiscal_year.close')} canCarryforward={c.includes('fiscal_year.carryforward.prepare')&&c.includes('accounting.view')&&c.includes('opening_balance.view')} onUnauthorized={handleUnauthorized}/>}
     {page === 'documents' && <Documents canCapitalise={c.includes('asset.create')} onCapitalise={(id)=>navigateToDiscovery('assets',{assetDocument:id})} canView={c.includes('document.view')} canUpload={c.includes('document.upload')} canEdit={c.includes('document.edit')} canSubmit={c.includes('document.submit')} canReview={c.includes('document.review')} canApprove={c.includes('document.approve')} canDelete={c.includes('document.delete')} canManageCounterparties={Boolean(documentEntry)&&c.includes('counterparty.create')} entryDocumentType={documentEntry?.documentType} entryDocumentId={documentEntry?.documentId} entryReturnPage={documentEntry?.returnPage} entryCounterpartyType={documentEntry?.counterpartyType} onEntryComplete={documentEntry?()=>returnFromDocumentEntry(documentEntry):undefined} onEntryCancel={documentEntry?()=>returnFromDocumentEntry(documentEntry):undefined} onUnauthorized={handleUnauthorized}/>}
     {page === 'banks' && <BankingWorkspace

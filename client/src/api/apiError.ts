@@ -47,6 +47,7 @@ export const PHASE2_ERROR_CODES = [
   'ACCESS_SYSTEM_ADMIN_REQUIRED',
   'ACCESS_TARGET_INACTIVE',
   'ACCESS_COMPANY_INACTIVE',
+  'ACCESS_EXTERNAL_AUDITOR_ROLE_MANAGED',
 ] as const;
 
 /** Stable codes added in Phase B4 (password management; each needs AR + EN). */

@@ -306,3 +306,14 @@ export function annualPackageExport(p: Labels & { fiscalYear: string; startDate:
   const scope: Array<[string, string]> = [[X.fiscalYear, p.fiscalYear], [X.range, `${p.startDate} — ${p.endDate}`], [X.packageState, p.packageState]];
   return doc(`eqfal-annual-closing-package-${slug(p.fiscalYear) || 'year'}`, p.title, p, meta(p.title, scope, p), body, { header: [0] });
 }
+
+/** External auditor audit package: one sheet with the overview, reconciliation, trial balance, evidence and the package limitations. Same live figures as the screen. */
+export function auditPackageExport(p: Labels & { title: string; fiscalYear: string; scope: Array<[string, string]>; blocks: Array<{ title: string; header: string[]; rows: ExportCell[][] }>; notesTitle: string; notes: string[] }): ExportDocument {
+  const body: ExportRows = []; const header: number[] = []; const section: number[] = [];
+  for (const b of p.blocks) {
+    if (body.length) body.push([]);
+    section.push(body.length); body.push([b.title]); header.push(body.length); body.push(b.header); body.push(...b.rows);
+  }
+  body.push([]); section.push(body.length); body.push([p.notesTitle]); for (const line of p.notes) body.push([line]);
+  return doc(`eqfal-audit-package-${slug(p.fiscalYear) || 'year'}`, p.title, p, meta(p.title, p.scope, p), body, { header, section });
+}
