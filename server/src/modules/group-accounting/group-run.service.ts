@@ -22,6 +22,7 @@ type Inputs = {
   config_fingerprint: string;
 };
 
+class StaleApprovalSnapshot extends Error {}
 export class GroupRunService {
   readonly access: GroupAccess;
   constructor(private readonly db: Pool) { this.access = new GroupAccess(db); }
@@ -278,6 +279,16 @@ export class GroupRunService {
 
   // ------------------------------------------------------------------ approval (internal review only)
   async approve(user: string, groupId: string, runId: string, version: number, note: string | null) {
+    // The REPEATABLE READ snapshot is taken before the lock wait; when a writer committed in between, retry with a fresh snapshot (the lock is released on rollback, writers hold it only briefly).
+    for (let attempt = 0; ; attempt++) {
+      try { return await this.approveOnce(user, groupId, runId, version, note); } catch (e) {
+        if (e instanceof StaleApprovalSnapshot && attempt < 4) continue;
+        throw e instanceof StaleApprovalSnapshot ? gErr(409, 'GROUP_VERSION_CONFLICT', 'The run changed while it was being approved; retry') : e;
+      }
+    }
+  }
+
+  private async approveOnce(user: string, groupId: string, runId: string, version: number, note: string | null) {
     return tx(this.db, async (c) => {
       const pre = await this.runAccess(user, groupId, runId, 'group.run.approve', c);
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`group:${groupId}`]);
@@ -286,6 +297,10 @@ export class GroupRunService {
       if (pre.status !== 'draft' || run.status !== 'draft' || run.version !== version) throw gErr(409, 'GROUP_VERSION_CONFLICT', 'Only the current draft run can be approved');
       // This transaction is REPEATABLE READ: its snapshot predates the wait for the run lock, so drafts committed by writers that held the lock just before us are invisible to `c`.
       // We now hold the lock (no writer can add or approve anything), so a separate read-committed connection sees every committed adjustment and proposal.
+      const sig = (r: Runner) => r.query<{ s: string }>(
+        `SELECT COALESCE((SELECT string_agg(id||':'||status||':'||version, ',' ORDER BY id) FROM group_adjustment_journals WHERE run_id=$1),'')||'|'||
+                COALESCE((SELECT string_agg(id||':'||status||':'||version, ',' ORDER BY id) FROM group_elimination_proposals WHERE run_id=$1),'') s`, [runId]).then((x) => x.rows[0]!.s);
+      if (await sig(c) !== await sig(this.db)) throw new StaleApprovalSnapshot();
       const pending = Number((await this.db.query<{ n: string }>("SELECT COUNT(*)::text n FROM group_adjustment_journals WHERE run_id=$1 AND status='draft'", [runId])).rows[0]!.n);
       if (pending > 0) throw gErr(409, 'GROUP_RUN_PENDING_ADJUSTMENTS', 'Approve or cancel every draft adjustment first', { pending });
       const openElim = Number((await this.db.query<{ n: string }>("SELECT COUNT(*)::text n FROM group_elimination_proposals WHERE run_id=$1 AND status IN ('proposed','unresolved')", [runId])).rows[0]!.n);

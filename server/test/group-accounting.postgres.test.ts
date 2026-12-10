@@ -339,4 +339,22 @@ describeDatabase('group accounting foundation (PostgreSQL)', () => {
     if (state === 'approved') expect(drafts).toBe(0);
     else expect(approve.status).toBe(409);
   });
+  it('races run approval against adjustment decisions: no 5xx, no draft or cancelled-then-counted state on an approved run', async () => {
+    const f = await fixture('cd');
+    await structure(f); await f.mapAll(f.P, f.gp); await f.mapAll(f.S, f.gs);
+    const run = await f.c.req('POST', `/groups/${f.g}/runs`, { period_start: '2026-01-01', period_end: '2026-12-31' });
+    const url = `/groups/${f.g}/runs/${run.json.id}/adjustments`;
+    const mk = (n: number) => f.c.req('POST', url, { category: 'other', description: `d${n}`, reason: 'race', evidence_reference: 'WP-D',
+      lines: [{ group_account_id: f.acc['cap'], debit: '1.00' }, { group_account_id: f.acc['inv'], credit: '1.00' }] });
+    const drafts = await Promise.all([0, 1, 2, 3].map(mk));
+    const res = await Promise.all([
+      f.c.req('POST', `/groups/${f.g}/runs/${run.json.id}/approve`, { version: 1 }),
+      ...drafts.map((d, n) => f.c.req('POST', `${url}/${d.json.id}/${n % 2 ? 'cancel' : 'approve'}`, { version: 1, reason: 'race' })),
+    ]);
+    for (const r of res) expect(r.status).toBeLessThan(500);
+    const state = (await h.q<{ status: string }>('SELECT status FROM group_runs WHERE id=$1', [run.json.id]))[0]!.status;
+    const open = Number((await h.q<{ n: string }>("SELECT COUNT(*)::text n FROM group_adjustment_journals WHERE run_id=$1 AND status='draft'", [run.json.id]))[0]!.n);
+    if (state === 'approved') expect(open).toBe(0);
+    else expect(res[0]!.status).toBe(409);
+  });
 });

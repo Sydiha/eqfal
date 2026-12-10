@@ -38,7 +38,7 @@ export function validationErrorCodes(_req: Request, res: Response, next: NextFun
       const b = body as Record<string, unknown>;
       if (typeof b['error'] === 'string' && typeof b['code'] !== 'string') {
         // A malformed path identifier is a fact about the URL, not a guess: name it. Anything else stays generic.
-        const bad = badIdentifierParams((_req.params ?? {}) as Record<string, string | undefined>);
+        const bad = badIdentifierParams((_req.params ?? {}) as Record<string, string | undefined>, typeof _req.route?.path === 'string' ? _req.route.path : '');
         if (Object.keys(bad).length) return json({ ...b, code: INVALID_IDENTIFIER, fields: bad });
         return json({ ...b, code: VALIDATION_FAILED });
       }
@@ -90,9 +90,25 @@ export function periodBodyIssues(body: unknown): { code: string; fields: FieldIs
 }
 export const INVALID_REQUEST_BODY = 'INVALID_REQUEST_BODY';
 
-/** Path identifiers: every `:id` / `:xId` route parameter in this API is a UUID. Names the ones that are not. */
-export function badIdentifierParams(params: Record<string, string | undefined>): FieldIssues {
+/**
+ * Route patterns whose handler is verified to reject a non-UUID path identifier (each performs a UUID test on the named
+ * parameter before anything else). A parameter name alone proves nothing: other routes may take codes, keys or slugs, so
+ * every other route keeps the generic code. Add a pattern here only after checking its handler.
+ */
+export const VERIFIED_UUID_ROUTE_PARAMS: Readonly<Record<string, readonly string[]>> = {
+  '/vat-periods/:id': ['id'],
+  '/vat-periods/:id/close': ['id'],
+  '/vat-periods/:id/reopen': ['id'],
+  '/vat-adjustments/:id/review': ['id'],
+  '/vat-adjustments/:id/apply': ['id'],
+  '/employee-salary-advances/:id/approve': ['id'],
+  '/employee-salary-advances/:id/cancel-pending': ['id'],
+  '/employee-salary-advances/:id/issue': ['id'],
+};
+
+/** Names the verified UUID path parameters of this route that are not UUIDs. Unlisted routes yield nothing. */
+export function badIdentifierParams(params: Record<string, string | undefined>, routePath = ''): FieldIssues {
   const out: FieldIssues = {};
-  for (const [name, value] of Object.entries(params)) if ((name === 'id' || /Id$/.test(name)) && typeof value === 'string' && !isUuidShape(value)) out[name] = INVALID_IDENTIFIER;
+  for (const name of VERIFIED_UUID_ROUTE_PARAMS[routePath] ?? []) { const v = params[name]; if (typeof v === 'string' && !isUuidShape(v)) out[name] = INVALID_IDENTIFIER; }
   return out;
 }
