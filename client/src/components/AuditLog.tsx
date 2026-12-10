@@ -6,6 +6,9 @@ import { formatDisplayDateTime } from '../date-format';
 import { AuditDetails } from './AuditDetails';
 import { auditActionLabel, auditEntityLabel } from '../labels/auditLabels';
 import { langOf } from '../labels/capabilityLabels';
+import { parseApiError } from '../api/apiError';
+import { apiFieldErrors, dateRangeErrors, focusFirstInvalid, type FieldErrors } from '../forms/apiFieldErrors';
+import { FieldError, fieldA11y } from './FieldError';
 import './AccessAdministration.css';
 
 export interface AuditEntry {
@@ -19,11 +22,11 @@ const EMPTY: Filters = { q: '', action: '', entity_type: '', actor_user_id: '', 
 const PAGE_SIZE = 50;
 type ErrorKey = 'error' | 'invalidRequest' | 'forbidden';
 
-class ApiError extends Error { constructor(readonly status: number) { super(`Audit log API returned ${status}`); } }
+class ApiError extends Error { constructor(readonly status: number, readonly reason?: unknown) { super(`Audit log API returned ${status}`); } }
 async function get<T>(url: string, onUnauthorized: () => void, signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, { credentials: 'same-origin', signal });
   if (response.status === 401) { onUnauthorized(); throw new ApiError(401); }
-  if (!response.ok) throw new ApiError(response.status);
+  if (!response.ok) throw new ApiError(response.status, await parseApiError(response));
   return response.json() as Promise<T>;
 }
 function errorKeyFor(reason: unknown): ErrorKey {
@@ -48,6 +51,7 @@ export function AuditLog({ canView, onUnauthorized }: { canView: boolean; onUnau
   const [loaded, setLoaded] = useState(false);
   const [errorKey, setErrorKey] = useState<ErrorKey | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
   useEffect(() => {
     if (!canView) return;
@@ -66,9 +70,14 @@ export function AuditLog({ canView, onUnauthorized }: { canView: boolean; onUnau
     } catch (reason) {
       const aborted = reason instanceof DOMException && reason.name === 'AbortError';
       const unauthorized = reason instanceof ApiError && reason.status === 401;
-      if (!aborted && !unauthorized) setErrorKey(errorKeyFor(reason));
+      if (!aborted && !unauthorized) {
+        // AUD-02: name the filter(s) the server refused instead of a generic message.
+        const named = reason instanceof ApiError && reason.status === 400 ? apiFieldErrors(reason.reason, t) : null;
+        if (named) setFieldErrors({ ...Object.fromEntries(named.invalid.map((n) => [n, ''])), ...named.messages });
+        else setErrorKey(errorKeyFor(reason));
+      }
     } finally { if (!signal?.aborted) setLoading(false); }
-  }, [applied, offset, onUnauthorized]);
+  }, [applied, offset, onUnauthorized, t]);
 
   useEffect(() => {
     if (!canView) return;
@@ -79,8 +88,14 @@ export function AuditLog({ canView, onUnauthorized }: { canView: boolean; onUnau
 
   if (!canView) return <section className="panel"><WorkspaceState>{t('auditLog.noAccess')}</WorkspaceState></section>;
 
-  const submit = (event: FormEvent) => { event.preventDefault(); setOffset(0); setApplied(draft); };
-  const clear = () => { setDraft(EMPTY); setApplied(EMPTY); setOffset(0); };
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const problems = dateRangeErrors({ from: draft.from, to: draft.to, fromName: 'from', toName: 'to' }, t);
+    setFieldErrors(problems);
+    if (Object.keys(problems).length) { focusFirstInvalid(event.currentTarget); return; }
+    setOffset(0); setApplied(draft);
+  };
+  const clear = () => { setFieldErrors({}); setDraft(EMPTY); setApplied(EMPTY); setOffset(0); };
   const filtered = (Object.keys(applied) as (keyof Filters)[]).some((key) => applied[key]);
   const set = (key: keyof Filters) => (value: string) => setDraft((current) => ({ ...current, [key]: value }));
   const actor = (e: AuditEntry) => e.actor_email ?? e.actor_user_id;
@@ -96,8 +111,8 @@ export function AuditLog({ canView, onUnauthorized }: { canView: boolean; onUnau
       <label>{t('auditLog.action')}<select value={draft.action} onChange={(e) => set('action')(e.target.value)}><option value="">{t('auditLog.allActions')}</option>{facets.actions.map((v) => <option key={v} value={v} title={v}>{auditActionLabel(v, lang)}</option>)}</select></label>
       <label>{t('auditLog.entityType')}<select value={draft.entity_type} onChange={(e) => set('entity_type')(e.target.value)}><option value="">{t('auditLog.allTypes')}</option>{facets.entity_types.map((v) => <option key={v} value={v}>{auditEntityLabel(v, lang)}</option>)}</select></label>
       <label>{t('auditLog.user')}<select value={draft.actor_user_id} onChange={(e) => set('actor_user_id')(e.target.value)}><option value="">{t('auditLog.allUsers')}</option>{facets.actors.map((a) => <option key={a.id} value={a.id}>{a.email ?? a.id}</option>)}</select></label>
-      <label>{t('auditLog.from')}<input type="date" value={draft.from} max={draft.to || undefined} onChange={(e) => set('from')(e.target.value)} /></label>
-      <label>{t('auditLog.to')}<input type="date" value={draft.to} min={draft.from || undefined} onChange={(e) => set('to')(e.target.value)} /></label>
+      <label>{t('auditLog.from')}<input type="date" value={draft.from} {...fieldA11y('audit-from', 'from' in fieldErrors)} onChange={(e) => set('from')(e.target.value)} />{fieldErrors['from'] && <FieldError id="audit-from-error">{fieldErrors['from']}</FieldError>}</label>
+      <label>{t('auditLog.to')}<input type="date" value={draft.to} {...fieldA11y('audit-to', 'to' in fieldErrors)} onChange={(e) => set('to')(e.target.value)} />{fieldErrors['to'] && <FieldError id="audit-to-error">{fieldErrors['to']}</FieldError>}</label>
       <div className="modal-actions"><button type="submit" className="acc-primary">{t('auditLog.apply')}</button>{filtered && <button type="button" className="acc-ghost" onClick={clear}>{t('auditLog.clear')}</button>}</div>
     </form>
     {errorKey && <WorkspaceState tone="error" action={<button onClick={() => void load()}>{t('auditLog.retry')}</button>}>{t(`auditLog.${errorKey}`)}</WorkspaceState>}

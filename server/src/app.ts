@@ -59,6 +59,7 @@ import { historicalRecordsRouter } from './modules/historical-records/historical
 import logger from './shared/logger';
 import config from './config';
 import { securityHeaders } from './shared/security-headers';
+import { validationErrorCodes } from './shared/validation-errors';
 import { frontendRouter } from './shared/frontend-static';
 
 const app = express();
@@ -71,6 +72,9 @@ app.use(securityHeaders(config.env === 'production'));
 // Chart imports are bounded per batch and need more room than ordinary API writes; leave every other route at the existing 64 KB limit.
 app.use('/api/accounts/import', express.json({ limit: '2mb' }));
 app.use(express.json({ limit: '64kb' }));
+
+// Every 400 without a module-specific code gets a stable code + offending fields (AUD-03).
+app.use('/api', validationErrorCodes);
 
 // Structured request logging. Never log bodies/cookies/auth tokens.
 app.use((req: Request, _res: Response, next: NextFunction) => {
@@ -151,7 +155,7 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   // Client errors raised by body parsing (malformed JSON, oversized body): fixed messages, never the parser's text.
   const status = (err as { status?: unknown } | null)?.status;
   if (status === 400 || status === 413) {
-    res.status(status).json({ error: status === 413 ? 'Payload too large' : 'Invalid request body' });
+    res.status(status).json({ error: status === 413 ? 'Payload too large' : 'Invalid request body', code: status === 413 ? 'PAYLOAD_TOO_LARGE' : 'INVALID_REQUEST_BODY' });
     return;
   }
   logger.error({ err }, 'Unhandled request error');

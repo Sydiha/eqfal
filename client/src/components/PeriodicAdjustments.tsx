@@ -1,3 +1,4 @@
+import { codedErrorMessage, parseApiError } from '../api/apiError';
 import {FormEvent,useEffect,useMemo,useRef,useState} from 'react';
 import { DeleteRecordAction } from './DeleteRecordAction';
 import {useTranslation} from 'react-i18next';
@@ -23,14 +24,14 @@ type Props={canView:boolean;canCreate:boolean;canEdit:boolean;canSubmit:boolean;
 
 type FormState={type:AdjustmentType;amount:string;start:string;end:string;description:string;reference:string;notes:string;balanceAccountId:string;pnlAccountId:string;documentId:string;obligationId:string};
 const initialForm:FormState={type:'accrued_expense',amount:'',start:'',end:'',description:'',reference:'',notes:'',balanceAccountId:'',pnlAccountId:'',documentId:'',obligationId:''};
-async function api(url:string,options:RequestInit,onUnauthorized:()=>void){const response=await fetch(url,{credentials:'same-origin',...options});if(response.status===401)onUnauthorized();if(!response.ok)throw new Error(String(response.status));return response;}
+async function api(url:string,options:RequestInit,onUnauthorized:()=>void){const response=await fetch(url,{credentials:'same-origin',...options});if(response.status===401)onUnauthorized();if(!response.ok)throw await parseApiError(response);return response;}
 const datePattern=/^\d{4}-(0[1-9]|1[0-2])-([0-2]\d|3[01])$/;
 const validDate=(value:string|null)=>value&&datePattern.test(value)&&new Date(`${value}T00:00:00Z`).toISOString().slice(0,10)===value?value:'';
 const readClosePeriod=()=>{const from=validDate(readQueryParameter('adjustmentFrom')),to=validDate(readQueryParameter('adjustmentTo'));return from&&to&&from<=to?{from,to}:null};
 const json=(method:string,body:unknown):RequestInit=>({method,headers:{'content-type':'application/json'},body:JSON.stringify(body)});
 
 export function PeriodicAdjustments({canView,canCreate,canEdit,canSubmit,canReview,canApprove,canPost,canDelete=false,onUnauthorized}:Props){
- const {i18n}=useTranslation();const ar=i18n.language==='ar';
+ const {t,i18n}=useTranslation();const ar=i18n.language==='ar';
  const {selectedPeriodId,periodMode,selectedFiscalYearId,availableFiscalYears,availablePeriodsForSelectedYear}=useDateContext();
  const l=ar?{
   ctxLabel:'الفترة المحاسبية',ctxAll:'كل الفترات',ctxDrill:'نطاق الإقفال الشهري',ctxHint:'الإجماليات وصفوف الجدول والفلاتر تتبع هذه الفترة. غيّرها من محدد الفترة في الشريط العلوي.',fType:'تصفية حسب النوع',fStatus:'تصفية حسب الحالة',fAll:'الكل',fReset:'إعادة ضبط الفلاتر',noMatch:'لا توجد تعديلات تطابق الفلاتر المحددة.',inScope:'ضمن الفترة المحددة',showingOf:(n:number,total:number)=>`عرض ${n} من ${total} تعديل`,
@@ -45,7 +46,7 @@ export function PeriodicAdjustments({canView,canCreate,canEdit,canSubmit,canRevi
  const types:AdjustmentType[]=['accrued_expense','prepaid_expense','accrued_income','deferred_income'];
  const [items,setItems]=useState<Adjustment[]>([]),[accounts,setAccounts]=useState<Account[]>([]),[documents,setDocuments]=useState<Document[]>([]),[obligations,setObligations]=useState<Obligation[]>([]);
  const [form,setForm]=useState<FormState>(initialForm),[editing,setEditing]=useState<Adjustment|null>(null),[returnReasons,setReturnReasons]=useState<Record<string,string>>({});
- const [loading,setLoading]=useState(canView),[busy,setBusy]=useState(false),[error,setError]=useState(false);
+ const [loading,setLoading]=useState(canView),[busy,setBusy]=useState(false),[error,setError]=useState(false),[detail,setDetail]=useState('');
  const [quick,setQuick]=useState<'all'|'pending'|'posted'>('all'),[typeFilter,setTypeFilter]=useState<''|AdjustmentType>(''),[statusFilter,setStatusFilter]=useState<''|Status>('');const resultsRef=useRef<HTMLElement>(null);
  const scheduleRef=useRef<HTMLElement>(null);
  const pickQuick=(next:'all'|'pending'|'posted')=>{
@@ -55,7 +56,7 @@ export function PeriodicAdjustments({canView,canCreate,canEdit,canSubmit,canRevi
   setQuick(next);setSelectedId(only?only.id:null);
   window.setTimeout(()=>{const el=(only&&scheduleRef.current)||resultsRef.current;el?.scrollIntoView?.({block:'start',behavior:'smooth'});el?.focus({preventScroll:true})},0)};
  const [formOpen,setFormOpen]=useState(false),[selectedId,setSelectedId]=useState<string|null>(null),[busyUrl,setBusyUrl]=useState<string|null>(null),[amountError,setAmountError]=useState(false);
- const load=async()=>{setLoading(true);setError(false);try{const main=await api('/api/periodic-adjustments',{},onUnauthorized);setItems(((await main.json()) as {adjustments:Adjustment[]}).adjustments);const optional=await Promise.allSettled([api('/api/accounts',{},onUnauthorized),api('/api/documents',{},onUnauthorized),api('/api/obligations',{},onUnauthorized)]);if(optional[0].status==='fulfilled')setAccounts(((await optional[0].value.json()) as {accounts:Account[]}).accounts);if(optional[1].status==='fulfilled')setDocuments(((await optional[1].value.json()) as {documents:Document[]}).documents);if(optional[2].status==='fulfilled')setObligations(((await optional[2].value.json()) as {obligations:Obligation[]}).obligations);}catch{setError(true)}finally{setLoading(false)}};
+ const load=async()=>{setLoading(true);setError(false);setDetail('');try{const main=await api('/api/periodic-adjustments',{},onUnauthorized);setItems(((await main.json()) as {adjustments:Adjustment[]}).adjustments);const optional=await Promise.allSettled([api('/api/accounts',{},onUnauthorized),api('/api/documents',{},onUnauthorized),api('/api/obligations',{},onUnauthorized)]);if(optional[0].status==='fulfilled')setAccounts(((await optional[0].value.json()) as {accounts:Account[]}).accounts);if(optional[1].status==='fulfilled')setDocuments(((await optional[1].value.json()) as {documents:Document[]}).documents);if(optional[2].status==='fulfilled')setObligations(((await optional[2].value.json()) as {obligations:Obligation[]}).obligations);}catch{setError(true)}finally{setLoading(false)}};
  useEffect(()=>{if(canView)void load();// eslint-disable-next-line react-hooks/exhaustive-deps
  },[canView]);
  // A global fiscal-year/month change replaces any drill-down range carried in the URL, so the topbar always wins.
@@ -67,8 +68,8 @@ export function PeriodicAdjustments({canView,canCreate,canEdit,canSubmit,canRevi
  const reset=()=>{setEditing(null);setForm(initialForm);setFormOpen(false);setAmountError(false)};
  const edit=(a:Adjustment)=>{setAmountError(false);setEditing(a);setFormOpen(true);setForm({type:a.adjustment_type,amount:a.total_amount,start:a.recognition_start,end:a.recognition_end,description:a.description,reference:a.reference??'',notes:a.notes??'',balanceAccountId:a.balance_account_id,pnlAccountId:a.pnl_account_id,documentId:a.document_id??'',obligationId:a.obligation_id??''});};
  const payload=(totalAmount:string)=>({adjustment_type:form.type,total_amount:totalAmount,recognition_start:form.start,recognition_end:form.end,description:form.description,reference:form.reference||null,notes:form.notes||null,balance_account_id:form.balanceAccountId,pnl_account_id:form.pnlAccountId,document_id:form.documentId||null,obligation_id:form.obligationId||null});
- const submitForm=async(e:FormEvent)=>{e.preventDefault();const totalAmount=normalizeMoneyInput(form.amount,{maxWholeDigits:16,allowZero:false});if(totalAmount===null){setAmountError(true);return}setAmountError(false);setBusy(true);setError(false);try{if(editing)await api(`/api/periodic-adjustments/${editing.id}`,json('PATCH',{...payload(totalAmount),version:editing.version}),onUnauthorized);else await api('/api/periodic-adjustments',json('POST',payload(totalAmount)),onUnauthorized);reset();await load();}catch{setError(true)}finally{setBusy(false)}};
- const mutate=async(url:string,body?:unknown)=>{setBusy(true);setBusyUrl(url);setError(false);try{await api(url,body===undefined?{method:'POST'}:json('POST',body),onUnauthorized);await load();return true}catch{setError(true);return false}finally{setBusy(false);setBusyUrl(null)}};
+ const submitForm=async(e:FormEvent)=>{e.preventDefault();const totalAmount=normalizeMoneyInput(form.amount,{maxWholeDigits:16,allowZero:false});if(totalAmount===null){setAmountError(true);return}setAmountError(false);setBusy(true);setError(false);try{if(editing)await api(`/api/periodic-adjustments/${editing.id}`,json('PATCH',{...payload(totalAmount),version:editing.version}),onUnauthorized);else await api('/api/periodic-adjustments',json('POST',payload(totalAmount)),onUnauthorized);reset();await load();}catch(reason){setDetail(codedErrorMessage(reason,t));setError(true)}finally{setBusy(false)}};
+ const mutate=async(url:string,body?:unknown)=>{setBusy(true);setBusyUrl(url);setError(false);try{await api(url,body===undefined?{method:'POST'}:json('POST',body),onUnauthorized);await load();return true}catch(reason){setDetail(codedErrorMessage(reason,t));setError(true);return false}finally{setBusy(false);setBusyUrl(null)}};
  if(!canView)return <section className="panel pa-view"><WorkspaceState>{l.noAccess}</WorkspaceState></section>;
  const closePeriod=readClosePeriod();
  const globalRange=(()=>{if(periodMode==='all'){const year=availableFiscalYears.find(y=>y.id===selectedFiscalYearId);return year?{from:year.start_date.slice(0,10),to:year.end_date.slice(0,10)}:null}const period=availablePeriodsForSelectedYear.find(p=>p.id===selectedPeriodId);return period?{from:period.period_start.slice(0,10),to:period.period_end.slice(0,10)}:null})();
@@ -109,7 +110,7 @@ export function PeriodicAdjustments({canView,canCreate,canEdit,canSubmit,canRevi
    <label>{l.fStatus}<select value={statusFilter} onChange={e=>{setStatusFilter(e.target.value as ''|Status);setSelectedId(null)}}><option value="">{l.fAll}</option>{(['draft','in_review','approved','completed'] as Status[]).map(x=><option key={x} value={x}>{l[x]}</option>)}</select></label>
    {filtersActive&&<button type="button" className="pa-ghost" onClick={resetFilters}>{l.fReset}</button>}
   </div>
-  {error&&<WorkspaceState tone="error">{l.error}</WorkspaceState>}
+  {error&&<WorkspaceState tone="error">{detail||l.error}</WorkspaceState>}
   <ExportButtons language={i18n.language} document={exportDoc} landscape/>
   {showForm&&<section className="pa-card pa-form-card" aria-label={editing?l.update:l.newItem}><div className="pa-card__head"><h3>{editing?l.update:l.formTitle}</h3></div><p className="pa-muted">{l.accountHint}</p><form className="pa-form" onSubmit={submitForm}>
    <label>{l.type}<select value={form.type} onChange={e=>setForm({...form,type:e.target.value as AdjustmentType,balanceAccountId:'',pnlAccountId:''})}>{types.map(t=><option key={t} value={t}>{l[t]}</option>)}</select></label>

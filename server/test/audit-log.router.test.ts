@@ -153,3 +153,19 @@ describe('audit log filtering and search', () => {
     expect(res.body).toEqual({ actions: ['company.update'], entity_types: ['company'], actors: [{ id: ID, email: 'u@example.com' }] });
   });
 });
+
+describe('AUD-02 audit log filter errors name the filter and the fix', () => {
+  it('returns DATE_RANGE_INVALID with both date fields for a reversed range', async () => {
+    login(['audit.view']);
+    const res = await request(app).get('/api/audit-log?from=2026-03-01&to=2026-01-01').set(...cookie);
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ code: 'DATE_RANGE_INVALID', fields: { from: 'DATE_RANGE_INVALID', to: 'DATE_RANGE_INVALID' } });
+  });
+  it('returns INVALID_DATE for the one malformed date and INVALID_IDENTIFIER for a bad actor id', async () => {
+    login(['audit.view']);
+    const date = await request(app).get('/api/audit-log?from=2026-13-40').set(...cookie);
+    expect(date.body).toMatchObject({ code: 'INVALID_DATE', fields: { from: 'INVALID_DATE' } });
+    const actor = await request(app).get('/api/audit-log?actor_user_id=nope').set(...cookie);
+    expect(actor.body).toMatchObject({ fields: { actor_user_id: 'INVALID_IDENTIFIER' } });
+  });
+});

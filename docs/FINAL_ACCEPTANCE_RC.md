@@ -22,7 +22,7 @@ Baseline: main `3de354e309f5e8e4536f1b9b9be0c31809a04c0a` (2026-12-08). Isolated
 - Tenant isolation, group permissions and revoked access were not re-tested; existing regression suites (tenant-isolation, tenant-id-tampering, group-accounting, group-eliminations-restatements, access tests) passed in the full PG run.
 - Migrations were not tested against a copy of real data, nor with concurrent server instances starting together.
 - Backup/restore was run only through the existing automated tests, not a real restore drill.
-- GitHub CI on the PR: see PR checks (CI does not run PG tests).
+- GitHub CI on the PR: see PR checks (CI does run PG tests: `.github/workflows/ci.yml` starts postgres:16 with REQUIRE_POSTGRES_TESTS=true; corrected 2026-12-10).
 
 ## Release blockers vs deferred
 Blockers (none are code defects found in this audit):

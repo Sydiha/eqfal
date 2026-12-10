@@ -1,32 +1,27 @@
 # EQFAL Session Handoff
 
-**Date:** 2026-12-07
-**Session:** Documentation reconciliation against main `2dd9c0e` (docs only)
+**Date:** 2026-12-10
+**Session:** Remediation batch 1 (AUD-01..05, 07, 08 partial, 09 docs) on main `0d766e8`
 
 ## Current Objective
-Reconcile PROJECT_STATE.md and SESSION_HANDOFF.md with main and the roadmaps after Wave 02.
+One consolidated PR: system-wide validation codes, display-time localization of generated journal text, period/scope consistency, browser-found UI fixes, docs reconciliation.
 
 ## Completed This Session
-- Read-only reconciliation of PROJECT_STATE, SESSION_HANDOFF, TODO, docs/EXECUTION_ROADMAP.md, docs/EQFAL_MASTER_ROADMAP.md against the migration list and merged PR history on main.
-- Recorded Wave 02 (B1–B6, #633–#640) as development-complete with conditional acceptance; Owner manual UAT recorded as Owner-stated evidence only.
-- Migration inventory extended through 138; 098 absent by design; verified vs historical vs unknown separated.
-- No code, test, migration, server, deploy, or cost change.
+- Server: every 400 now carries a stable code and offending fields (`server/src/shared/validation-errors.ts`); explicit codes for report ranges, audit log, invoices.
+- Client: shared field-error helper/component; Arabic/English messages; statements, Audit Log, Partners, Accruals wired; journal descriptions localized for display/export only; Home stale-response guard; scope notes (VAT, corrections, source authority).
+- UI: contrast, mobile tab wrapping, Arabic date range and plural, annual-closing manifest collapsed.
+- Docs: PROJECT_STATE.md and this file reconciled; CI PostgreSQL coverage confirmed from ci.yml.
 
 ## Current Decisions
-- Wave 02 conditionally accepted by the Owner. Owner-confirmed UAT is not test evidence.
-- Documentation-only PR; merge is the Owner's decision.
+- No migration, accounting rule, posted record, or financial-statements.ts change (it is bound to the Zakat engine digest).
+- Primary button green (#0e8f7a) and avatar contrast left as brand decisions for the Owner.
 
 ## Open Items
-- Pending for release readiness: PostgreSQL verification; full AR/EN desktop/mobile UAT; manual Cutover error verification.
-- Missing implementation: G6 Zakat calculation (accountant gates), G7 inventory, external auditor access (unassessed), mode 3 (098) deferred.
-- Migrations 089–095 and 104–137 unknown on every environment. Migration 138: Current application status unverified; last historical report says not applied.
+- Owner UAT AR/EN on real data; applying migrations 104–143 on TEST still needs Owner approval.
+- Messages for ~115 server sites are generic (VALIDATION_FAILED) when no field can be inferred.
 
 ## Next Exact Step
-Owner reviews the docs PR and decides on applying migrations 104–138 to Replit TEST; then Phase F UAT at one SHA (payroll and bonuses first). No merge by Claude.
+Owner reviews the PR; no merge by Claude.
 
 ## Do Not Repeat
-- Do not redo Wave 02 implementation or acceptance review.
-- Do not treat Owner-confirmed UAT or merged CI as functional verification.
-- Do not apply migrations or add features without Owner approval.
-
-**Last updated:** 2026-12-07
+- Do not redo the audit or the crawl; do not touch #464/#600.

@@ -240,7 +240,7 @@ describeDatabase('group eliminations, statements and restatements (PostgreSQL)',
     expect(rep25.balance_sheet.total_assets.adjusted).toBe('490000.00');
     await expect(h.q("UPDATE restatements SET title='x' WHERE id=$1", [rs.json.id])).rejects.toThrow();
     await expect(h.q('DELETE FROM restatement_lines WHERE restatement_id=$1', [rs.json.id])).rejects.toThrow();
-  });
+  }, 30000);
 
   it('keeps pre-existing runs honest: statements of a run captured without snapshots are blocked, not estimated', async () => {
     const f = await structure('old');

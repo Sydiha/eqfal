@@ -1,3 +1,4 @@
+import { IndependentScopeNote } from './IndependentScopeNote';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { formatMoney, subtractMoney, sumMoney } from '../money-format';
 import { useTranslation } from 'react-i18next';
@@ -99,6 +100,7 @@ export function Vat({canView,canReview,canClose,canReopen,canViewDocuments=false
  const currency=t('vat.currency');
  return <section className="panel vat-view" aria-labelledby="vat-title">
   <header className="vat-header"><h2 id="vat-title">{t('vat.title')}</h2><p>{t('vat.description')}</p></header>
+  <IndependentScopeNote page="vat"/>
   {actionError&&!creating&&!editing&&!reopen&&<WorkspaceState tone="error">{actionError}</WorkspaceState>}
   {error&&<WorkspaceState tone="error" action={<button onClick={()=>void refresh()}>{t('common.retry')}</button>}>{t('vat.error')}</WorkspaceState>}
   {loading?<WorkspaceState>{t('vat.loading')}</WorkspaceState>:periods.length===0?<>{canClose&&<div className="vat-card vat-periods"><button className="vat-primary" onClick={()=>{setActionError(null);setCreating(true)}}>{t('vat.createPeriod')}<svg className="vat-icon" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2v10M2 7h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg></button></div>}<WorkspaceState>{t('vat.empty')}</WorkspaceState></>:<>

@@ -3,7 +3,7 @@ import { useOptionalCompany } from '../context/CompanyContext';
 import './IndependentScopeNote.css';
 
 export type IndependentScopePage = 'documents' | 'auditLog' | 'historicalRecords' | 'partners' | 'bonuses'
-  | 'sales' | 'purchases' | 'bankTransactions' | 'bankImport' | 'bankAccounts' | 'bankSettlements' | 'bankCustody' | 'bankReconciliation' | 'fixedAssets' | 'annualClosing';
+  | 'sales' | 'purchases' | 'bankTransactions' | 'bankImport' | 'bankAccounts' | 'bankSettlements' | 'bankCustody' | 'bankReconciliation' | 'fixedAssets' | 'annualClosing' | 'vat' | 'corrections' | 'sourceAuthority';
 
 /**
  * Wave 02 / B4: states the real data scope of pages that are independent of the global period filter.

@@ -105,12 +105,12 @@ describe('HTTP hardening', () => {
   it('returns generic errors for malformed JSON without leaking parser details or stack', async () => {
     const res = await request(app).post('/api/auth/login').set('Content-Type', 'application/json').send('{"email":');
     expect(res.status).toBe(400);
-    expect(res.body).toEqual({ error: 'Invalid request body' });
+    expect(res.body).toEqual({ error: 'Invalid request body', code: 'INVALID_REQUEST_BODY' });
     expect(res.text).not.toMatch(/SyntaxError|at .*\.(js|ts)|node_modules/);
   });
   it('returns 413 with a fixed message for oversized bodies', async () => {
     const res = await request(app).post('/api/auth/login').set('Content-Type', 'application/json').send(JSON.stringify({ a: 'x'.repeat(70000) }));
     expect(res.status).toBe(413);
-    expect(res.body).toEqual({ error: 'Payload too large' });
+    expect(res.body).toEqual({ error: 'Payload too large', code: 'PAYLOAD_TOO_LARGE' });
   });
 });

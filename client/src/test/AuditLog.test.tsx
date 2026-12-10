@@ -130,4 +130,26 @@ describe('AuditLog', () => {
     expect(await screen.findByText('ألفا')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'سجل التدقيق' })).toBeInTheDocument();
   });
+
+  it('AUD-02: a reversed date range is explained beside the end date and nothing is requested', async () => {
+    const urls = mockApi();
+    renderIt();
+    await screen.findByText('owner@example.com', { selector: 'td' });
+    const before = urls.length;
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-05-01' } });
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-01-01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(await screen.findByText('The end date must not precede the start date.')).toBeInTheDocument();
+    expect(screen.getByLabelText('From')).toHaveAttribute('aria-invalid', 'true');
+    expect(urls).toHaveLength(before);
+  });
+
+  it('AUD-02: a server refusal that names a filter is shown beside that filter, not as a generic banner', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.startsWith('/api/audit-log/facets')
+      ? new Response(JSON.stringify(facets))
+      : new Response(JSON.stringify({ error: 'x', code: 'INVALID_DATE', fields: { from: 'INVALID_DATE' } }), { status: 400 })));
+    renderIt();
+    expect(await screen.findByText('Enter a valid date, for example 2026-03-31.')).toBeInTheDocument();
+    expect(screen.queryByText('Please check the filter values.')).toBeNull();
+  });
 });

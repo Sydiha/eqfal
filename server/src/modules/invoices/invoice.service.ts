@@ -25,7 +25,14 @@ export class InvoiceError extends Error {
   constructor(readonly status: 400 | 403 | 404 | 409, readonly code: InvoiceErrorCode, message: string, readonly details?: Record<string, unknown>) { super(message); }
 }
 
-const invalid = (message: string) => new InvoiceError(400, 'INVOICE_VALIDATION', message);
+/** Names the offending field and issue from the (English) message so the screen can point at it; the message itself is never rendered. */
+function invoiceIssue(message: string): Record<string, unknown> | undefined {
+  const m = /^([A-Za-z_][A-Za-z0-9_]*(?:\[\d+\])?(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\b/.exec(message);
+  if (!m || /^(Request|Repeated)$/.test(m[1]!)) return undefined;
+  const issue = /is required/.test(message) ? 'REQUIRED' : /YYYY-MM-DD|valid date/.test(message) ? 'INVALID_DATE' : /not be before/.test(message) ? 'DATE_RANGE_INVALID' : /at most/.test(message) ? 'VALUE_TOO_LONG' : 'INVALID_VALUE';
+  return { fields: { [m[1]!]: issue } };
+}
+const invalid = (message: string) => new InvoiceError(400, 'INVOICE_VALIDATION', message, invoiceIssue(message));
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -100,7 +107,7 @@ export function parseDraft(body: unknown, extraKeys: string[] = []): DraftInput 
   onlyKeys(body, [...DRAFT_FIELDS, ...extraKeys], 'Invoice');
   const issue = date(body.issue_date, 'issue_date');
   const due = optionalDate(body.due_date, 'due_date');
-  if (due && due < issue) throw invalid('due_date must not be before issue_date');
+  if (due && due < issue) throw new InvoiceError(400, 'INVOICE_VALIDATION', 'due_date must not be before issue_date', { fields: { issue_date: 'DATE_RANGE_INVALID', due_date: 'DATE_RANGE_INVALID' } });
   if (!Array.isArray(body.lines) || body.lines.length < 1 || body.lines.length > MAX_LINES) throw invalid(`lines must contain 1 to ${MAX_LINES} items`);
   const lines = body.lines.map((raw, i) => {
     if (!isObject(raw)) throw invalid(`lines[${i}] must be an object`);
@@ -165,7 +172,7 @@ export function parseListQuery(query: Record<string, unknown>): ListFilters {
     return Number(x);
   };
   const from = optionalDate(one(query.from), 'from'), to = optionalDate(one(query.to), 'to');
-  if (from && to && to < from) throw invalid('to must not be before from');
+  if (from && to && to < from) throw new InvoiceError(400, 'INVOICE_VALIDATION', 'to must not be before from', { fields: { from: 'DATE_RANGE_INVALID', to: 'DATE_RANGE_INVALID' } });
   const rawQ = one(query.q);
   if (rawQ != null && typeof rawQ !== 'string') throw invalid('q must be text');
   const q = rawQ == null ? null : rawQ.trim() || null;

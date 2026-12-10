@@ -1,3 +1,5 @@
+import { useOptionalDateContext } from '../context/DateContext';
+import { IndependentScopeNote } from './IndependentScopeNote';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CUTOVER_MESSAGES, CutoverAccount, CutoverActivation } from './CutoverActivation';
@@ -65,6 +67,11 @@ export function SourceAuthority({ canManage, canActivate = false, canManageSuppl
   }, [call]);
   useEffect(() => { void load(); }, [load]);
 
+  // AUD-07: start from the header fiscal year when it is selectable; the local choice below stays independent.
+  const headerYearId = useOptionalDateContext()?.selectedFiscalYearId ?? '';
+  useEffect(() => {
+    setYearId((current) => (current && years.some((y) => y.id === current) ? current : years.some((y) => y.id === headerYearId) ? headerYearId : current));
+  }, [years, headerYearId]);
   const year = years.find((y) => y.id === yearId);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -101,6 +108,7 @@ export function SourceAuthority({ canManage, canActivate = false, canManageSuppl
   return <section className="panel source-authority" aria-labelledby="sa-title" dir={ar ? 'rtl' : 'ltr'}>
     <header className="sa-header"><h2 id="sa-title">{t('sourceAuthority.ledgerSourceAuthority')}</h2>
       <p>{t('sourceAuthority.chooseHowTheBooksStart')}</p></header>
+    <IndependentScopeNote page="sourceAuthority"/>
     <div className="sa-paths">
       {pathCard('opening', t('sourceAuthority.1OpeningBalancesAtYear'), t('sourceAuthority.enterTheBalancesAtThe'))}
       {pathCard('cutover', t('sourceAuthority.2MidYearCutover'), t('sourceAuthority.activityUpToTheCutover'))}
