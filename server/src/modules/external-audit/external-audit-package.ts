@@ -13,8 +13,8 @@ import { AnnualPackageService, loadLedgerFingerprintSource } from '../annual-clo
  */
 export type SectionStatus = 'available' | 'unavailable';
 export interface PackageSection { key: string; source: string; status: SectionStatus; completeness: 'complete' | 'incomplete' | 'unknown'; detail_level: 'full' | 'summary'; data: unknown; reason_code?: string }
-const GL_ACCOUNT_LIMIT = 400;
-const DOCUMENT_LIMIT = 2000;
+/** First-page sizes of the package; the rest is retrieved through the bounded paging endpoints. Mutable only so tests can exercise truncation. */
+export const PACKAGE_LIMITS = { glAccounts: 400, documents: 2000 };
 export const EXCLUDED_SECTIONS = ['payroll_and_employee_salary_advances', 'user_credentials_and_contact_details', 'other_companies_fiscal_years_and_group_consolidation'];
 export const LIMITATIONS = ['LIVE_DATA_NOT_IMMUTABLE_SNAPSHOT', 'FINGERPRINT_V2_DETECTS_DRIFT_ONLY', 'HISTORICAL_AMOUNTS_NOT_REPRODUCIBLE', 'FINGERPRINT_EXCLUDES_VAT_AMOUNTS_AND_ACCOUNT_NAMES', 'DOMAIN_SECTIONS_ARE_SUMMARIES'];
 
@@ -27,7 +27,40 @@ const sumCents = (rows: Array<Record<string, unknown>>, key: string) => rows.red
 const fmt = (n: bigint) => `${n < 0n ? '-' : ''}${(n < 0n ? -n : n) / 100n}.${String((n < 0n ? -n : n) % 100n).padStart(2, '0')}`;
 const reason = (e: unknown) => { const c = (e as { code?: unknown })?.code; return typeof c === 'string' && /^[A-Z0-9_]+$/.test(c) ? c : e instanceof Error ? e.constructor.name.replace(/Error$/, '').replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase() || 'ERROR' : 'ERROR'; };
 
-export async function buildAuditPackage(db: Pool, company: string, fiscalYearId: string) {
+/**
+ * Reads the whole package inside ONE REPEATABLE READ, READ ONLY transaction, so every section, reconciliation and fingerprint comes from the same database
+ * snapshot even while the ledger is being posted to. Nothing is written. Pages fetched later (ledger/documents beyond the first page) are separate reads.
+ */
+export async function buildAuditPackage(pool: Pool, company: string, fiscalYearId: string) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const pkg = await assemble(client as unknown as Pool, company, fiscalYearId);
+    await client.query('ROLLBACK');
+    return pkg;
+  } catch (e) { await client.query('ROLLBACK').catch(() => undefined); throw e; }
+  finally { client.release(); }
+}
+
+/** One page of detailed ledger accounts with activity (bounded, stable order by account code). */
+export async function ledgerPage(db: Pool, company: string, fiscalYearId: string, offset: number, limit: number) {
+  const tb = await new AccountingService(db).trialBalance(company, fiscalYearId, undefined, undefined) as any;
+  const active = (tb.accounts as Array<Record<string, unknown>>).filter((a) => (cents(a['debit_movement']) ?? 0n) !== 0n || (cents(a['credit_movement']) ?? 0n) !== 0n);
+  const slice = active.slice(offset, offset + limit); const accounts = [];
+  for (const a of slice) accounts.push({ account_id: a['account_id'], code: a['code'], ledger: await new AccountingService(db).ledger(company, a['account_id'] as string, fiscalYearId, undefined, undefined) });
+  const next = offset + slice.length < active.length ? offset + slice.length : null;
+  return { accounts, accounts_with_activity: active.length, offset, next_offset: next, truncated: next !== null };
+}
+
+/** One page of evidence documents (same scope rule as the package and the file download). */
+export async function documentsPage(db: Pool, company: string, fiscalYearId: string, offset: number, limit: number) {
+  const fy = (await db.query<{ start_date: string; end_date: string }>('SELECT start_date::text,end_date::text FROM fiscal_years WHERE id=$1 AND company_id=$2', [fiscalYearId, company])).rows[0]!;
+  const rows = (await db.query(EVIDENCE_SQL + ' ORDER BY d.document_date NULLS LAST,d.created_at,d.id LIMIT $4 OFFSET $5', [company, fy.start_date, fy.end_date, limit + 1, offset])).rows;
+  const truncated = rows.length > limit;
+  return { documents: rows.slice(0, limit), offset, next_offset: truncated ? offset + limit : null, truncated };
+}
+
+async function assemble(db: Pool, company: string, fiscalYearId: string) {
   const generatedAt = new Date().toISOString();
   const company_row = (await db.query<{ id: string; name: string; name_ar: string | null }>('SELECT id,name,name_ar FROM companies WHERE id=$1', [company])).rows[0]!;
   const fy = (await db.query<{ id: string; name: string; start_date: string; end_date: string; status: string }>('SELECT id,name,start_date::text,end_date::text,status FROM fiscal_years WHERE id=$1 AND company_id=$2', [fiscalYearId, company])).rows[0]!;
@@ -66,10 +99,8 @@ export async function buildAuditPackage(db: Pool, company: string, fiscalYearId:
   const accounting = new AccountingService(db); let tbRows: Array<Record<string, unknown>> = [];
   await add('trial_balance', 'accounting/trial-balance', async () => { const tb = await accounting.trialBalance(company, fiscalYearId, undefined, undefined) as any; tbRows = tb.accounts; return { data: tb }; });
   await add('general_ledger', 'accounting/general-ledger', async () => {
-    const active = tbRows.filter((a) => (cents(a['debit_movement']) ?? 0n) !== 0n || (cents(a['credit_movement']) ?? 0n) !== 0n);
-    const chosen = active.slice(0, GL_ACCOUNT_LIMIT); const accounts = [];
-    for (const a of chosen) accounts.push({ account_id: a['account_id'], code: a['code'], ledger: await accounting.ledger(company, a['account_id'] as string, fiscalYearId, undefined, undefined) });
-    return { data: { accounts, accounts_with_activity: active.length, accounts_included: chosen.length, truncated: active.length > chosen.length }, completeness: active.length > chosen.length ? 'incomplete' : 'complete' };
+    const page = await ledgerPage(db, company, fiscalYearId, 0, PACKAGE_LIMITS.glAccounts);
+    return { data: { ...page, accounts_included: page.accounts.length }, completeness: page.truncated ? 'incomplete' : 'complete' };
   });
   const statements = new FinancialStatementsService(db); let position: any = null; let pnl: any = null;
   await add('statement_of_financial_position', 'financial-statements/financial-position', async () => ({ data: (position = await statements.financialPosition(company, fiscalYearId, undefined)) }));
@@ -96,11 +127,11 @@ export async function buildAuditPackage(db: Pool, company: string, fiscalYearId:
   // Evidence: supporting documents dated in the year or behind a recognized obligation of the year, plus explicit exceptions.
   let evidence: Record<string, unknown> | null = null;
   await add('supporting_documents', 'documents', async () => {
-    const rows = (await db.query(EVIDENCE_SQL + ` ORDER BY d.document_date NULLS LAST,d.created_at,d.id LIMIT ${DOCUMENT_LIMIT + 1}`, [company, fy.start_date, fy.end_date])).rows;
-    const truncated = rows.length > DOCUMENT_LIMIT; const docs = rows.slice(0, DOCUMENT_LIMIT);
-    const notApproved = docs.filter((d: any) => d.status !== 'approved').map((d: any) => ({ document_id: d.id, status: d.status, filename: d.original_filename }));
+    const page = await documentsPage(db, company, fiscalYearId, 0, PACKAGE_LIMITS.documents);
+    const truncated = page.truncated; const docs = page.documents as any[];
+    const notApproved = (docs as any[]).filter((d: any) => d.status !== 'approved').map((d: any) => ({ document_id: d.id, status: d.status, filename: d.original_filename }));
     const noDoc = Number((await db.query<{ n: string }>(`SELECT COUNT(*)::text n FROM obligations WHERE company_id=$1 AND document_id IS NULL AND is_cancelled=FALSE AND recognized_on BETWEEN $2 AND $3 AND source_type='manual'`, [company, fy.start_date, fy.end_date])).rows[0]!.n);
-    evidence = { documents: docs, document_count: docs.length, truncated, exceptions: { documents_not_approved: notApproved, manual_obligations_without_document: noDoc } };
+    evidence = { documents: docs, document_count: docs.length, truncated, next_offset: page.next_offset, exceptions: { documents_not_approved: notApproved, manual_obligations_without_document: noDoc } };
     return { data: evidence, completeness: truncated || notApproved.length || noDoc ? 'incomplete' : 'complete' };
   });
 
@@ -122,7 +153,8 @@ export async function buildAuditPackage(db: Pool, company: string, fiscalYearId:
   const incomplete = sections.filter((s) => s.completeness === 'incomplete').map((s) => s.key);
   return {
     meta: { company: { id: company_row.id, name: company_row.name, name_ar: company_row.name_ar }, fiscal_year: fy, reporting_period: { start_date: fy.start_date, end_date: fy.end_date }, generated_at: generatedAt,
-      data_basis: 'live', immutable_snapshot: false, package_state: state, fiscal_year_closed: fy.status === 'closed', drift: Boolean(lifecycle?.['drift']),
+      data_basis: 'live', immutable_snapshot: false, consistency: { mode: 'repeatable_read_snapshot', note: 'all sections and reconciliations in this response were read in one database snapshot' },
+      package_complete: unavailable.length === 0 && incomplete.length === 0, package_state: state, fiscal_year_closed: fy.status === 'closed', drift: Boolean(lifecycle?.['drift']),
       fingerprint: { version: lifecycle?.['fingerprint_version'] ?? null, financial_coverage: lifecycle?.['financial_coverage'] ?? null, legacy: lifecycle?.['legacy_fingerprint'] ?? null },
       sources: sections.map((s) => ({ key: s.key, source: s.source, status: s.status })), limitations: LIMITATIONS, excluded_sections: EXCLUDED_SECTIONS, unavailable_sections: unavailable, incomplete_sections: incomplete },
     sections, reconciliation: { checks, all_ok: checks.length > 0 && checks.every((c) => c.ok === true) },
@@ -131,4 +163,5 @@ export async function buildAuditPackage(db: Pool, company: string, fiscalYearId:
 
 /** Documents that count as evidence for a fiscal year; also the authorization rule for auditor file downloads. */
 export const EVIDENCE_SQL = `SELECT d.id,d.original_filename,d.mime_type,d.size_bytes,d.sha256,d.status,d.document_type,d.document_date::text FROM documents d
-  WHERE d.company_id=$1 AND (d.document_date BETWEEN $2 AND $3 OR EXISTS(SELECT 1 FROM obligations o WHERE o.company_id=d.company_id AND o.document_id=d.id AND o.recognized_on BETWEEN $2 AND $3))`;
+  WHERE d.company_id=$1 AND (d.document_date BETWEEN $2 AND $3 OR EXISTS(SELECT 1 FROM obligations o WHERE o.company_id=d.company_id AND o.document_id=d.id AND o.recognized_on BETWEEN $2 AND $3)
+    OR EXISTS(SELECT 1 FROM custody_document_allocations a WHERE a.company_id=d.company_id AND a.document_id=d.id AND a.created_at::date BETWEEN $2 AND $3))`;

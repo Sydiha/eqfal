@@ -3,7 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { useCompany } from '../context/CompanyContext';
 import { formatDisplayDate, formatDisplayDateTime } from '../date-format';
 import { formatMoney } from '../money-format';
-import { auditPackageExport, generatedStamp } from '../export/reportExport';
+import { auditPackageExport, generalLedgerExport, generatedStamp, statementExport, sumDecimals, trialBalanceExport, type AuditBlock, type StatementKind } from '../export/reportExport';
+import { localizeJournalDescription } from '../labels/generatedText';
+import { localizedAccountName } from './accounting-contracts';
 import type { ExportCell } from '../export/xlsx-builder';
 import { ExportButtons } from './ExportButtons';
 import { StatusBadge, WorkspaceState } from './SharedUI';
@@ -13,7 +15,7 @@ type Year = { id: string; name: string; start_date: string; end_date: string; st
 type Section = { key: string; source: string; status: 'available' | 'unavailable'; completeness: 'complete' | 'incomplete' | 'unknown'; detail_level: 'full' | 'summary'; data: any; reason_code?: string };
 type Check = { key: string; ok: boolean | null; expected: string | null; actual: string | null };
 type Pkg = { meta: { company: { name: string; name_ar: string | null }; fiscal_year: Year; reporting_period: { start_date: string; end_date: string }; generated_at: string; package_state: string; fiscal_year_closed: boolean; drift: boolean;
-  fingerprint: { version: number | null }; limitations: string[]; excluded_sections: string[] }; sections: Section[]; reconciliation: { checks: Check[] } };
+  fingerprint: { version: number | null }; limitations: string[]; excluded_sections: string[]; package_complete: boolean; unavailable_sections: string[]; incomplete_sections: string[] }; sections: Section[]; reconciliation: { checks: Check[] } };
 type Grant = { id: string; user_email: string; user_display_name: string | null; fiscal_year_name: string; granted_at: string; expires_at: string | null; status: 'active' | 'expired' | 'revoked'; note: string | null };
 type Options = { members: Array<{ membership_id: string; email: string; display_name: string | null }>; fiscal_years: Array<{ id: string; name: string; start_date: string; end_date: string }> };
 
@@ -55,10 +57,46 @@ function AuditorWorkspace({ onUnauthorized }: { onUnauthorized: () => void }) {
     return () => { live = false; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeCompanyId, onUnauthorized]);
+  const [paging, setPaging] = useState(false);
+  // The first response carries bounded first pages; the rest of the ledger and the document list are fetched here page by page so the export is never silently partial.
+  const completePages = useCallback(async (first: Pkg, fy: string): Promise<Pkg> => {
+    const next: Pkg = { ...first, sections: first.sections.map((x) => ({ ...x, data: x.data && typeof x.data === 'object' ? { ...x.data } : x.data })) };
+    const gl = next.sections.find((x) => x.key === 'general_ledger'); const ev = next.sections.find((x) => x.key === 'supporting_documents');
+    let guard = 0;
+    while (gl?.status === 'available' && gl.data.next_offset != null && guard++ < 200) {
+      const page = await api<any>(`/api/external-audit/years/${fy}/ledger?offset=${gl.data.next_offset}&limit=400`, {}, onUnauthorized);
+      gl.data = { ...gl.data, accounts: [...gl.data.accounts, ...page.accounts], accounts_included: gl.data.accounts.length + page.accounts.length, next_offset: page.next_offset, truncated: page.truncated };
+      if (!page.truncated) gl.completeness = 'complete';
+    }
+    while (ev?.status === 'available' && ev.data.next_offset != null && guard++ < 200) {
+      const page = await api<any>(`/api/external-audit/years/${fy}/documents?offset=${ev.data.next_offset}&limit=2000`, {}, onUnauthorized);
+      const documents = [...ev.data.documents, ...page.documents];
+      ev.data = { ...ev.data, documents, document_count: documents.length, next_offset: page.next_offset, truncated: page.truncated };
+      if (!page.truncated) ev.completeness = ev.data.exceptions.documents_not_approved.length || ev.data.exceptions.manual_obligations_without_document ? 'incomplete' : 'complete';
+    }
+    next.meta = { ...next.meta, incomplete_sections: next.sections.filter((x) => x.completeness === 'incomplete').map((x) => x.key), package_complete: next.sections.every((x) => x.status === 'available' && x.completeness === 'complete') };
+    return next;
+  }, [onUnauthorized]);
   const open = useCallback(async () => {
     if (!yearId) return; setLoading(true); setError(null); setPkg(null);
-    try { setPkg(await api<Pkg>(`/api/external-audit/years/${yearId}/package`, {}, onUnauthorized)); }
-    catch (e) { setError(errText(e, 'load')); } finally { setLoading(false); }
+    try {
+      const first = await api<Pkg>(`/api/external-audit/years/${yearId}/package`, {}, onUnauthorized);
+      setPaging(true); setPkg(first); // shown at once; replaced when the remaining pages are in
+      setPkg(await completePages(first, yearId));
+    } catch (e) { setPkg(null); setError(errText(e, 'load')); } finally { setLoading(false); setPaging(false); }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [yearId, onUnauthorized, completePages]);
+  // Revocation takes effect on the server's next request; on return to the tab, drop anything already on screen if the grant is gone.
+  useEffect(() => {
+    const recheck = () => {
+      if (document.visibilityState === 'hidden' || !yearId) return;
+      api<{ years: Year[] }>('/api/external-audit/years', {}, onUnauthorized).then((r) => {
+        setYears(r.years);
+        if (!r.years.some((y) => y.id === yearId)) { setPkg(null); setYearId(r.years[0]?.id ?? ''); setError(t('externalAudit.errors.EXTERNAL_AUDIT_NOT_GRANTED')); }
+      }).catch(() => { setPkg(null); setError(t('externalAudit.errors.EXTERNAL_AUDIT_NOT_GRANTED')); });
+    };
+    document.addEventListener('visibilitychange', recheck); window.addEventListener('focus', recheck);
+    return () => { document.removeEventListener('visibilitychange', recheck); window.removeEventListener('focus', recheck); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [yearId, onUnauthorized]);
   const sec = (k: string) => pkg?.sections.find((s) => s.key === k);
@@ -67,23 +105,40 @@ function AuditorWorkspace({ onUnauthorized }: { onUnauthorized: () => void }) {
   const companyName = pkg ? (ar && pkg.meta.company.name_ar ? pkg.meta.company.name_ar : pkg.meta.company.name) : '';
   const stateLabel = (s: string) => t(`externalAudit.states.${s}`, { defaultValue: t('externalAudit.states.unknown') });
   const exportDoc = useMemo(() => {
-    if (!pkg) return null; const s = (k: string) => t(`externalAudit.sections.${k}`, { defaultValue: k });
-    const fy = pkg.meta.fiscal_year;
-    return auditPackageExport({ ar, company: companyName, generatedAt: generatedStamp(new Date(pkg.meta.generated_at)), title: t('externalAudit.portalTitle'), fiscalYear: fy.name,
-      scope: [[t('externalAudit.year'), fy.name], [t('externalAudit.period'), `${pkg.meta.reporting_period.start_date} — ${pkg.meta.reporting_period.end_date}`], [t('externalAudit.packageState'), stateLabel(pkg.meta.package_state)], [t('externalAudit.basis'), t('externalAudit.liveBasis')]],
-      blocks: [
-        { title: t('externalAudit.sectionsTitle'), header: [t('externalAudit.section'), t('externalAudit.availability'), t('externalAudit.completeness'), t('externalAudit.detail'), t('externalAudit.source'), t('externalAudit.reason')],
-          rows: pkg.sections.map((x): ExportCell[] => [s(x.key), t(`externalAudit.${x.status}`), t(`externalAudit.${x.completeness}`), t(x.detail_level === 'full' ? 'externalAudit.detailFull' : 'externalAudit.detailSummary'), x.source, x.reason_code ?? '—']) },
-        { title: t('externalAudit.reconTitle'), header: [t('externalAudit.section'), t('externalAudit.availability'), t('externalAudit.expected'), t('externalAudit.actual')],
-          rows: pkg.reconciliation.checks.map((c): ExportCell[] => [t(`externalAudit.checks.${c.key}`, { defaultValue: c.key }), c.ok === null ? t('externalAudit.reconNa') : c.ok ? t('externalAudit.reconOk') : t('externalAudit.reconFail'), c.expected === null ? null : { num: c.expected }, c.actual === null ? null : { num: c.actual }]) },
-        ...(tb.length ? [{ title: t('externalAudit.tbTitle'), header: [t('externalAudit.code'), t('externalAudit.account'), t('externalAudit.debitMovement'), t('externalAudit.creditMovement'), t('externalAudit.debitBalance'), t('externalAudit.creditBalance')],
-          rows: tb.map((a): ExportCell[] => [a.code, ar ? (a.name_ar ?? a.name) : (a.name_en ?? a.name), { num: a.debit_movement }, { num: a.credit_movement }, { num: a.debit_balance }, { num: a.credit_balance }]) }] : []),
-        ...(evidence?.status === 'available' ? [{ title: t('externalAudit.evidenceTitle'), header: [t('externalAudit.file'), t('externalAudit.docDate'), t('externalAudit.docStatus'), 'SHA-256'],
-          rows: evidence.data.documents.map((d: any): ExportCell[] => [d.original_filename, d.document_date, d.status, d.sha256]) }] : []),
-      ],
-      notesTitle: t('externalAudit.limitationsTitle'), notes: [...pkg.meta.limitations.map((k) => t(`externalAudit.limits.${k}`, { defaultValue: k })), ...pkg.meta.excluded_sections.map((k) => `${t('externalAudit.excludedTitle')}: ${t(`externalAudit.excluded.${k}`, { defaultValue: k })}`)] });
+    if (!pkg || paging) return null; const s = (k: string) => t(`externalAudit.sections.${k}`, { defaultValue: k });
+    const fy = pkg.meta.fiscal_year; const base = { ar, company: companyName, generatedAt: generatedStamp(new Date(pkg.meta.generated_at)) };
+    const accountName = (a: Parameters<typeof localizedAccountName>[0]) => localizedAccountName(a, lang);
+    const textLang = ar ? 'ar' : 'en'; const blocks: AuditBlock[] = [];
+    blocks.push({ title: t('externalAudit.sectionsTitle'), header: [t('externalAudit.section'), t('externalAudit.availability'), t('externalAudit.completeness'), t('externalAudit.detail'), t('externalAudit.source'), t('externalAudit.reason')],
+      rows: pkg.sections.map((x): ExportCell[] => [s(x.key), t(`externalAudit.${x.status}`), t(`externalAudit.${x.completeness}`), t(x.detail_level === 'full' ? 'externalAudit.detailFull' : 'externalAudit.detailSummary'), x.source, x.reason_code ?? '—']) });
+    blocks.push({ title: t('externalAudit.reconTitle'), header: [t('externalAudit.section'), t('externalAudit.availability'), t('externalAudit.expected'), t('externalAudit.actual')],
+      rows: pkg.reconciliation.checks.map((c): ExportCell[] => [t(`externalAudit.checks.${c.key}`, { defaultValue: c.key }), c.ok === null ? t('externalAudit.reconNa') : c.ok ? t('externalAudit.reconOk') : t('externalAudit.reconFail'), c.expected === null ? null : { num: c.expected }, c.actual === null ? null : { num: c.actual }]) });
+    // Detailed reports come from the existing builders; an unavailable report is listed with its reason, never dropped.
+    const missing = (key: string) => blocks.push({ title: s(key), header: [t('externalAudit.availability'), t('externalAudit.reason')], rows: [[t('externalAudit.unavailable'), sec(key)?.reason_code ?? '—']] });
+    const trial = sec('trial_balance');
+    if (trial?.status === 'available') blocks.push({ embedded: trialBalanceExport({ ...base, t, accountName, sum: sumDecimals, rows: trial.data.accounts, yearName: fy.name }) }); else missing('trial_balance');
+    const kinds: Array<[StatementKind, string, string?]> = [['financialPosition', 'statement_of_financial_position', trial ? undefined : undefined], ['profitOrLoss', 'profit_or_loss'], ['changesInEquity', 'changes_in_equity'], ['cashFlow', 'cash_flow']];
+    for (const [kind, key] of kinds) {
+      const x = sec(key);
+      if (x?.status === 'available') blocks.push({ embedded: statementExport({ ...base, t, kind, accountName, yearName: fy.name, startDate: x.data.start_date ?? fy.start_date, endDate: x.data.end_date ?? fy.end_date, asOfDate: x.data.as_of_date ?? fy.end_date, data: x.data }) }); else missing(key);
+    }
+    const gl = sec('general_ledger');
+    if (gl?.status === 'available') {
+      if (gl.data.truncated) blocks.push({ title: s('general_ledger'), header: [t('externalAudit.completeness')], rows: [[t('externalAudit.glTruncated')]] });
+      for (const a of gl.data.accounts) {
+        const acct = a.ledger.account;
+        blocks.push({ title: `${s('general_ledger')}: ${acct.code} — ${accountName(acct)}`, embedded: generalLedgerExport({ ...base, t, sum: sumDecimals, yearName: fy.name, accountCode: acct.code, accountLabel: `${acct.code} — ${accountName(acct)}`,
+          rows: a.ledger.activity.map((row: any) => ({ ...row, description: localizeJournalDescription(row.description, textLang).replace(/[\u2066-\u2069]/g, '') })) }) });
+      }
+    } else missing('general_ledger');
+    if (evidence?.status === 'available') blocks.push({ title: t('externalAudit.evidenceTitle'), header: [t('externalAudit.file'), t('externalAudit.docDate'), t('externalAudit.docStatus'), 'SHA-256'], rows: evidence.data.documents.map((d: any): ExportCell[] => [d.original_filename, d.document_date, d.status, d.sha256]) });
+    else missing('supporting_documents');
+    return auditPackageExport({ ...base, title: t('externalAudit.portalTitle'), fiscalYear: fy.name,
+      scope: [[t('externalAudit.year'), fy.name], [t('externalAudit.period'), `${pkg.meta.reporting_period.start_date} — ${pkg.meta.reporting_period.end_date}`], [t('externalAudit.packageState'), stateLabel(pkg.meta.package_state)], [t('externalAudit.basis'), t('externalAudit.liveBasis')],
+        [t('externalAudit.completeness'), pkg.meta.package_complete ? t('externalAudit.complete') : t('externalAudit.incomplete')]],
+      blocks, notesTitle: t('externalAudit.limitationsTitle'), notes: [...pkg.meta.limitations.map((k) => t(`externalAudit.limits.${k}`, { defaultValue: k })), ...pkg.meta.excluded_sections.map((k) => `${t('externalAudit.excludedTitle')}: ${t(`externalAudit.excluded.${k}`, { defaultValue: k })}`)] });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pkg, lang]);
+  }, [pkg, lang, paging]);
 
   return <section className="panel ea-view" aria-labelledby="ea-title">
     <header className="page-heading"><div><h2 id="ea-title">{t('externalAudit.portalTitle')}</h2><p>{t('externalAudit.readOnlyNote')}</p></div></header>
@@ -96,6 +151,8 @@ function AuditorWorkspace({ onUnauthorized }: { onUnauthorized: () => void }) {
     {years && years.length > 0 && error && <WorkspaceState tone="error">{error}</WorkspaceState>}
     {pkg && <>
       <div className="warning-alert" role="note"><strong>{t('externalAudit.liveBasis')}.</strong> {t('externalAudit.limits.LIVE_DATA_NOT_IMMUTABLE_SNAPSHOT')}</div>
+      {paging && <WorkspaceState>{t('externalAudit.loadingRest')}</WorkspaceState>}
+      {!paging && !pkg.meta.package_complete && <div className="warning-alert" role="alert"><strong>{t('externalAudit.incompletePackage')}</strong><ul>{[...new Set([...pkg.meta.unavailable_sections, ...pkg.meta.incomplete_sections])].map((k) => <li key={k}>{t(`externalAudit.sections.${k}`, { defaultValue: k })}</li>)}</ul></div>}
       <dl className="ea-meta">
         <div><dt>{t('externalAudit.company')}</dt><dd>{companyName}</dd></div>
         <div><dt>{t('externalAudit.year')}</dt><dd>{pkg.meta.fiscal_year.name} · {pkg.meta.fiscal_year_closed ? t('externalAudit.closed') : t('externalAudit.notClosed')}</dd></div>

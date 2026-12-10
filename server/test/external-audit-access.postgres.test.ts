@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness } from './helpers/http-pg';
+import { AccountingService } from '../src/modules/accounting/accounting.router';
+import { PACKAGE_LIMITS } from '../src/modules/external-audit/external-audit-package';
 
 // External auditor access and audit package (migration 144). Real HTTP + PostgreSQL, disposable DATABASE_URL only.
 const describeDatabase = process.env['DATABASE_URL'] ? describe : describe.skip;
@@ -144,5 +146,100 @@ describeDatabase('external auditor access (PostgreSQL)', () => {
     const life = draft.json.sections.find((s: any) => s.key === 'package_lifecycle').data;
     expect(life.state).toBe('draft'); expect(life.final_snapshot).toBeNull();
     expect(draft.json.meta.immutable_snapshot).toBe(false);
+  });
+
+  it('reads the whole package from one database snapshot (a posting during the build cannot split the reconciliations)', async () => {
+    const w = await world('ea8'); await grant(w);
+    const bank = (await h.q<{ id: string }>('SELECT id FROM accounts WHERE company_id=$1 AND account_type=$2', [w.co, 'asset']))[0]!.id;
+    const rev = (await h.q<{ id: string }>('SELECT id FROM accounts WHERE company_id=$1 AND account_type=$2', [w.co, 'revenue']))[0]!.id;
+    const orig = AccountingService.prototype.trialBalance; let fired = false;
+    AccountingService.prototype.trialBalance = async function (this: AccountingService, ...a: Parameters<typeof orig>) {
+      const r = await orig.apply(this, a);
+      if (!fired) { fired = true; await h.postedJournal(w.co, w.fy25, '2025-03-01', w.owner.id, [[bank, '50.00', '0'], [rev, '0', '50.00']]); } // committed by another connection mid-build
+      return r;
+    };
+    try {
+      const pkg = await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/package`);
+      expect(fired).toBe(true); expect(pkg.status).toBe(200);
+      expect(pkg.json.meta.consistency.mode).toBe('repeatable_read_snapshot');
+      const tbSection = pkg.json.sections.find((s: any) => s.key === 'trial_balance').data.accounts;
+      expect(tbSection.reduce((t: number, x: any) => t + Number(x.debit_movement), 0)).toBe(100); // the 50.00 posted mid-build is invisible everywhere
+      const ledgerCheck = pkg.json.reconciliation.checks.find((c: any) => c.key === 'trial_balance_debits_equal_ledger_source_total');
+      expect(ledgerCheck).toMatchObject({ ok: true, expected: '100.00' });
+      const pos = pkg.json.sections.find((s: any) => s.key === 'statement_of_financial_position');
+      if (pos.status === 'available') expect(pos.data.total_assets).toBe('100.00');
+      // a later request sees the new posting
+      const again = await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/package`);
+      expect(again.json.sections.find((s: any) => s.key === 'trial_balance').data.accounts.reduce((t: number, x: any) => t + Number(x.debit_movement), 0)).toBe(150);
+    } finally { AccountingService.prototype.trialBalance = orig; }
+  });
+
+  it('never presents a truncated package as complete and offers bounded paging for the rest', async () => {
+    const w = await world('ea9'); await grant(w);
+    const mk = (n: number) => h.q(`INSERT INTO documents(company_id,uploaded_by_user_id,original_filename,mime_type,size_bytes,storage_key,sha256,document_date,status) VALUES($1,$2,$3,'application/pdf',10,$4,$5,'2025-04-01','approved')`, [w.co, w.owner.id, `d${n}.pdf`, `ea9-${n}-${h.run}`, 'b'.repeat(64)]);
+    await mk(1); await mk(2); await mk(3);
+    const saved = { ...PACKAGE_LIMITS }; PACKAGE_LIMITS.glAccounts = 1; PACKAGE_LIMITS.documents = 2;
+    try {
+      const pkg = await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/package`);
+      expect(pkg.json.meta.package_complete).toBe(false);
+      const gl = pkg.json.sections.find((s: any) => s.key === 'general_ledger'); const ev = pkg.json.sections.find((s: any) => s.key === 'supporting_documents');
+      expect(gl).toMatchObject({ completeness: 'incomplete' }); expect(gl.data).toMatchObject({ truncated: true, next_offset: 1, accounts_included: 1, accounts_with_activity: 2 });
+      expect(ev).toMatchObject({ completeness: 'incomplete' }); expect(ev.data).toMatchObject({ truncated: true, next_offset: 2, document_count: 2 });
+      expect(pkg.json.meta.incomplete_sections).toEqual(expect.arrayContaining(['general_ledger', 'supporting_documents']));
+      const gl2 = await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/ledger?offset=1&limit=400`);
+      expect(gl2.json).toMatchObject({ next_offset: null, truncated: false }); expect(gl2.json.accounts).toHaveLength(1);
+      const d2 = await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/documents?offset=2&limit=2000`);
+      expect(d2.json.documents).toHaveLength(1); expect(d2.json.next_offset).toBeNull();
+      for (const bad of ['offset=-1', 'limit=0', 'limit=999999', 'offset=x']) expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/documents?${bad}`)).status).toBe(400);
+      expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy24}/documents`)).status).toBe(403); // paging is grant-scoped too
+      expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy24}/ledger`)).status).toBe(403);
+    } finally { Object.assign(PACKAGE_LIMITS, saved); }
+  });
+
+  it('attributes documents to the fiscal year by date, obligation or custody allocation only, never by being undated or unrelated', async () => {
+    const w = await world('ea10'); const other = await world('ea10b'); await grant(w);
+    const mk = async (co: string, date: string | null, name: string) => (await h.q<{ id: string }>(
+      `INSERT INTO documents(company_id,uploaded_by_user_id,original_filename,mime_type,size_bytes,storage_key,sha256,document_date,status) VALUES($1,$2,$3,'application/pdf',10,$4,$5,$6,'approved') RETURNING id`,
+      [co, w.owner.id, name, `ea10-${name}-${co}-${h.run}`, 'c'.repeat(64), date]))[0]!.id;
+    const byDate = await mk(w.co, '2025-05-01', 'by-date'); const byObligation = await mk(w.co, '2024-12-30', 'by-obligation'); const byCustody = await mk(w.co, null, 'by-custody');
+    const undated = await mk(w.co, null, 'undated'); const otherYearOnly = await mk(w.co, '2024-05-01', 'other-year'); const otherCompany = await mk(other.co, '2025-05-01', 'other-company');
+    const cp = (await h.q<{ id: string }>("INSERT INTO counterparties(company_id,name,type,created_by_user_id) VALUES($1,'cp','supplier',$2) RETURNING id", [w.co, w.owner.id]))[0]!.id;
+    await h.q("INSERT INTO obligations(company_id,direction,counterparty_id,document_id,original_amount,recognized_on,verification_status,source_type,created_by_user_id) VALUES($1,'payable',$2,$3,10,'2025-01-02','unconfirmed','document',$4)", [w.co, cp, byObligation, w.owner.id]);
+    const cust = (await h.q<{ id: string }>("INSERT INTO custody_advances(company_id,holder_user_id,created_by_user_id) VALUES($1,$2,$2) RETURNING id", [w.co, w.owner.id]))[0]!.id;
+    await h.q("INSERT INTO custody_document_allocations(company_id,custody_id,document_id,amount,created_by_user_id,created_at) VALUES($1,$2,$3,5,$4,'2025-06-01')", [w.co, cust, byCustody, w.owner.id]);
+    const ev = (await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/package`)).json.sections.find((s: any) => s.key === 'supporting_documents').data.documents.map((d: any) => d.id);
+    expect(new Set(ev)).toEqual(new Set([byDate, byObligation, byCustody]));
+    for (const id of [undated, otherYearOnly, otherCompany]) expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/documents/${id}/file`)).status, id).toBe(404);
+    for (const id of [byDate, byObligation, byCustody]) expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/documents/${id}/file`)).status, id).toBe(404); // in scope; fixture has no stored bytes
+    expect(await audit(w.co, 'external_audit.document_downloaded')).toBe(0);
+  });
+
+  it('keeps access company-scoped when the auditor switches companies, and never caches responses', async () => {
+    const a = await world('ea11a'); const b = await world('ea11b'); await grant(a);
+    await h.q('INSERT INTO memberships(user_id,company_id) VALUES($1,$2)', [a.auditor.id, b.co]);
+    const yearsA = await a.auditor.client.req('GET', '/external-audit/years'); expect(yearsA.json.years).toHaveLength(1);
+    const res = await fetch(`${h.base}/api/external-audit/years`, { headers: { cookie: a.auditor.client.cookie } }); expect(res.headers.get('cache-control')).toBe('no-store');
+    expect((await a.auditor.client.req('POST', '/auth/switch-company', { companyId: b.co })).status).toBe(200);
+    expect((await a.auditor.client.req('GET', '/external-audit/years')).status).toBe(403); // no role in B => no capability, nothing leaks
+    expect((await a.auditor.client.req('GET', `/external-audit/years/${a.fy25}/package`)).status).toBe(403); // A's year is unreachable from B
+    expect((await a.auditor.client.req('POST', '/auth/switch-company', { companyId: a.co })).status).toBe(200);
+    expect((await a.auditor.client.req('GET', `/external-audit/years/${a.fy25}/package`)).status).toBe(200);
+  });
+
+  it('lets a Company Manager (and only default roles that should) manage grants without widening the auditor role', async () => {
+    const w = await world('ea12');
+    const roles = await h.q<{ name: string; caps: string[] }>("SELECT r.name, COALESCE(array_agg(rc.capability_id) FILTER (WHERE rc.capability_id IS NOT NULL),'{}') caps FROM roles r LEFT JOIN role_capabilities rc ON rc.role_id=r.id WHERE r.company_id=$1 GROUP BY r.id,r.name", [w.co]);
+    const has = (n: string) => roles.find((r) => r.name === n)!.caps.includes('external_audit.grant.manage');
+    expect(has('Company Manager')).toBe(true);
+    for (const n of ['Viewer', 'Accountant', 'Operations']) expect(has(n), n).toBe(false);
+    const mgr = await h.user('ea12-mgr'); const roleId = (await h.q<{ id: string }>("SELECT id FROM roles WHERE company_id=$1 AND name='Company Manager'", [w.co]))[0]!.id;
+    await h.q('INSERT INTO memberships(user_id,company_id,role_id) VALUES($1,$2,$3)', [mgr.id, w.co, roleId]); await mgr.client.login();
+    const g = await mgr.client.req('POST', '/external-audit/grants', { membership_id: w.mem, fiscal_year_id: w.fy25 }); expect(g.status).toBe(201);
+    expect((await mgr.client.req('GET', '/external-audit/grants')).json.grants).toHaveLength(1);
+    const audRole = (await h.q<{ id: string }>('SELECT id FROM roles WHERE company_id=$1 AND is_external_auditor', [w.co]))[0]!.id;
+    expect((await mgr.client.req('PUT', `/access/roles/${audRole}/capabilities/accounting.view`)).status).toBeGreaterThanOrEqual(400);
+    expect(await h.count('SELECT COUNT(*) n FROM role_capabilities WHERE role_id=$1', [audRole])).toBe(1);
+    const viewer = await h.user('ea12-viewer'); await h.member(w.co, viewer.id, ['accounting.view']); await viewer.client.login();
+    expect((await viewer.client.req('POST', '/external-audit/grants', { membership_id: w.mem, fiscal_year_id: w.fy24 })).status).toBe(403);
   });
 });

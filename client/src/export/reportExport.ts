@@ -307,13 +307,23 @@ export function annualPackageExport(p: Labels & { fiscalYear: string; startDate:
   return doc(`eqfal-annual-closing-package-${slug(p.fiscalYear) || 'year'}`, p.title, p, meta(p.title, scope, p), body, { header: [0] });
 }
 
-/** External auditor audit package: one sheet with the overview, reconciliation, trial balance, evidence and the package limitations. Same live figures as the screen. */
-export function auditPackageExport(p: Labels & { title: string; fiscalYear: string; scope: Array<[string, string]>; blocks: Array<{ title: string; header: string[]; rows: ExportCell[][] }>; notesTitle: string; notes: string[] }): ExportDocument {
-  const body: ExportRows = []; const header: number[] = []; const section: number[] = [];
+/**
+ * External auditor audit package: one sheet with the overview, reconciliation, evidence and limitations, plus the detailed reports (trial balance, financial
+ * statements, general ledger) produced by the EXISTING report builders and embedded as titled blocks. Same live figures as the screen.
+ */
+export type AuditBlock = { title: string; header: string[]; rows: ExportCell[][] } | { embedded: ExportDocument; title?: string };
+export function auditPackageExport(p: Labels & { title: string; fiscalYear: string; scope: Array<[string, string]>; blocks: AuditBlock[]; notesTitle: string; notes: string[] }): ExportDocument {
+  const body: ExportRows = []; const header: number[] = []; const section: number[] = []; const total: number[] = [];
   for (const b of p.blocks) {
     if (body.length) body.push([]);
-    section.push(body.length); body.push([b.title]); header.push(body.length); body.push(b.header); body.push(...b.rows);
+    if ('embedded' in b) {
+      const d = b.embedded; const start = d.layout.metaEnd + 1; const base = body.length + 1;
+      section.push(body.length); body.push([b.title ?? d.sheetName]);
+      body.push(...d.rows.slice(start));
+      const shift = (l: number[]) => l.map((i) => i - start + base);
+      header.push(...shift(d.layout.headerRows)); total.push(...shift(d.layout.totalRows)); section.push(...shift(d.layout.sectionRows));
+    } else { section.push(body.length); body.push([b.title]); header.push(body.length); body.push(b.header); body.push(...b.rows); }
   }
   body.push([]); section.push(body.length); body.push([p.notesTitle]); for (const line of p.notes) body.push([line]);
-  return doc(`eqfal-audit-package-${slug(p.fiscalYear) || 'year'}`, p.title, p, meta(p.title, p.scope, p), body, { header, section });
+  return doc(`eqfal-audit-package-${slug(p.fiscalYear) || 'year'}`, p.title, p, meta(p.title, p.scope, p), body, { header, section, total });
 }

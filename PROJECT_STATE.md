@@ -93,6 +93,7 @@ Merge to main; applying any migration in any environment (incl. 138); Zakat poli
 ## External auditor access + audit package (2026-12-10, PR open, not merged; base ef2e048, migration 144 NOT applied anywhere)
 - Auditor = membership with the restricted External Auditor role (exactly `external_audit.access`) + revocable/expiring per-fiscal-year grant (`external_audit_grants`); manage via `external_audit.grant.manage`. Re-checked on every request; role is immutable via generic access APIs.
 - `/api/external-audit/*`: grants, options, years, package (live assembly of existing TB/GL/statements/readiness/package lifecycle), evidence file download (in-scope only). Access is audit-logged.
+- Review fixes: package read in one REPEATABLE READ snapshot; `meta.package_complete`; bounded paging (`/ledger`, `/documents`); exports embed TB, statements and full ledger via existing builders; Company Manager holds `external_audit.grant.manage` (mig 144). Downloaded files cannot be revoked.
 - Package is LIVE data, never an immutable snapshot; V2 fingerprint detects drift only. Payroll/salary advances, credentials and other companies/years are excluded.
 
 *Keep under 100 lines.*

@@ -33,6 +33,7 @@ const CRITICAL = new Set([
   'related_party.transaction.reverse',
   'personal_payment.reimburse',
   'personal_payment.review',
+  'external_audit.grant.manage',
   'employee_cost.salary.view',
   'employee_salary_advance.view',
   'employee_salary_advance.issue',

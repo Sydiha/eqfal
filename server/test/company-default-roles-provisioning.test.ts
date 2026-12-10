@@ -7,6 +7,7 @@ import {
   FINANCE_MANAGER_DEFAULT_CAPABILITIES,
   LEGACY_UNASSIGNED_CAPABILITIES,
   COMPANY_MANAGER_CAPABILITIES,
+  COMPANY_MANAGER_DEFAULT_CAPABILITIES,
   OPERATIONS_CAPABILITIES,
   VIEWER_CAPABILITIES,
 } from '../src/modules/memberships/default-role-capabilities';
@@ -268,7 +269,7 @@ describe('company default roles provisioning', () => {
 
   it('provisions the conservative Company Manager role: access administration and operational documents, no manual accounting, closing, tax approval or Full Access grant', async () => {
     const byRole = await provisionCapabilitiesByRole();
-    expect(new Set(byRole['Company Manager'])).toEqual(new Set(COMPANY_MANAGER_CAPABILITIES));
+    expect(new Set(byRole['Company Manager'])).toEqual(new Set(COMPANY_MANAGER_DEFAULT_CAPABILITIES));
     for (const forbidden of ['accounting.journal.create', 'accounting.journal.edit', 'accounting.journal.post', 'fiscal_year.close', 'monthly_close.close',
       'monthly_close.reopen', 'vat.close', 'vat.reopen', 'tax_workpaper.approve', 'invoice.approve', 'invoice.adjust_approve', 'invoice.adjust_void', 'access.full_access.grant']) {
       expect(byRole['Company Manager']).not.toContain(forbidden);

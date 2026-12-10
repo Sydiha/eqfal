@@ -10,6 +10,12 @@ ALTER TABLE roles ADD CONSTRAINT roles_external_auditor_not_full_access CHECK (N
 
 INSERT INTO capabilities (id) VALUES ('external_audit.access'), ('external_audit.grant.manage') ON CONFLICT (id) DO NOTHING;
 
+-- The company administrator (Company Manager role) may manage auditor grants. Standard-policy roles (v1) already resolve every capability;
+-- Full Access holds it through the wildcard; no other default role receives it. Idempotent.
+INSERT INTO role_capabilities (role_id, capability_id)
+SELECT id, 'external_audit.grant.manage' FROM roles WHERE authorization_policy_key = 'company_manager' AND NOT is_external_auditor
+ON CONFLICT DO NOTHING;
+
 CREATE TABLE external_audit_grants (
   id                 UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
   company_id         UUID        NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
