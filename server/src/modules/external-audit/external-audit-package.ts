@@ -26,12 +26,15 @@ const cents = (v: unknown): bigint | null => {
 const sumCents = (rows: Array<Record<string, unknown>>, key: string) => rows.reduce((t, r) => t + (cents(r[key]) ?? 0n), 0n);
 const fmt = (n: bigint) => `${n < 0n ? '-' : ''}${(n < 0n ? -n : n) / 100n}.${String((n < 0n ? -n : n) % 100n).padStart(2, '0')}`;
 /** Stable, safe reason for an unavailable section. Never derived from class names, messages or SQL: only known codes pass, anything else is generic. */
-const SAFE_REASON = /^[A-Z][A-Z0-9_]{2,63}$/;
-const reason = (e: unknown) => {
-  if (e instanceof CashFlowClassificationError) return CASH_FLOW_CLASSIFICATION_CODE;
-  const c = (e as { code?: unknown })?.code;
-  return typeof c === 'string' && SAFE_REASON.test(c) && !/^\d/.test(c) ? c : 'SECTION_UNAVAILABLE';
+export const PUBLIC_REASON_CODES: ReadonlySet<string> = new Set([
+  CASH_FLOW_CLASSIFICATION_CODE, 'FINANCIAL_STATEMENT_UNMAPPED_ACCOUNTS', 'EXTERNAL_PERIOD_REPORT_UNAVAILABLE', 'CASH_FLOW_EXTERNAL_PERIOD', 'READINESS_UNAVAILABLE', 'SECTION_UNAVAILABLE',
+]);
+/** Only explicitly approved public codes may leave the server; every other error, whatever its own code, becomes SECTION_UNAVAILABLE. */
+export const reason = (e: unknown): string => {
+  const c = e instanceof CashFlowClassificationError ? CASH_FLOW_CLASSIFICATION_CODE : (e as { code?: unknown } | null)?.code;
+  return typeof c === 'string' && PUBLIC_REASON_CODES.has(c) ? c : 'SECTION_UNAVAILABLE';
 };
+
 
 /**
  * The statement services open their own REPEATABLE READ transaction on `db.connect()`. Inside the package, `db` is already one snapshot client, and a client
@@ -144,7 +147,7 @@ async function assemble(db: Pool, company: string, fiscalYearId: string) {
   if (!readiness) { try { readiness = await new AnnualClosingService(db).readiness(company, fiscalYearId); } catch { /* reported per section below */ } }
   const r = readiness;
   sections.push(lifecycle ? { key: 'package_lifecycle', source: 'annual-closing/package', status: 'available', completeness: 'complete', detail_level: 'full', data: lifecycle }
-    : { key: 'package_lifecycle', source: 'annual-closing/package', status: 'unavailable', completeness: 'unknown', detail_level: 'full', data: null, reason_code: lifecycleError ?? 'ERROR' });
+    : { key: 'package_lifecycle', source: 'annual-closing/package', status: 'unavailable', completeness: 'unknown', detail_level: 'full', data: null, reason_code: lifecycleError ?? 'SECTION_UNAVAILABLE' });
   sections.push(r ? { key: 'fiscal_year_closing', source: 'annual-closing/readiness', status: 'available', completeness: r.ready ? 'complete' : 'incomplete', detail_level: 'summary',
     data: { fiscal_year: r.fiscal_year, ready: r.ready, blocker_count: r.blocker_count, financial_statements_readiness: r.financial_statements_readiness, monthly_close: r.domains['monthly_close'] ?? null } }
     : { key: 'fiscal_year_closing', source: 'annual-closing/readiness', status: 'unavailable', completeness: 'unknown', detail_level: 'summary', data: null, reason_code: 'READINESS_UNAVAILABLE' });
