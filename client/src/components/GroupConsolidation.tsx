@@ -6,13 +6,15 @@ import { Field, FieldErrors, focusFirstInvalid, hasErrors } from './GroupFields'
 import { Detail, GroupAccount, GroupApiError, groupApi, jsonInit } from './groupApi';
 import { ReasonDialog, useGroupError } from './GroupAccounting';
 
-type Interest = { id: string; owner_group_company_id: string; investee_group_company_id: string; economic_percentage: string; voting_percentage: string; effective_from: string; effective_to: string | null; formation_type: string; evidence_reference: string; version: number };
+type Interest = { id: string; owner_group_company_id: string; investee_group_company_id: string; economic_percentage: string; voting_percentage: string; effective_from: string; effective_to: string | null; formation_type: string; classification: string; evidence_reference: string; version: number };
 type Policy = { id: string; framework: string; version_no: number; effective_from: string; effective_to: string | null; policy: Record<string, string>; content_hash: string; status: string; accountant_reference: string | null; version: number };
 type Acquisition = { id: string; investee_group_company_id: string; acquisition_date: string; consideration_transferred: string; acquired_equity_book_value: string; evidence_reference: string; status: string; version: number };
 type Overview = { ownership_source: 'legacy' | 'interests'; interests: Interest[]; policies: Policy[]; acquisitions: Acquisition[]; equity_components: Array<{ group_account_id: string; component: string }> };
 type Holding = { group_company_id: string; paths: number; economic_percentage: string; direct_economic_percentage: string; indirect_economic_percentage: string; direct_voting_percentage: string };
 
 const FORMATIONS = ['business_acquisition', 'internally_formed', 'common_control', 'investment_entity_exception'];
+const CLASSIFICATIONS = ['subsidiary', 'associate', 'joint_arrangement', 'excluded'];
+const CONCLUSION_OF: Record<string, string> = { subsidiary: 'control', associate: 'significant_influence', joint_arrangement: 'joint_control', excluded: 'none' };
 const UNSUPPORTED_FORMATIONS = ['common_control', 'investment_entity_exception'];
 const COMPONENTS = ['share_capital', 'share_premium', 'statutory_reserve', 'other_reserves', 'retained_earnings', 'other_equity'];
 const PCT = /^(?:100(?:\.0{1,6})?|\d{1,2}(?:\.\d{1,6})?)$/;
@@ -77,11 +79,12 @@ function InterestsSection({ ov, detail, live, label, has, act, g, onUnauthorized
   return <div className="ga-section"><h3>{t('groupConsolidation.interests.heading')}</h3><p className="ga-small">{t('groupConsolidation.interests.help')}</p>
     {can && <button type="button" className="pt-primary" onClick={() => setDlg(true)}>{t('groupConsolidation.interests.new')}</button>}
     {ov.interests.length === 0 ? <WorkspaceState>{t('groupConsolidation.interests.empty')}</WorkspaceState> : <div className="ptx-table-wrap"><table className="ptx-table ga-stack"><thead><tr>
-      <th>{t('groupConsolidation.interests.owner')}</th><th>{t('groupConsolidation.interests.investee')}</th><th>{t('groupConsolidation.interests.economic')}</th><th>{t('groupConsolidation.interests.voting')}</th><th>{t('groupConsolidation.from')}</th><th>{t('groupConsolidation.to')}</th><th>{t('groupConsolidation.interests.formation')}</th><th>{t('groupConsolidation.actions')}</th></tr></thead><tbody>
+      <th>{t('groupConsolidation.interests.owner')}</th><th>{t('groupConsolidation.interests.investee')}</th><th>{t('groupConsolidation.interests.economic')}</th><th>{t('groupConsolidation.interests.voting')}</th><th>{t('groupConsolidation.from')}</th><th>{t('groupConsolidation.to')}</th><th>{t('groupConsolidation.interests.formation')}</th><th>{t('groupConsolidation.interests.classification')}</th><th>{t('groupConsolidation.actions')}</th></tr></thead><tbody>
       {ov.interests.map((i) => <tr key={i.id}><td data-label={t('groupConsolidation.interests.owner')}>{label(i.owner_group_company_id)}</td><td data-label={t('groupConsolidation.interests.investee')}>{label(i.investee_group_company_id)}</td>
         <td data-label={t('groupConsolidation.interests.economic')}><bdi dir="ltr">{i.economic_percentage}</bdi></td><td data-label={t('groupConsolidation.interests.voting')}><bdi dir="ltr">{i.voting_percentage}</bdi></td>
         <td data-label={t('groupConsolidation.from')}><bdi dir="ltr">{i.effective_from}</bdi></td><td data-label={t('groupConsolidation.to')}>{i.effective_to ? <bdi dir="ltr">{i.effective_to}</bdi> : t('groupConsolidation.open')}</td>
         <td data-label={t('groupConsolidation.interests.formation')}>{t(`groupConsolidation.interests.formationTypes.${i.formation_type}`)}</td>
+        <td data-label={t('groupConsolidation.interests.classification')}>{t(`groupAccounting.classifications.${i.classification}`)}</td>
         <td data-label={t('groupConsolidation.actions')}>{can && !i.effective_to && <EndDate from={i.effective_from} label={t('groupConsolidation.interests.end')} onEnd={(d) => void act(() => groupApi(`/api/groups/${g}/ownership-interests/${i.id}`, jsonInit('PATCH', { version: i.version, effective_to: d }), onUnauthorized))} />}</td></tr>)}
     </tbody></table></div>}
     <h4>{t('groupConsolidation.effective.heading')}</h4><p className="ga-small">{t('groupConsolidation.effective.note')}</p>
@@ -105,11 +108,11 @@ function EndDate({ from, label, onEnd }: { from: string; label: string; onEnd: (
 
 function InterestDialog({ detail, live, label, onClose, onSave }: { detail: Detail; live: Detail['companies']; label: (id: string) => string; onClose: () => void; onSave: (b: Record<string, unknown>) => Promise<void> }) {
   const { t } = useTranslation(); const err = useGroupError();
-  const [v, setV] = useState({ owner_group_company_id: '', investee_group_company_id: '', economic_percentage: '', voting_percentage: '', effective_from: '', effective_to: '', formation_type: 'internally_formed', control_assessment_id: '', evidence_reference: '' });
+  const [v, setV] = useState({ owner_group_company_id: '', investee_group_company_id: '', economic_percentage: '', voting_percentage: '', effective_from: '', effective_to: '', formation_type: 'internally_formed', classification: 'subsidiary', control_assessment_id: '', evidence_reference: '' });
   const [m, setM] = useState<string | null>(null); const [fe, setFe] = useState<FieldErrors>({});
   const set = (k: string, x: string) => setV((p) => ({ ...p, [k]: x }));
   const req = (k: string) => t('groupConsolidation.required', { field: k });
-  const approved = detail.assessments.filter((a) => a.status === 'approved' && a.group_company_id === v.investee_group_company_id);
+  const approved = detail.assessments.filter((a) => a.status === 'approved' && a.group_company_id === v.investee_group_company_id && a.conclusion === CONCLUSION_OF[v.classification]);
   const validate = (): FieldErrors => {
     const e: FieldErrors = {};
     if (!v.owner_group_company_id) e['owner'] = req(t('groupConsolidation.interests.owner'));
@@ -119,6 +122,7 @@ function InterestDialog({ detail, live, label, onClose, onSave }: { detail: Deta
     if (!PCT.test(v.voting_percentage)) e['voting'] = t('groupConsolidation.pctInvalid');
     if (!v.effective_from) e['from'] = req(t('groupConsolidation.from'));
     if (v.effective_from && v.effective_to && v.effective_to < v.effective_from) e['to'] = t('groupConsolidation.rangeOrder');
+    if (v.classification !== 'excluded' && !v.control_assessment_id) e['assessment'] = t('groupConsolidation.interests.assessmentRequired');
     if (!v.evidence_reference.trim()) e['evidence'] = req(t('groupConsolidation.evidence'));
     return e;
   };
@@ -137,7 +141,8 @@ function InterestDialog({ detail, live, label, onClose, onSave }: { detail: Deta
     <Field label={t('groupConsolidation.from')} error={fe['from']}>{(c) => <input {...c} type="date" value={v.effective_from} onChange={(e) => set('effective_from', e.target.value)} />}</Field>
     <Field label={t('groupConsolidation.to')} error={fe['to']}>{(c) => <input {...c} type="date" min={v.effective_from || undefined} value={v.effective_to} onChange={(e) => set('effective_to', e.target.value)} />}</Field>
     <Field label={t('groupConsolidation.interests.formation')} hint={UNSUPPORTED_FORMATIONS.includes(v.formation_type) ? t('groupConsolidation.interests.unsupportedHint') : undefined}>{(c) => <select {...c} value={v.formation_type} onChange={(e) => set('formation_type', e.target.value)}>{FORMATIONS.map((k) => <option key={k} value={k}>{t(`groupConsolidation.interests.formationTypes.${k}`)}</option>)}</select>}</Field>
-    <Field label={t('groupConsolidation.interests.assessment')}>{(c) => <select {...c} value={v.control_assessment_id} onChange={(e) => set('control_assessment_id', e.target.value)}><option value="">—</option>{approved.map((a) => <option key={a.id} value={a.id}>{`${t(`groupAccounting.conclusions.${a.conclusion}`)} · ${a.effective_from}`}</option>)}</select>}</Field>
+    <Field label={t('groupConsolidation.interests.classification')} hint={t('groupConsolidation.interests.classificationHint')}>{(c) => <select {...c} value={v.classification} onChange={(e) => setV((p) => ({ ...p, classification: e.target.value, control_assessment_id: '' }))}>{CLASSIFICATIONS.map((k) => <option key={k} value={k}>{t(`groupAccounting.classifications.${k}`)}</option>)}</select>}</Field>
+    <Field label={t('groupConsolidation.interests.assessment')} error={fe['assessment']} hint={t('groupConsolidation.interests.assessmentHint')}>{(c) => <select {...c} value={v.control_assessment_id} onChange={(e) => set('control_assessment_id', e.target.value)}><option value="">—</option>{approved.map((a) => <option key={a.id} value={a.id}>{`${t(`groupAccounting.conclusions.${a.conclusion}`)} · ${a.effective_from}`}</option>)}</select>}</Field>
     <Field label={t('groupConsolidation.evidence')} error={fe['evidence']}>{(c) => <input {...c} value={v.evidence_reference} maxLength={500} onChange={(e) => set('evidence_reference', e.target.value)} />}</Field>
     <div className="pt-actions"><button type="button" onClick={onClose}>{t('groupConsolidation.cancel')}</button><button type="submit" className="pt-primary">{t('groupConsolidation.save')}</button></div></form></Dialog>;
 }

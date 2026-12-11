@@ -21,6 +21,7 @@ CREATE TABLE group_ownership_interests (
   effective_from           DATE          NOT NULL,
   effective_to             DATE,
   formation_type           TEXT          NOT NULL CHECK (formation_type IN ('business_acquisition','internally_formed','common_control','investment_entity_exception')),
+  classification           TEXT          NOT NULL CHECK (classification IN ('subsidiary','associate','joint_arrangement','excluded')),
   control_assessment_id    UUID,
   evidence_reference       TEXT          NOT NULL CHECK (char_length(btrim(evidence_reference)) BETWEEN 1 AND 500),
   created_by               UUID          NOT NULL REFERENCES users(id),
@@ -42,10 +43,10 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('group:' || NEW.group_id::text, 0));
   IF TG_OP = 'UPDATE' THEN
     -- A record is corrected by end-dating and adding a new one: only effective_to (and the bookkeeping columns) may change.
-    IF (NEW.group_id, NEW.owner_group_company_id, NEW.investee_group_company_id, NEW.economic_percentage, NEW.voting_percentage, NEW.effective_from, NEW.formation_type,
+    IF (NEW.group_id, NEW.owner_group_company_id, NEW.investee_group_company_id, NEW.economic_percentage, NEW.voting_percentage, NEW.effective_from, NEW.formation_type, NEW.classification,
         NEW.control_assessment_id, NEW.evidence_reference, NEW.created_by)
        IS DISTINCT FROM
-       (OLD.group_id, OLD.owner_group_company_id, OLD.investee_group_company_id, OLD.economic_percentage, OLD.voting_percentage, OLD.effective_from, OLD.formation_type,
+       (OLD.group_id, OLD.owner_group_company_id, OLD.investee_group_company_id, OLD.economic_percentage, OLD.voting_percentage, OLD.effective_from, OLD.formation_type, OLD.classification,
         OLD.control_assessment_id, OLD.evidence_reference, OLD.created_by) THEN
       RAISE EXCEPTION 'GROUP_IMMUTABLE' USING ERRCODE = '55000'; END IF;
   END IF;
@@ -55,10 +56,18 @@ BEGIN
     RAISE EXCEPTION 'GROUP_PARENT_NOT_INVESTEE' USING ERRCODE = '23514'; END IF;
   IF EXISTS (SELECT 1 FROM group_companies WHERE id = NEW.owner_group_company_id AND NOT is_active) THEN
     RAISE EXCEPTION 'GROUP_RULE_VIOLATION' USING ERRCODE = '23514'; END IF;
+  -- Control is a documented, approved judgement about the INVESTEE, never inferred from percentages. A holding classified as subsidiary / associate / joint arrangement
+  -- needs an approved assessment of the same investee, with the matching conclusion, covering the WHOLE validity of the holding (checked on insert and on every date change).
+  IF NEW.classification <> 'excluded' AND NEW.control_assessment_id IS NULL THEN
+    RAISE EXCEPTION 'GROUP_ASSESSMENT_REQUIRED' USING ERRCODE = '23514'; END IF;
   IF NEW.control_assessment_id IS NOT NULL THEN
     SELECT * INTO a FROM group_control_assessments WHERE id = NEW.control_assessment_id AND group_id = NEW.group_id;
     IF a.id IS NULL OR a.status <> 'approved' OR a.group_company_id <> NEW.investee_group_company_id THEN
       RAISE EXCEPTION 'GROUP_ASSESSMENT_REQUIRED' USING ERRCODE = '23514'; END IF;
+    IF a.conclusion <> (CASE NEW.classification WHEN 'subsidiary' THEN 'control' WHEN 'associate' THEN 'significant_influence' WHEN 'joint_arrangement' THEN 'joint_control' ELSE 'none' END) THEN
+      RAISE EXCEPTION 'GROUP_ASSESSMENT_CONCLUSION_MISMATCH' USING ERRCODE = '23514'; END IF;
+    IF a.effective_from > NEW.effective_from OR (a.effective_to IS NOT NULL AND (NEW.effective_to IS NULL OR a.effective_to < NEW.effective_to)) THEN
+      RAISE EXCEPTION 'GROUP_ASSESSMENT_PERIOD_MISMATCH' USING ERRCODE = '23514'; END IF;
   END IF;
   -- The same owner cannot hold the same investee twice at once (change a holding by end-dating and adding a new record).
   IF EXISTS (SELECT 1 FROM group_ownership_interests o WHERE o.group_id = NEW.group_id AND o.id <> NEW.id
@@ -95,7 +104,7 @@ BEGIN RAISE EXCEPTION 'GROUP_IMMUTABLE' USING ERRCODE = '55000'; END $$;
 CREATE TRIGGER group_ownership_interest_no_delete BEFORE DELETE ON group_ownership_interests FOR EACH ROW EXECUTE FUNCTION group_ownership_interest_no_delete();
 
 -- ---------------------------------------------------------------- one source of truth per group
--- New legacy records are refused once a group uses interests (the legacy table and its own guard stay exactly as in 142).
+-- New legacy records (and any change to a legacy record, including moving it to another group) are refused once a group uses interests (the legacy table and its own guard stay exactly as in 142).
 CREATE FUNCTION group_investments_source_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE src TEXT;
 BEGIN
@@ -104,7 +113,19 @@ BEGIN
   IF src IS DISTINCT FROM 'legacy' THEN RAISE EXCEPTION 'GROUP_OWNERSHIP_SOURCE_CONFLICT' USING ERRCODE = '23514'; END IF;
   RETURN NEW;
 END $$;
-CREATE TRIGGER group_investments_source_guard BEFORE INSERT ON group_investments FOR EACH ROW EXECUTE FUNCTION group_investments_source_guard();
+CREATE TRIGGER group_investments_source_guard BEFORE INSERT OR UPDATE ON group_investments FOR EACH ROW EXECUTE FUNCTION group_investments_source_guard();
+
+-- An assessment that an ownership interest relies on can never be revoked (the legacy 142 guard keeps covering group_investments; it is not altered).
+CREATE FUNCTION group_assessment_interest_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.status = 'revoked' AND OLD.status IS DISTINCT FROM 'revoked' THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('group:' || NEW.group_id::text, 0));
+    IF EXISTS (SELECT 1 FROM group_ownership_interests WHERE control_assessment_id = OLD.id) THEN
+      RAISE EXCEPTION 'GROUP_ASSESSMENT_IN_USE' USING ERRCODE = '23503'; END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER group_assessment_interest_guard BEFORE UPDATE ON group_control_assessments FOR EACH ROW EXECUTE FUNCTION group_assessment_interest_guard();
 
 -- Switching the source needs the other table to be empty for the group, checked under the same lock the writers take.
 CREATE FUNCTION group_ownership_source_switch_guard() RETURNS trigger LANGUAGE plpgsql AS $$

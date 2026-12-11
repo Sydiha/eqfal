@@ -7,7 +7,7 @@ export const FORMATION_TYPES = ['business_acquisition', 'internally_formed', 'co
 export const EQUITY_COMPONENTS = ['share_capital', 'share_premium', 'statutory_reserve', 'other_reserves', 'retained_earnings', 'other_equity'] as const;
 type Runner = Pick<Pool | PoolClient, 'query'>;
 
-const INTEREST_COLS = 'id, owner_group_company_id, investee_group_company_id, economic_percentage::text, voting_percentage::text, effective_from::text, effective_to::text, formation_type, control_assessment_id, evidence_reference, version';
+const INTEREST_COLS = 'id, owner_group_company_id, investee_group_company_id, economic_percentage::text, voting_percentage::text, effective_from::text, effective_to::text, formation_type, classification, control_assessment_id, evidence_reference, version';
 const POLICY_COLS = 'id, framework, version_no, effective_from::text, effective_to::text, policy, content_hash, status, accountant_reference, approved_at, withdraw_reason, version';
 const ACQ_COLS = 'id, investee_group_company_id, acquisition_date::text, consideration_transferred::text, acquired_equity_book_value::text, evidence_reference, notes, status, approved_at, withdraw_reason, version';
 
@@ -61,14 +61,14 @@ export class GroupConsolidationService {
   }
 
   // ------------------------------------------------------------------ ownership interests
-  async createInterest(user: string, groupId: string, i: { owner: string; investee: string; economic: string; voting: string; from: string; to: string | null; formation: string; assessmentId: string | null; evidence: string }) {
+  async createInterest(user: string, groupId: string, i: { owner: string; investee: string; economic: string; voting: string; from: string; to: string | null; formation: string; classification: string; assessmentId: string | null; evidence: string }) {
     return tx(this.db, async (c) => {
       await this.access.requireGroup(user, groupId, 'group.ownership.manage', c);
       await this.requireCompanyAccess(user, groupId, [i.owner, i.investee], c);
       const row = (await c.query(
-        `INSERT INTO group_ownership_interests(group_id,owner_group_company_id,investee_group_company_id,economic_percentage,voting_percentage,effective_from,effective_to,formation_type,control_assessment_id,evidence_reference,created_by)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING ${INTEREST_COLS}`,
-        [groupId, i.owner, i.investee, i.economic, i.voting, i.from, i.to, i.formation, i.assessmentId, i.evidence, user])).rows[0];
+        `INSERT INTO group_ownership_interests(group_id,owner_group_company_id,investee_group_company_id,economic_percentage,voting_percentage,effective_from,effective_to,formation_type,classification,control_assessment_id,evidence_reference,created_by)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING ${INTEREST_COLS}`,
+        [groupId, i.owner, i.investee, i.economic, i.voting, i.from, i.to, i.formation, i.classification, i.assessmentId, i.evidence, user])).rows[0];
       await this.access.audit(c, groupId, user, 'group.ownership_interest.created', 'group_ownership_interest', row.id, null, row);
       return row;
     });

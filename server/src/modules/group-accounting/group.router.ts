@@ -214,12 +214,14 @@ groupRouter.put('/groups/:gid/ownership-source', ...write, croute(async (q, s, c
   s.json(await c.setOwnershipSource(user(q), p(q, 'gid'), b['ownership_source']));
 }));
 groupRouter.post('/groups/:gid/ownership-interests', ...write, croute(async (q, s, c) => {
-  const b = body(q, ['owner_group_company_id', 'investee_group_company_id', 'economic_percentage', 'voting_percentage', 'effective_from', 'effective_to', 'formation_type', 'control_assessment_id', 'evidence_reference']);
+  const b = body(q, ['owner_group_company_id', 'investee_group_company_id', 'economic_percentage', 'voting_percentage', 'effective_from', 'effective_to', 'formation_type', 'classification', 'control_assessment_id', 'evidence_reference']);
+  const cls = String(b['classification']);
+  if (!['subsidiary', 'associate', 'joint_arrangement', 'excluded'].includes(cls)) throw bad('Unknown classification');
   const ft = String(b['formation_type']);
   if (!(FORMATION_TYPES as readonly string[]).includes(ft)) throw bad('Unknown formation type');
   const from = date(b['effective_from']), to = optDate(b['effective_to']); span(from, to);
   s.status(201).json(await c.createInterest(user(q), p(q, 'gid'), { owner: id(b['owner_group_company_id']), investee: id(b['investee_group_company_id']), economic: pct6(b['economic_percentage']), voting: pct6(b['voting_percentage']),
-    from, to, formation: ft, assessmentId: optId(b['control_assessment_id']), evidence: str(b['evidence_reference'], 1, 500) }));
+    from, to, formation: ft, classification: cls, assessmentId: optId(b['control_assessment_id']), evidence: str(b['evidence_reference'], 1, 500) }));
 }));
 groupRouter.patch('/groups/:gid/ownership-interests/:iid', ...write, croute(async (q, s, c) => { const b = body(q, ['version', 'effective_to']); s.json(await c.endInterest(user(q), p(q, 'gid'), p(q, 'iid'), ver(b['version']), date(b['effective_to']))); }));
 groupRouter.get('/groups/:gid/ownership-interests/effective', ...read, croute(async (q, s, c) => { s.json(await c.effective(user(q), p(q, 'gid'), date(q.query['as_of']))); }));

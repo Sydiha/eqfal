@@ -16,7 +16,7 @@ const detail = (caps: string[]) => ({
 });
 const overview = {
   ownership_source: 'interests', my_capabilities: ALL,
-  interests: [{ id: 'i1', owner_group_company_id: 'gc1', investee_group_company_id: 'gc2', economic_percentage: '60.000000', voting_percentage: '55.000000', effective_from: '2026-01-01', effective_to: null, formation_type: 'internally_formed', evidence_reference: 'reg', version: 1 }],
+  interests: [{ id: 'i1', owner_group_company_id: 'gc1', investee_group_company_id: 'gc2', economic_percentage: '60.000000', voting_percentage: '55.000000', effective_from: '2026-01-01', effective_to: null, formation_type: 'internally_formed', classification: 'subsidiary', evidence_reference: 'reg', version: 1 }],
   policies: [{ id: 'p1', framework: 'IFRS', version_no: 1, effective_from: '2026-01-01', effective_to: null, policy: {}, content_hash: 'abcdef0123456789', status: 'draft', accountant_reference: null, version: 1 }],
   acquisitions: [], equity_components: [],
 };
