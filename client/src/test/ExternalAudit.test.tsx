@@ -58,13 +58,24 @@ const mount = () => render(<I18nextProvider i18n={i18n}><ExternalAudit capabilit
 const openPackage = async () => { fireEvent.click(await screen.findByRole('button', { name: i18n.t('externalAudit.view') })); await screen.findByText(i18n.t('externalAudit.limitationsTitle')); };
 
 describe('external audit package export and consistency (client)', () => {
+  it('shows a safe, actionable Arabic and English reason for unavailable statements (never a raw code)', async () => {
+    const pkg = mkPkg(); pkg.sections.push({ key: 'cash_flow', source: 's', status: 'unavailable', completeness: 'unknown', detail_level: 'full', data: null, reason_code: 'CASH_FLOW_CLASSIFICATION_BLOCKED' } as any, { key: 'changes_in_equity', source: 's', status: 'unavailable', completeness: 'unknown', detail_level: 'full', data: null, reason_code: 'ERROR' } as any);
+    for (const lang of ['en', 'ar']) {
+      await i18n.changeLanguage(lang); stubApi(pkg); const { unmount } = mount(); await openPackage();
+      expect((await screen.findAllByText(i18n.t('externalAudit.reasons.CASH_FLOW_CLASSIFICATION_BLOCKED'))).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(i18n.t('externalAudit.reasons.SECTION_UNAVAILABLE')).length).toBeGreaterThan(0); // unknown code falls back to the generic safe text
+      expect(screen.queryByText('CASH_FLOW_CLASSIFICATION_BLOCKED')).toBeNull(); expect(screen.queryByText('ERROR')).toBeNull();
+      unmount();
+    }
+    expect(i18n.t('externalAudit.reasons.CASH_FLOW_CLASSIFICATION_BLOCKED', { lng: 'ar' })).toMatch(/[\u0600-\u06FF]/);
+  });
   it('exports the detailed trial balance, statements and general ledger and lists unavailable reports instead of dropping them', async () => {
     await i18n.changeLanguage('en'); exported.length = 0; stubApi(mkPkg()); mount(); await openPackage();
     fireEvent.click(await screen.findByRole('button', { name: 'Export CSV' }));
     const text = JSON.stringify(exported[0].rows);
     expect(text).toContain('1000 — Bank'); expect(text).toContain('Posted sale'); // ledger line
     expect(text).toContain(i18n.t('accounting.tabs.financialPosition')); expect(text).toContain('current_asset'.length ? i18n.t('accounting.statements.categories.current_asset') : '');
-    expect(text).toContain('FINANCIAL_STATEMENT_UNMAPPED'); // the unavailable P&L is named, not omitted
+    expect(text).toContain(i18n.t('externalAudit.reasons.SECTION_UNAVAILABLE')); // the unavailable P&L is named with a safe message, not omitted; raw codes never reach the reader
     expect(text).toContain(i18n.t('externalAudit.sectionsTitle'));
   });
   it('loads every remaining ledger page before the export is enabled and never calls a partial package complete', async () => {

@@ -105,6 +105,7 @@ function AuditorWorkspace({ onUnauthorized }: { onUnauthorized: () => void }) {
     return () => { document.removeEventListener('visibilitychange', recheck); window.removeEventListener('focus', recheck); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [yearId, onUnauthorized]);
+  const reasonText = (code: string) => t(`externalAudit.reasons.${code}`, { defaultValue: t('externalAudit.reasons.SECTION_UNAVAILABLE') });
   const sec = (k: string) => pkg?.sections.find((s) => s.key === k);
   const tb: any[] = sec('trial_balance')?.status === 'available' ? sec('trial_balance')!.data.accounts : [];
   const evidence = sec('supporting_documents'); const life = sec('package_lifecycle')?.data;
@@ -116,11 +117,11 @@ function AuditorWorkspace({ onUnauthorized }: { onUnauthorized: () => void }) {
     const accountName = (a: Parameters<typeof localizedAccountName>[0]) => localizedAccountName(a, lang);
     const textLang = ar ? 'ar' : 'en'; const blocks: AuditBlock[] = [];
     blocks.push({ title: t('externalAudit.sectionsTitle'), header: [t('externalAudit.section'), t('externalAudit.availability'), t('externalAudit.completeness'), t('externalAudit.detail'), t('externalAudit.source'), t('externalAudit.reason')],
-      rows: pkg.sections.map((x): ExportCell[] => [s(x.key), t(`externalAudit.${x.status}`), t(`externalAudit.${x.completeness}`), t(x.detail_level === 'full' ? 'externalAudit.detailFull' : 'externalAudit.detailSummary'), x.source, x.reason_code ?? '—']) });
+      rows: pkg.sections.map((x): ExportCell[] => [s(x.key), t(`externalAudit.${x.status}`), t(`externalAudit.${x.completeness}`), t(x.detail_level === 'full' ? 'externalAudit.detailFull' : 'externalAudit.detailSummary'), x.source, x.reason_code ? reasonText(x.reason_code) : '—']) });
     blocks.push({ title: t('externalAudit.reconTitle'), header: [t('externalAudit.section'), t('externalAudit.availability'), t('externalAudit.expected'), t('externalAudit.actual')],
       rows: pkg.reconciliation.checks.map((c): ExportCell[] => [t(`externalAudit.checks.${c.key}`, { defaultValue: c.key }), c.ok === null ? t('externalAudit.reconNa') : c.ok ? t('externalAudit.reconOk') : t('externalAudit.reconFail'), c.expected === null ? null : { num: c.expected }, c.actual === null ? null : { num: c.actual }]) });
     // Detailed reports come from the existing builders; an unavailable report is listed with its reason, never dropped.
-    const missing = (key: string) => blocks.push({ title: s(key), header: [t('externalAudit.availability'), t('externalAudit.reason')], rows: [[t('externalAudit.unavailable'), sec(key)?.reason_code ?? '—']] });
+    const missing = (key: string) => blocks.push({ title: s(key), header: [t('externalAudit.availability'), t('externalAudit.reason')], rows: [[t('externalAudit.unavailable'), sec(key)?.reason_code ? reasonText(sec(key)!.reason_code!) : '—']] });
     const trial = sec('trial_balance');
     if (trial?.status === 'available') blocks.push({ embedded: trialBalanceExport({ ...base, t, accountName, sum: sumDecimals, rows: trial.data.accounts, yearName: fy.name }) }); else missing('trial_balance');
     const kinds: Array<[StatementKind, string, string?]> = [['financialPosition', 'statement_of_financial_position', trial ? undefined : undefined], ['profitOrLoss', 'profit_or_loss'], ['changesInEquity', 'changes_in_equity'], ['cashFlow', 'cash_flow']];
@@ -178,7 +179,7 @@ function AuditorWorkspace({ onUnauthorized }: { onUnauthorized: () => void }) {
           <td data-label={t('externalAudit.availability')}><StatusBadge status={x.status === 'available' ? 'approved' : 'rejected'}>{t(`externalAudit.${x.status}`)}</StatusBadge></td>
           <td data-label={t('externalAudit.completeness')}><StatusBadge status={x.completeness === 'complete' ? 'approved' : 'incomplete'}>{t(`externalAudit.${x.completeness}`)}</StatusBadge></td>
           <td data-label={t('externalAudit.detail')}>{t(x.detail_level === 'full' ? 'externalAudit.detailFull' : 'externalAudit.detailSummary')}</td>
-          <td data-label={t('externalAudit.reason')}><bdi dir="ltr">{x.reason_code ?? '—'}</bdi></td></tr>)}</tbody></table></div>
+          <td data-label={t('externalAudit.reason')}>{x.reason_code ? reasonText(x.reason_code) : '—'}</td></tr>)}</tbody></table></div>
 
       <h3>{t('externalAudit.reconTitle')}</h3>
       {pkg.reconciliation.checks.length === 0 ? <WorkspaceState>{t('externalAudit.reconNone')}</WorkspaceState> :
@@ -194,7 +195,7 @@ function AuditorWorkspace({ onUnauthorized }: { onUnauthorized: () => void }) {
         {sec('general_ledger')?.status === 'available' && <p className="muted">{t('externalAudit.glNote')}: {sec('general_ledger')!.data.accounts_included}{sec('general_ledger')!.data.truncated ? ` — ${t('externalAudit.glTruncated')}` : ''}</p>}</>}
 
       <h3>{t('externalAudit.evidenceTitle')}</h3>
-      {evidence?.status !== 'available' ? <WorkspaceState tone="error">{t('externalAudit.unavailable')}: {evidence?.reason_code ?? '—'}</WorkspaceState> : <>
+      {evidence?.status !== 'available' ? <WorkspaceState tone="error">{t('externalAudit.unavailable')}: {evidence?.reason_code ? reasonText(evidence.reason_code) : '—'}</WorkspaceState> : <>
         {evidence.data.truncated && <div className="warning-alert" role="alert">{t('externalAudit.evidenceTruncated')}</div>}
         {evidence.data.documents.length === 0 ? <WorkspaceState>{t('externalAudit.noEvidence')}</WorkspaceState> :
           <div className="table-wrap"><table className="ea-table"><thead><tr><th>{t('externalAudit.file')}</th><th>{t('externalAudit.docDate')}</th><th>{t('externalAudit.docStatus')}</th><th>{t('externalAudit.actions')}</th></tr></thead>

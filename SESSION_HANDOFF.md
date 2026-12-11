@@ -33,3 +33,7 @@ Owner reviews the PR; no merge by Claude.
 ## External auditor access (2026-12-10)
 - PR open from main ef2e048 (branch claude/project-thread-93fdu0); awaiting Owner review; no merge/deploy. Migration 144 must be applied before use (additive).
 - Next: Owner UAT AR/EN of the auditor workspace and grant screen; decide whether section details beyond status summaries are needed.
+
+## External auditor UAT remediation (2026-12-11)
+- Package sections changes_in_equity/cash_flow failed ("ERROR"): statement services call `db.connect()` but the package passes its single snapshot client. Fixed in external-audit-package.ts via savepoint-based `asSnapshotPool`; reason codes now stable/safe, AR/EN messages in client. No migration, no change to financial-statements.ts.
+- Next: Owner reviews PR; no merge by Claude.
