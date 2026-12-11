@@ -3,6 +3,7 @@ import { advanceInstallmentsAr } from './advanceInstallments';
 import { relatedPartiesAr } from './relatedParties';
 import { externalAuditAr } from './externalAudit';
 import { groupAccountingAr } from './groupAccounting';
+import { groupConsolidationAr } from './groupConsolidation';
 import { correctionsAr } from './corrections';
 import { bonusReversalAr } from './bonusReversal';
 const ar = {
@@ -672,6 +673,7 @@ const ar = {
   ...relatedPartiesAr,
   ...externalAuditAr,
   ...groupAccountingAr,
+  ...groupConsolidationAr,
   ...correctionsAr,
   ...bonusReversalAr,
   ...wave01Ar,

@@ -8,7 +8,9 @@ import { GroupEliminationService, ELIMINATION_COVERAGE } from './group-eliminati
 import { CompanyStatements, SourceDriftError, captureCompanyStatements, statementInputFingerprint } from './group-statements';
 
 type Runner = Pick<Pool | PoolClient, 'query'>;
-export type Blocker = { code: string; company_id?: string; company_name?: string; account_code?: string; detail?: string };
+export type Blocker = { code: string; company_id?: string; company_name?: string; account_code?: string; detail?: string; ownership_percentage?: string; missing?: string[] };
+/** A subsidiary held at exactly 100% needs no non-controlling interest; anything else cannot be consolidated yet (Batch 2). */
+const FULL_OWNERSHIP = /^100(?:\.0+)?$/;
 const ADJ_CATEGORIES = ['intercompany_balance', 'intercompany_revenue_expense', 'intercompany_dividend', 'intercompany_loan', 'unrealized_profit', 'reclassification', 'other'];
 export const ADJUSTMENT_CATEGORIES = ADJ_CATEGORIES;
 
@@ -35,6 +37,13 @@ export class GroupRunService {
     const byId = new Map(gcs.map((g) => [g.id, g]));
     const parent = gcs.find((g) => g.is_parent);
     if (!parent) blockers.push({ code: 'NO_PARENT_COMPANY' });
+    // One ownership source of truth per group. The interests model (partial / indirect / multi-holder ownership) has no run engine yet: fail closed, on every path that calls compute().
+    const source = (await r.query<{ ownership_source: string }>('SELECT ownership_source FROM investment_groups WHERE id=$1', [groupId])).rows[0]?.ownership_source ?? 'legacy';
+    if (source !== 'legacy') {
+      return { blockers: [{ code: 'OWNERSHIP_INTERESTS_RUN_NOT_SUPPORTED', detail: 'consolidation_engine_pending' }], perimeter: {}, companies: [], accounts: [], balances: [], source_fingerprint: '', config_fingerprint: '' };
+    }
+    const hasPolicy = (await r.query("SELECT 1 FROM group_accounting_policy_versions WHERE group_id=$1 AND status='approved' AND effective_from <= $2::date AND (effective_to IS NULL OR effective_to >= $2::date) LIMIT 1", [groupId, end])).rows.length > 0;
+    const acquired = new Set((await r.query<{ id: string }>("SELECT investee_group_company_id id FROM group_acquisition_records WHERE group_id=$1 AND status='approved'", [groupId])).rows.map((x) => x.id));
     const invs = (await r.query<{ id: string; investor: string; investee: string; classification: string; pct: string; from: string; to: string | null; a_id: string | null; reason: string | null }>(
       `SELECT id, investor_group_company_id investor, investee_group_company_id investee, classification, ownership_percentage::text pct, effective_from::text "from", effective_to::text "to", control_assessment_id a_id, exclusion_reason reason
          FROM group_investments WHERE group_id=$1 ORDER BY effective_from, id`, [groupId])).rows;
@@ -58,6 +67,11 @@ export class GroupRunService {
       if (!cur) { blockers.push({ code: 'UNCLASSIFIED_ENTITY', ...co }); continue; }
       if (overlapping.length > 1 || cur.from > start || (cur.to !== null && cur.to < end)) blockers.push({ code: 'MID_PERIOD_STRUCTURE_CHANGE', ...co, detail: 'acquisition_or_disposal_accounting_not_supported' });
       if (cur.classification === 'subsidiary' && !roleOf.has(g.id)) blockers.push({ code: 'SUBSIDIARY_CHAIN_BROKEN', ...co });
+      if (cur.classification === 'subsidiary' && !FULL_OWNERSHIP.test(cur.pct)) {
+        // Aggregating a part-owned subsidiary at 100% would overstate the group's share. Not a standalone fix: it stays blocked until the consolidation engine (NCI, acquisition accounting) exists.
+        blockers.push({ code: 'SUBSIDIARY_PARTIAL_OWNERSHIP_UNSUPPORTED', ...co, ownership_percentage: cur.pct,
+          missing: [...(hasPolicy ? [] : ['approved_accounting_policy']), ...(acquired.has(g.id) ? [] : ['approved_acquisition_record']), 'nci_consolidation_engine'] });
+      }
       if (cur.classification !== 'subsidiary') notAggregated.push({ ...co, classification: cur.classification, ownership_percentage: cur.pct, exclusion_reason: cur.reason, control_assessment: cur.a_id ? assessments.get(cur.a_id) ?? null : null });
       if (cur.classification !== 'excluded' && cur.a_id && !assessments.has(cur.a_id)) blockers.push({ code: 'ASSESSMENT_NOT_APPROVED', ...co });
     }

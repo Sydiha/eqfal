@@ -37,3 +37,7 @@ Owner reviews the PR; no merge by Claude.
 ## External auditor UAT remediation (2026-12-11)
 - Package sections changes_in_equity/cash_flow failed ("ERROR"): statement services call `db.connect()` but the package passes its single snapshot client. Fixed in external-audit-package.ts via savepoint-based `asSnapshotPool`; reason codes now stable/safe, AR/EN messages in client. No migration, no change to financial-statements.ts.
 - Next: Owner reviews PR; no merge by Claude.
+
+## Group consolidation Batch 1 (2026-12-11)
+- PR on `claude/project-thread-r72umq` from main 211ca4d: migration 145 (ownership interests, policy versions, acquisition records, equity components), exact ownership math, readiness blockers, "Consolidation setup" tab. No consolidation figures yet.
+- Next: Owner approval, then Batch 2 (NCI, investment elimination, goodwill, intercompany P&L/unrealized profit); accountant must confirm the policy matrix in `group-policy-rules.ts` first.

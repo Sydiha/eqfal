@@ -8,7 +8,7 @@ import { GroupRunExtras } from './GroupRunExtras';
 import { useOptionalDateContext } from '../context/DateContext';
 import { Field, FieldErrors, focusFirstInvalid, hasErrors, isRangeError } from './GroupFields';
 
-type Blocker = { code: string; company_name?: string; account_code?: string; detail?: string };
+type Blocker = { code: string; company_name?: string; account_code?: string; detail?: string; ownership_percentage?: string; missing?: string[] };
 type RunRow = { id: string; period_start: string; period_end: string; run_no: number; status: string; version: number; source_fingerprint: string; draft_adjustments: number };
 type Col = { by_company: Record<string, string>; aggregated: string; adjustments: string; adjusted: string };
 type Line = Col & { group_account_id: string; code: string; name_en: string; name_ar: string; statement_category: string };
@@ -66,7 +66,7 @@ export function GroupRuns({ detail, has, onUnauthorized }: { detail: Detail; has
       <button type="button" onClick={(e) => void check(e.currentTarget.closest('.ga-row'))}>{t('groupAccounting.checkReadiness')}</button>
       {has('group.run.create') && <button type="button" className="pt-primary" onClick={(e) => void capture(e.currentTarget.closest('.ga-row'))}>{t('groupAccounting.capture')}</button>}</div></div>
     {ready === true && <WorkspaceState>{t('groupAccounting.ready')}</WorkspaceState>}
-    {blockers && blockers.length > 0 && <div role="alert" className="ga-section ga-blocked"><p><strong>{t('groupAccounting.blocked')}</strong></p><ul className="ga-blockers">{blockers.map((b, i) => <li key={i}>{b.company_name ? `${b.company_name}: ` : ''}{b.account_code ? <bdi dir="ltr">{b.account_code} </bdi> : null}{t(`groupAccounting.blockers.${b.code}`, { defaultValue: b.code })}</li>)}</ul></div>}
+    {blockers && blockers.length > 0 && <div role="alert" className="ga-section ga-blocked"><p><strong>{t('groupAccounting.blocked')}</strong></p><ul className="ga-blockers">{blockers.map((b, i) => <li key={i}>{b.company_name ? `${b.company_name}: ` : ''}{b.account_code ? <bdi dir="ltr">{b.account_code} </bdi> : null}{t(`groupAccounting.blockers.${b.code}`, { defaultValue: b.code })}{b.ownership_percentage ? <> (<bdi dir="ltr">{b.ownership_percentage}%</bdi>)</> : null}{b.missing && b.missing.length > 0 ? ` — ${b.missing.map((x) => t(`groupConsolidation.missing.${x}`, { defaultValue: x })).join(' · ')}` : ''}</li>)}</ul></div>}
     {runs.length === 0 ? <WorkspaceState>{t('groupAccounting.noRuns')}</WorkspaceState> : <div className="ptx-table-wrap"><table className="ptx-table ga-stack"><thead><tr><th>{t('groupAccounting.period')}</th><th>{t('groupAccounting.runNo')}</th><th>{t('groupAccounting.status')}</th><th>{t('groupAccounting.fingerprint')}</th><th>{t('groupAccounting.actions')}</th></tr></thead><tbody>
       {runs.map((r) => <tr key={r.id}><td data-label={t('groupAccounting.period')}><bdi dir="ltr">{r.period_start} → {r.period_end}</bdi></td><td data-label={t('groupAccounting.runNo')}>{r.run_no}</td>
         <td data-label={t('groupAccounting.status')}><StatusBadge status={r.status === 'approved' ? 'open' : r.status === 'draft' ? 'draft' : 'closed'}>{t(`groupAccounting.runStatus.${r.status}`)}</StatusBadge></td>

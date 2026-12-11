@@ -7,6 +7,7 @@ import { cents } from '../accounting/cutover-supplements';
 import { GroupService } from './group.service';
 import { GroupRunService } from './group-run.service';
 import { GroupStatementService } from './group-statement.service';
+import { EQUITY_COMPONENTS, FORMATION_TYPES, GroupConsolidationService } from './group-consolidation.service';
 import { RestatementError, RestatementService } from '../restatements/restatement.service';
 
 /** Group routes are NOT company-scoped: authorization is explicit group membership plus per-company access checks inside the services. */
@@ -192,3 +193,57 @@ for (const action of ['approve', 'reject', 'cancel'] as const) {
     s.json(await rs.decideGroup(user(q), p(q, 'gid'), p(q, 'rid'), p(q, 'xid'), ver(b['version']), action, action === 'approve' ? optStr(b['reason'], 1000) : str(b['reason'], 1, 1000)));
   }));
 }
+
+// ---------------------------------------------------------------- consolidation foundation (migration 145): ownership source, interests, policy versions, acquisition evidence, equity components
+const PCT6 = /^(?:100(?:\.0{1,6})?|\d{1,2}(?:\.\d{1,6})?)$/;
+const SIGNED_MONEY = /^-?(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/;
+const pct6 = (v: unknown) => { if (typeof v !== 'string' || !PCT6.test(v)) throw bad('Percentage must be a decimal string with at most 6 decimals'); return v; };
+const signedAmt = (v: unknown) => { if (typeof v !== 'string' || !SIGNED_MONEY.test(v)) throw bad('Invalid amount'); const [w, f = ''] = v.split('.'); return `${w}.${f.padEnd(2, '0')}`; };
+const croute = (fn: (q: Request, s: Response, c: GroupConsolidationService) => Promise<void>): RequestHandler => (q: Request, s: Response, n: NextFunction) => {
+  if (!pool) { s.status(503).json({ error: 'Database unavailable', code: 'DB_UNAVAILABLE' }); return; }
+  fn(q, s, new GroupConsolidationService(pool)).catch((e) => {
+    const err = translateDbError(e);
+    if (err instanceof GroupError) { s.status(err.status).json({ error: err.message, code: err.code, details: err.details }); return; }
+    n(err);
+  });
+};
+groupRouter.get('/groups/:gid/consolidation', ...read, croute(async (q, s, c) => { s.json(await c.overview(user(q), p(q, 'gid'))); }));
+groupRouter.put('/groups/:gid/ownership-source', ...write, croute(async (q, s, c) => {
+  const b = body(q, ['ownership_source']);
+  if (b['ownership_source'] !== 'legacy' && b['ownership_source'] !== 'interests') throw bad();
+  s.json(await c.setOwnershipSource(user(q), p(q, 'gid'), b['ownership_source']));
+}));
+groupRouter.post('/groups/:gid/ownership-interests', ...write, croute(async (q, s, c) => {
+  const b = body(q, ['owner_group_company_id', 'investee_group_company_id', 'economic_percentage', 'voting_percentage', 'effective_from', 'effective_to', 'formation_type', 'control_assessment_id', 'evidence_reference']);
+  const ft = String(b['formation_type']);
+  if (!(FORMATION_TYPES as readonly string[]).includes(ft)) throw bad('Unknown formation type');
+  const from = date(b['effective_from']), to = optDate(b['effective_to']); span(from, to);
+  s.status(201).json(await c.createInterest(user(q), p(q, 'gid'), { owner: id(b['owner_group_company_id']), investee: id(b['investee_group_company_id']), economic: pct6(b['economic_percentage']), voting: pct6(b['voting_percentage']),
+    from, to, formation: ft, assessmentId: optId(b['control_assessment_id']), evidence: str(b['evidence_reference'], 1, 500) }));
+}));
+groupRouter.patch('/groups/:gid/ownership-interests/:iid', ...write, croute(async (q, s, c) => { const b = body(q, ['version', 'effective_to']); s.json(await c.endInterest(user(q), p(q, 'gid'), p(q, 'iid'), ver(b['version']), date(b['effective_to']))); }));
+groupRouter.get('/groups/:gid/ownership-interests/effective', ...read, croute(async (q, s, c) => { s.json(await c.effective(user(q), p(q, 'gid'), date(q.query['as_of']))); }));
+groupRouter.post('/groups/:gid/policies', ...write, croute(async (q, s, c) => {
+  const b = body(q, ['framework', 'effective_from', 'effective_to', 'policy']);
+  if (!plain(b['policy'])) throw bad('Policy must be an object');
+  const from = date(b['effective_from']), to = optDate(b['effective_to']); span(from, to);
+  s.status(201).json(await c.createPolicy(user(q), p(q, 'gid'), { framework: str(b['framework'], 1, 40), from, to, policy: b['policy'] }));
+}));
+groupRouter.post('/groups/:gid/policies/:pid/approve', ...write, croute(async (q, s, c) => { const b = body(q, ['version', 'accountant_reference']); s.json(await c.approvePolicy(user(q), p(q, 'gid'), p(q, 'pid'), ver(b['version']), str(b['accountant_reference'], 1, 500))); }));
+groupRouter.post('/groups/:gid/policies/:pid/end', ...write, croute(async (q, s, c) => { const b = body(q, ['version', 'effective_to']); s.json(await c.endPolicy(user(q), p(q, 'gid'), p(q, 'pid'), ver(b['version']), date(b['effective_to']))); }));
+groupRouter.post('/groups/:gid/policies/:pid/withdraw', ...write, croute(async (q, s, c) => { const b = body(q, ['version', 'reason']); s.json(await c.withdrawPolicy(user(q), p(q, 'gid'), p(q, 'pid'), ver(b['version']), str(b['reason'], 1, 1000))); }));
+groupRouter.post('/groups/:gid/acquisitions', ...write, croute(async (q, s, c) => {
+  const b = body(q, ['investee_group_company_id', 'acquisition_date', 'consideration_transferred', 'acquired_equity_book_value', 'evidence_reference', 'notes']);
+  const consideration = signedAmt(b['consideration_transferred']);
+  if (consideration.startsWith('-')) throw bad('Consideration cannot be negative');
+  s.status(201).json(await c.createAcquisition(user(q), p(q, 'gid'), { investee: id(b['investee_group_company_id']), date: date(b['acquisition_date']), consideration, equity: signedAmt(b['acquired_equity_book_value']),
+    evidence: str(b['evidence_reference'], 1, 500), notes: optStr(b['notes'], 2000) }));
+}));
+groupRouter.post('/groups/:gid/acquisitions/:aid/approve', ...write, croute(async (q, s, c) => { const b = body(q, ['version']); s.json(await c.approveAcquisition(user(q), p(q, 'gid'), p(q, 'aid'), ver(b['version']))); }));
+groupRouter.post('/groups/:gid/acquisitions/:aid/withdraw', ...write, croute(async (q, s, c) => { const b = body(q, ['version', 'reason']); s.json(await c.withdrawAcquisition(user(q), p(q, 'gid'), p(q, 'aid'), ver(b['version']), str(b['reason'], 1, 1000))); }));
+groupRouter.put('/groups/:gid/accounts/:aid/equity-component', ...write, croute(async (q, s, c) => {
+  const b = body(q, ['component']);
+  const comp = b['component'];
+  if (comp !== null && !(EQUITY_COMPONENTS as readonly string[]).includes(String(comp))) throw bad('Unknown equity component');
+  s.json(await c.setEquityComponent(user(q), p(q, 'gid'), p(q, 'aid'), comp === null ? null : String(comp)));
+}));

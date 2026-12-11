@@ -3,6 +3,7 @@ import { advanceInstallmentsEn } from './advanceInstallments';
 import { relatedPartiesEn } from './relatedParties';
 import { externalAuditEn } from './externalAudit';
 import { groupAccountingEn } from './groupAccounting';
+import { groupConsolidationEn } from './groupConsolidation';
 import { correctionsEn } from './corrections';
 import { bonusReversalEn } from './bonusReversal';
 const en = {
@@ -668,6 +669,7 @@ const en = {
   ...relatedPartiesEn,
   ...externalAuditEn,
   ...groupAccountingEn,
+  ...groupConsolidationEn,
   ...correctionsEn,
   ...bonusReversalEn,
   ...wave01En,

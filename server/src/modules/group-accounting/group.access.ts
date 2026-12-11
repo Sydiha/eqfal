@@ -114,6 +114,8 @@ export function translateDbError(e: unknown): unknown {
   const hit = err.code ? DB_MESSAGES[err.code] : undefined;
   if (!hit) return e;
   const m = err.message ?? '';
+  // Consolidation-foundation triggers (migration 145) raise their stable code as the message.
+  if (/^GROUP_[A-Z_]+$/.test(m)) return new GroupError(hit[0], m, hit[2]);
   const code = err.constraint === 'group_investments_basis_check' ? 'GROUP_ASSESSMENT_REQUIRED' : /circular/.test(m) ? 'GROUP_CIRCULAR_OWNERSHIP' : /overlapping ownership/.test(m) ? 'GROUP_OWNERSHIP_OVERLAP' : /overlapping approved/.test(m) ? 'GROUP_ASSESSMENT_OVERLAP'
     : /assessment/.test(m) ? 'GROUP_ASSESSMENT_REQUIRED' : /parent company cannot be an investee/.test(m) ? 'GROUP_PARENT_NOT_INVESTEE' : /statement category differ|no statement classification/.test(m) ? 'GROUP_MAPPING_TYPE_MISMATCH'
     : /balanced/.test(m) ? 'GROUP_ADJUSTMENT_UNBALANCED' : hit[1];

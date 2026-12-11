@@ -42,7 +42,7 @@ export class GroupService {
 
   async detail(user: string, groupId: string) {
     const caps = await this.access.requireGroup(user, groupId, 'group.view');
-    const group = (await this.db.query('SELECT id,name,name_ar,description,status,version FROM investment_groups WHERE id=$1', [groupId])).rows[0];
+    const group = (await this.db.query('SELECT id,name,name_ar,description,status,version,ownership_source FROM investment_groups WHERE id=$1', [groupId])).rows[0];
     const companies = (await this.db.query<{ id: string; company_id: string; is_parent: boolean; is_active: boolean; name: string; name_ar: string | null }>(
       'SELECT gc.id, gc.company_id, gc.is_parent, gc.is_active, c.name, c.name_ar FROM group_companies gc JOIN companies c ON c.id = gc.company_id WHERE gc.group_id=$1 ORDER BY gc.is_parent DESC, c.name, gc.id', [groupId])).rows;
     const ok = await this.access.accessibleCompanies(user, companies.map((x) => x.company_id));
