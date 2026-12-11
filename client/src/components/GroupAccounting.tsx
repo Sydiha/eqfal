@@ -6,6 +6,7 @@ import { StatusBadge, WorkspaceState } from './SharedUI';
 import { GroupSetup } from './GroupSetup';
 import { Field, FieldErrors, focusFirstInvalid, hasErrors, isRangeError } from './GroupFields';
 import { GroupRuns } from './GroupRuns';
+import { GroupConsolidation } from './GroupConsolidation';
 import { Assessment, Detail, GroupApiError, groupApi, jsonInit } from './groupApi';
 import './PartnerTransactions.css';
 import './RelatedParties.css';
@@ -15,7 +16,7 @@ type Mine = { id: string; name: string; name_ar: string | null; status: string; 
 const CAPS = ['group.view', 'group.manage', 'group.ownership.manage', 'group.assessment.approve', 'group.chart.manage', 'group.mapping.manage', 'group.run.create', 'group.run.approve', 'group.adjustment.create', 'group.adjustment.approve', 'group.report.export', 'group.elimination.decide', 'group.restatement.create', 'group.restatement.approve'];
 const CLASSES = ['subsidiary', 'associate', 'joint_arrangement', 'excluded'];
 const CONCLUSIONS = ['control', 'significant_influence', 'joint_control', 'none'];
-type Tab = 'structure' | 'chart' | 'mapping' | 'runs' | 'members';
+type Tab = 'structure' | 'consolidation' | 'chart' | 'mapping' | 'runs' | 'members';
 
 export function useGroupError(onUnauthorized?: () => void) {
   const { t, i18n } = useTranslation();
@@ -50,7 +51,7 @@ export function GroupAccounting({ onUnauthorized }: { onUnauthorized: () => void
 
   const has = (c: string) => !!detail?.my_capabilities.includes(c);
   const act = async (fn: () => Promise<unknown>) => { try { await fn(); setProblem(null); await loadDetail(); } catch (e) { setProblem(err(e)); } };
-  const tabs: Tab[] = ['structure', ...(has('group.view') ? (['chart'] as Tab[]) : []), ...(has('group.mapping.manage') ? (['mapping'] as Tab[]) : []), 'runs', ...(has('group.manage') ? (['members'] as Tab[]) : [])];
+  const tabs: Tab[] = ['structure', ...(has('group.view') ? (['consolidation'] as Tab[]) : []), ...(has('group.view') ? (['chart'] as Tab[]) : []), ...(has('group.mapping.manage') ? (['mapping'] as Tab[]) : []), 'runs', ...(has('group.manage') ? (['members'] as Tab[]) : [])];
   const name = (g: { name: string; name_ar: string | null }) => (ar && g.name_ar ? g.name_ar : g.name);
 
   if (groups === null) return <WorkspaceState>{t('groupAccounting.loading')}</WorkspaceState>;
@@ -69,6 +70,7 @@ export function GroupAccounting({ onUnauthorized }: { onUnauthorized: () => void
       <p className="ga-small">{t('groupAccounting.accessNote')}</p>
       <div className="ga-tabs" role="tablist">{tabs.map((k) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'is-active' : ''} onClick={() => setTab(k)}>{t(`groupAccounting.tabs.${k}`)}</button>)}</div>
       {tab === 'structure' && <Structure detail={detail} has={has} act={act} onUnauthorized={onUnauthorized} />}
+      {tab === 'consolidation' && <GroupConsolidation detail={detail} has={has} onUnauthorized={onUnauthorized} onChanged={loadDetail} />}
       {(tab === 'chart' || tab === 'mapping') && <GroupSetup mode={tab} detail={detail} has={has} onUnauthorized={onUnauthorized} />}
       {tab === 'runs' && <GroupRuns detail={detail} has={has} onUnauthorized={onUnauthorized} />}
       {tab === 'members' && <Members detail={detail} act={act} onUnauthorized={onUnauthorized} />}
