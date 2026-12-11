@@ -42,12 +42,15 @@ DECLARE d DATE; eco NUMERIC; vot NUMERIC; src TEXT; a RECORD;
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('group:' || NEW.group_id::text, 0));
   IF TG_OP = 'UPDATE' THEN
-    -- A record is corrected by end-dating and adding a new one: only effective_to (and the bookkeeping columns) may change.
+    -- A record is corrected by end-dating and adding a new one: only effective_to may change, and only from open (NULL) to a date.
     IF (NEW.group_id, NEW.owner_group_company_id, NEW.investee_group_company_id, NEW.economic_percentage, NEW.voting_percentage, NEW.effective_from, NEW.formation_type, NEW.classification,
         NEW.control_assessment_id, NEW.evidence_reference, NEW.created_by)
        IS DISTINCT FROM
        (OLD.group_id, OLD.owner_group_company_id, OLD.investee_group_company_id, OLD.economic_percentage, OLD.voting_percentage, OLD.effective_from, OLD.formation_type, OLD.classification,
         OLD.control_assessment_id, OLD.evidence_reference, OLD.created_by) THEN
+      RAISE EXCEPTION 'GROUP_IMMUTABLE' USING ERRCODE = '55000'; END IF;
+    -- An end date is set once: it can be neither moved (earlier or later) nor reopened afterwards.
+    IF OLD.effective_to IS NOT NULL AND NEW.effective_to IS DISTINCT FROM OLD.effective_to THEN
       RAISE EXCEPTION 'GROUP_IMMUTABLE' USING ERRCODE = '55000'; END IF;
   END IF;
   SELECT ownership_source INTO src FROM investment_groups WHERE id = NEW.group_id;

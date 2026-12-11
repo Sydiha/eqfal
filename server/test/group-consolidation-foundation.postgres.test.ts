@@ -280,11 +280,12 @@ describeDatabase('group consolidation foundation (PostgreSQL)', () => {
     await expect(insert('associate', bAssess, '2026-01-01', '2026-06-30')).rejects.toThrow(/GROUP_ASSESSMENT_CONCLUSION_MISMATCH/);
     await expect(insert('subsidiary', bAssess, '2026-01-01', null)).rejects.toThrow(/GROUP_ASSESSMENT_PERIOD_MISMATCH/);
     await expect(insert('subsidiary', null, '2026-01-01', '2026-06-30')).rejects.toThrow(/GROUP_ASSESSMENT_REQUIRED/);
-    await expect(h.db.query('UPDATE group_ownership_interests SET effective_to=NULL WHERE id=$1', [ok.json.id])).rejects.toThrow(/GROUP_ASSESSMENT_PERIOD_MISMATCH/);
-    await expect(h.db.query("UPDATE group_ownership_interests SET effective_to='2026-12-31' WHERE id=$1", [ok.json.id])).rejects.toThrow(/GROUP_ASSESSMENT_PERIOD_MISMATCH/);
+    await expect(h.db.query('UPDATE group_ownership_interests SET effective_to=NULL WHERE id=$1', [ok.json.id])).rejects.toThrow(/GROUP_IMMUTABLE/);
+    await expect(h.db.query("UPDATE group_ownership_interests SET effective_to='2026-12-31' WHERE id=$1", [ok.json.id])).rejects.toThrow(/GROUP_IMMUTABLE/);
     await expect(h.db.query("UPDATE group_ownership_interests SET classification='associate' WHERE id=$1", [ok.json.id])).rejects.toThrow(/GROUP_IMMUTABLE/);
     await expect(h.db.query('UPDATE group_ownership_interests SET control_assessment_id=$2 WHERE id=$1', [ok.json.id, aA])).rejects.toThrow(/GROUP_IMMUTABLE/);
-    expect((await h.db.query("UPDATE group_ownership_interests SET effective_to='2026-03-31' WHERE id=$1", [ok.json.id])).rowCount).toBe(1); // shortening stays inside the assessment
+    // A set end date is final: shortening, extending and reopening are all refused (see the dedicated test below).
+    await expect(h.db.query("UPDATE group_ownership_interests SET effective_to='2026-03-31' WHERE id=$1", [ok.json.id])).rejects.toThrow(/GROUP_IMMUTABLE/);
     // An approved assessment's own period can never change under an interest.
     await expect(h.db.query("UPDATE group_control_assessments SET effective_to='2026-01-31' WHERE id=$1", [bAssess])).rejects.toThrow(/approved assessment can only be revoked/);
   });
@@ -305,5 +306,29 @@ describeDatabase('group consolidation foundation (PostgreSQL)', () => {
       VALUES($1,$2,$3,'excluded',10,'2026-01-01','x',$4)`, [interestsG.g, interestsG.gc['P'], interestsG.gc['B'], interestsG.owner.id])).rejects.toThrow(/GROUP_OWNERSHIP_SOURCE_CONFLICT/);
     // The legacy group keeps working exactly as before (end-dating a record).
     expect((await legacyG.c.req('PATCH', `/groups/${legacyG.g}/investments/${inv.id}`, { version: inv.version, effective_to: '2026-12-31' })).status).toBe(200);
+  });
+  it('makes an ownership-interest end date final at the database level and consistent with the API', async () => {
+    const f = await fixture('end'); await f.toInterests();
+    const open = (await f.interest('P', 'A', '60')).json;
+    const closed = (await f.interest('P', 'B', '40', { effective_to: '2026-06-30' })).json; // end date set at creation
+    const get = async (id: string) => (await h.q<{ effective_to: string | null; version: number }>('SELECT effective_to::text, version FROM group_ownership_interests WHERE id=$1', [id]))[0]!;
+    // Open -> end date is the only permitted change (SQL and API), once.
+    expect((await h.db.query("UPDATE group_ownership_interests SET effective_to='2026-09-30' WHERE id=$1", [open.id])).rowCount).toBe(1);
+    const afterEnd = await get(open.id);
+    expect(afterEnd.effective_to).toBe('2026-09-30');
+    for (const [label, id, value] of [['reopen (NULL)', open.id, null], ['extend', open.id, '2026-12-31'], ['shorten', open.id, '2026-08-31'], ['same date rewrite via other value', closed.id, '2026-07-31'], ['reopen created-closed', closed.id, null]] as const) {
+      await expect(h.db.query('UPDATE group_ownership_interests SET effective_to=$2 WHERE id=$1', [id, value]), label).rejects.toThrow(/GROUP_IMMUTABLE/);
+    }
+    // Combined with another column in one statement: still refused, nothing partially applied.
+    await expect(h.db.query("UPDATE group_ownership_interests SET effective_to=NULL, evidence_reference='tampered' WHERE id=$1", [open.id])).rejects.toThrow(/GROUP_IMMUTABLE/);
+    expect(await get(open.id)).toEqual(afterEnd);
+    expect((await get(closed.id)).effective_to).toBe('2026-06-30');
+    // The API agrees: an already-ended record cannot be ended again; a second record is unaffected.
+    const again = await f.c.req('PATCH', `/groups/${f.g}/ownership-interests/${open.id}`, { version: afterEnd.version, effective_to: '2026-12-31' });
+    expect([again.status, again.json.code]).toEqual([409, 'GROUP_IMMUTABLE']);
+    const reopenDirect = await f.c.req('PATCH', `/groups/${f.g}/ownership-interests/${closed.id}`, { version: closed.version, effective_to: '2026-12-31' });
+    expect([reopenDirect.status, reopenDirect.json.code]).toEqual([409, 'GROUP_IMMUTABLE']);
+    // No-op updates that do not touch the end date remain possible only through allowed paths (nothing else is mutable).
+    await expect(h.db.query("UPDATE group_ownership_interests SET economic_percentage=1 WHERE id=$1", [open.id])).rejects.toThrow(/GROUP_IMMUTABLE/);
   });
 });
