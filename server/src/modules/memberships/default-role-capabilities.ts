@@ -167,6 +167,16 @@ export const COMPANY_MANAGER_CAPABILITIES: readonly string[] = [
 ];
 
 /**
+ * Company Manager grants added after migration 075 (whose matrix above stays frozen and contract-tested). Migration 144 grants this to existing
+ * Company Manager roles; company provisioning adds it to new ones. It lets the company administrator give an external auditor read-only access to one
+ * fiscal year; the auditor role itself is fixed to external_audit.access and cannot be widened. Viewer, Accountant, Operations never receive it.
+ */
+export const COMPANY_MANAGER_POST_075_CAPABILITIES: readonly string[] = ['external_audit.grant.manage'];
+
+/** What a newly provisioned Company Manager role holds. */
+export const COMPANY_MANAGER_DEFAULT_CAPABILITIES: readonly string[] = [...COMPANY_MANAGER_CAPABILITIES, ...COMPANY_MANAGER_POST_075_CAPABILITIES];
+
+/**
  * Operations (migration 081; owner decision Phase B3): day-to-day business staff who are not accountants. Sales/purchase invoices
  * (view, create, edit, submit, approve - approval alone authorizes it, creators may approve their own), supporting documents
  * (view, upload, edit), customer/supplier records (create, edit) and read access to obligations (payment/collection status).

@@ -1,6 +1,6 @@
 import {
   ACCOUNTANT_CAPABILITIES,
-  COMPANY_MANAGER_CAPABILITIES,
+  COMPANY_MANAGER_DEFAULT_CAPABILITIES,
   FINANCE_MANAGER_DEFAULT_CAPABILITIES,
 } from './default-role-capabilities';
 
@@ -45,6 +45,6 @@ export function targetSystemAdministratorCapabilities(capabilityIds: readonly st
 /** Canonical current role snapshots used only for projection and impact review. */
 export const DEFAULT_AUTHORIZATION_ROLE_CAPABILITIES: Record<AuthorizationPolicyKey, readonly string[]> = {
   accountant: ACCOUNTANT_CAPABILITIES,
-  company_manager: COMPANY_MANAGER_CAPABILITIES,
+  company_manager: COMPANY_MANAGER_DEFAULT_CAPABILITIES,
   finance_manager: FINANCE_MANAGER_DEFAULT_CAPABILITIES,
 };

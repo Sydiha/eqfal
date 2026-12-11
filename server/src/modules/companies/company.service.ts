@@ -4,7 +4,7 @@ import { Pool, PoolClient } from 'pg';
 import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import {
   ACCOUNTANT_CAPABILITIES,
-  COMPANY_MANAGER_CAPABILITIES,
+  COMPANY_MANAGER_DEFAULT_CAPABILITIES,
   OPERATIONS_CAPABILITIES,
   FINANCE_MANAGER_DEFAULT_CAPABILITIES,
   VIEWER_CAPABILITIES,
@@ -43,7 +43,7 @@ const DEFAULT_ROLES: DefaultRoleDefinition[] = [
   { name: 'Viewer', is_full_access: false, authorization_policy_key: null, capabilities: [...VIEWER_CAPABILITIES] },
   { name: 'Accountant', is_full_access: false, authorization_policy_key: 'accountant', capabilities: [...ACCOUNTANT_CAPABILITIES] },
   { name: 'Finance Manager', is_full_access: false, authorization_policy_key: 'finance_manager', capabilities: [...FINANCE_MANAGER_DEFAULT_CAPABILITIES] },
-  { name: 'Company Manager', is_full_access: false, authorization_policy_key: 'company_manager', capabilities: [...COMPANY_MANAGER_CAPABILITIES] },
+  { name: 'Company Manager', is_full_access: false, authorization_policy_key: 'company_manager', capabilities: [...COMPANY_MANAGER_DEFAULT_CAPABILITIES] },
   { name: 'Operations', is_full_access: false, authorization_policy_key: null, capabilities: [...OPERATIONS_CAPABILITIES] },
   { name: FULL_ACCESS_ROLE_NAME, is_full_access: true, authorization_policy_key: null, capabilities: [] },
 ];
