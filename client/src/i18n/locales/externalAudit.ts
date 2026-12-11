@@ -8,6 +8,15 @@ const sections: Record<string, [string, string]> = {
   partners_ownership: ['Partners and ownership', 'الشركاء والملكية'], vat: ['VAT', 'ضريبة القيمة المضافة'], tax_workpapers: ['Tax working papers', 'أوراق العمل الضريبية'], withholding_tax: ['Withholding tax', 'الضريبة المقتطعة'],
   supporting_documents: ['Supporting documents and evidence', 'المستندات الداعمة والأدلة'],
 };
+// Safe, actionable reasons a package section can be unavailable (the server sends only these stable codes, never technical detail).
+const reasons: Record<string, [string, string]> = {
+  CASH_FLOW_CLASSIFICATION_BLOCKED: ['The cash flow statement cannot be produced because some cash movements are not classified (operating, investing or financing). Ask the company to complete the cash flow classification of its accounts, then reload.', 'تعذّر إعداد قائمة التدفقات النقدية لأن بعض الحركات النقدية غير مصنّفة (تشغيلية أو استثمارية أو تمويلية). اطلب من الشركة استكمال تصنيف التدفقات النقدية لحساباتها ثم أعد التحميل.'],
+  FINANCIAL_STATEMENT_UNMAPPED_ACCOUNTS: ['This statement cannot be produced because some accounts with activity are not mapped to a statement category. Ask the company to complete the account classification, then reload.', 'تعذّر إعداد هذه القائمة لأن بعض الحسابات ذات الحركة غير مرتبطة بتصنيف في القوائم المالية. اطلب من الشركة استكمال تصنيف الحسابات ثم أعد التحميل.'],
+  EXTERNAL_PERIOD_REPORT_UNAVAILABLE: ['This statement is not available for periods kept outside EQFAL (before the cut-over date).', 'هذه القائمة غير متاحة للفترات المحفوظة خارج إقفال (قبل تاريخ التحويل).'],
+  CASH_FLOW_EXTERNAL_PERIOD: ['The cash flow statement is not available for periods kept outside EQFAL (before the cut-over date).', 'قائمة التدفقات النقدية غير متاحة للفترات المحفوظة خارج إقفال (قبل تاريخ التحويل).'],
+  READINESS_UNAVAILABLE: ['The closing readiness summary could not be read. Reload; if it persists, contact the company.', 'تعذّرت قراءة ملخص جاهزية الإقفال. أعد التحميل، وإن استمر الأمر فتواصل مع الشركة.'],
+  SECTION_UNAVAILABLE: ['This section could not be produced right now. Reload the package; if it persists, contact the company and mention the section name and time.', 'تعذّر إعداد هذا القسم حاليًا. أعد تحميل الحزمة، وإن استمر الأمر فتواصل مع الشركة مع ذكر اسم القسم والوقت.'],
+};
 const checks: Record<string, [string, string]> = {
   trial_balance_movements_debit_equals_credit: ['Trial balance: total debit movement equals total credit movement', 'ميزان المراجعة: إجمالي حركة المدين يساوي الدائن'],
   trial_balance_balances_debit_equals_credit: ['Trial balance: debit balances equal credit balances', 'ميزان المراجعة: الأرصدة المدينة تساوي الدائنة'],
@@ -61,7 +70,7 @@ export const externalAuditEn = { externalAudit: {
   grantStatus: { active: 'Active', expired: 'Expired', revoked: 'Revoked' }, noGrants: 'No audit access has been granted yet.', newGrant: 'Grant access', member: 'Member', chooseMember: 'Choose a member', chooseYear: 'Choose a fiscal year',
   noMembers: 'No eligible member. Add the auditor as a company member without a role first (Users & Permissions).', expiresOn: 'Access ends on (optional)', note: 'Note (optional)', save: 'Grant read-only access', saving: 'Saving…',
   revokeConfirm: 'Revoke this access now? The auditor loses access on the next request.', granted_ok: 'Access granted.', revoked_ok: 'Access revoked.',
-  sections: pair(sections, 0), checks: pair(checks, 0), limits: pair(limits, 0), excluded: pair(excluded, 0), errors: pair(errors, 0),
+  sections: pair(sections, 0), checks: pair(checks, 0), reasons: pair(reasons, 0), limits: pair(limits, 0), excluded: pair(excluded, 0), errors: pair(errors, 0),
 } } as const;
 export const externalAuditAr = { externalAudit: {
   changedDuringLoad: 'تغيّرت البيانات أثناء تحميل الحزمة، لذلك عُطّل التصدير. أعد التحميل للحصول على حزمة متسقة.', reload: 'إعادة تحميل الحزمة', loadingRest: 'جارٍ تحميل بقية صفحات الدفتر والمستندات…', incompletePackage: 'هذه الحزمة غير مكتملة. راجع الأقسام التالية قبل الاعتماد عليها:', title: 'التدقيق الخارجي', portalTitle: 'مساحة المدقق الخارجي', manageTitle: 'صلاحية المدقق الخارجي',
@@ -85,5 +94,5 @@ export const externalAuditAr = { externalAudit: {
   grantStatus: { active: 'فعّالة', expired: 'منتهية', revoked: 'مُلغاة' }, noGrants: 'لم تُمنح أي صلاحية تدقيق بعد.', newGrant: 'منح صلاحية', member: 'العضو', chooseMember: 'اختر عضوًا', chooseYear: 'اختر سنة مالية',
   noMembers: 'لا يوجد عضو مؤهل. أضف المدقق أولًا كعضو في الشركة بلا دور من صفحة المستخدمون والصلاحيات.', expiresOn: 'تنتهي الصلاحية في (اختياري)', note: 'ملاحظة (اختياري)', save: 'منح صلاحية قراءة فقط', saving: 'جارٍ الحفظ…',
   revokeConfirm: 'إلغاء هذه الصلاحية الآن؟ سيفقد المدقق الوصول عند الطلب التالي.', granted_ok: 'تم منح الصلاحية.', revoked_ok: 'تم إلغاء الصلاحية.',
-  sections: pair(sections, 1), checks: pair(checks, 1), limits: pair(limits, 1), excluded: pair(excluded, 1), errors: pair(errors, 1),
+  sections: pair(sections, 1), checks: pair(checks, 1), reasons: pair(reasons, 1), limits: pair(limits, 1), excluded: pair(excluded, 1), errors: pair(errors, 1),
 } } as const;

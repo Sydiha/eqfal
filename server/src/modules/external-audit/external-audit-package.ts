@@ -1,6 +1,6 @@
 import { Pool } from 'pg';
 import { AccountingService } from '../accounting/accounting.router';
-import { CashFlowStatementService } from '../accounting/cash-flow-statement';
+import { CASH_FLOW_CLASSIFICATION_CODE, CashFlowClassificationError, CashFlowStatementService } from '../accounting/cash-flow-statement';
 import { FinancialStatementsService } from '../accounting/financial-statements';
 import { AnnualClosingService } from '../annual-closing/annual-closing.service';
 import { AnnualPackageService, fingerprint, loadLedgerFingerprintSource } from '../annual-closing/annual-package.service';
@@ -25,7 +25,39 @@ const cents = (v: unknown): bigint | null => {
 };
 const sumCents = (rows: Array<Record<string, unknown>>, key: string) => rows.reduce((t, r) => t + (cents(r[key]) ?? 0n), 0n);
 const fmt = (n: bigint) => `${n < 0n ? '-' : ''}${(n < 0n ? -n : n) / 100n}.${String((n < 0n ? -n : n) % 100n).padStart(2, '0')}`;
-const reason = (e: unknown) => { const c = (e as { code?: unknown })?.code; return typeof c === 'string' && /^[A-Z0-9_]+$/.test(c) ? c : e instanceof Error ? e.constructor.name.replace(/Error$/, '').replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase() || 'ERROR' : 'ERROR'; };
+/** Stable, safe reason for an unavailable section. Never derived from class names, messages or SQL: only known codes pass, anything else is generic. */
+const SAFE_REASON = /^[A-Z][A-Z0-9_]{2,63}$/;
+const reason = (e: unknown) => {
+  if (e instanceof CashFlowClassificationError) return CASH_FLOW_CLASSIFICATION_CODE;
+  const c = (e as { code?: unknown })?.code;
+  return typeof c === 'string' && SAFE_REASON.test(c) && !/^\d/.test(c) ? c : 'SECTION_UNAVAILABLE';
+};
+
+/**
+ * The statement services open their own REPEATABLE READ transaction on `db.connect()`. Inside the package, `db` is already one snapshot client, and a client
+ * cannot be connected twice, so those services would fail. This view lends the SAME client to them and maps their transaction control to a savepoint:
+ * same snapshot, no second connection, and a failed statement rolls back only itself.
+ */
+export function asSnapshotPool(client: Pool): Pool {
+  let n = 0;
+  return {
+    query: (...a: unknown[]) => (client.query as (...x: unknown[]) => unknown)(...a),
+    connect: async () => {
+      const sp = `ea_stmt_${++n}`;
+      return {
+        query: (sql: unknown, ...rest: unknown[]) => {
+          const t = typeof sql === 'string' ? sql.trim().toUpperCase() : '';
+          const q = (text: string) => client.query(text);
+          if (t.startsWith('BEGIN')) return q(`SAVEPOINT ${sp}`);
+          if (t === 'COMMIT') return q(`RELEASE SAVEPOINT ${sp}`);
+          if (t === 'ROLLBACK') return q(`ROLLBACK TO SAVEPOINT ${sp}`).then(() => q(`RELEASE SAVEPOINT ${sp}`));
+          return (client.query as (...x: unknown[]) => unknown)(sql, ...rest);
+        },
+        release: () => undefined,
+      };
+    },
+  } as unknown as Pool;
+}
 
 /**
  * Reads the whole package inside ONE REPEATABLE READ, READ ONLY transaction, so every section, reconciliation and fingerprint comes from the same database
@@ -123,12 +155,12 @@ async function assemble(db: Pool, company: string, fiscalYearId: string) {
     const page = await ledgerPage(db, company, fiscalYearId, 0, PACKAGE_LIMITS.glAccounts);
     return { data: { ...page, accounts_included: page.accounts.length }, completeness: page.truncated ? 'incomplete' : 'complete' };
   });
-  const statements = new FinancialStatementsService(db); let position: any = null; let pnl: any = null;
+  const statements = new FinancialStatementsService(db); const stmtPool = asSnapshotPool(db); let position: any = null; let pnl: any = null;
   await add('statement_of_financial_position', 'financial-statements/financial-position', async () => ({ data: (position = await statements.financialPosition(company, fiscalYearId, undefined)) }));
   await add('profit_or_loss', 'financial-statements/profit-or-loss', async () => ({ data: (pnl = await statements.profitOrLoss(company, fiscalYearId, undefined, undefined)) }));
-  await add('changes_in_equity', 'financial-statements/changes-in-equity', async () => ({ data: await statements.changesInEquity(company, fiscalYearId, undefined, undefined) }));
+  await add('changes_in_equity', 'financial-statements/changes-in-equity', async () => ({ data: await new FinancialStatementsService(stmtPool).changesInEquity(company, fiscalYearId, undefined, undefined) }));
   let cash: any = null;
-  await add('cash_flow', 'financial-statements/cash-flow', async () => ({ data: (cash = await new CashFlowStatementService(db).statement(company, fiscalYearId, undefined, undefined)) }));
+  await add('cash_flow', 'financial-statements/cash-flow', async () => ({ data: (cash = await new CashFlowStatementService(stmtPool).statement(company, fiscalYearId, undefined, undefined)) }));
 
   // Domain sections are the existing readiness summaries (counts and statuses), not detailed registers.
   const domainSections: Array<[string, string, string]> = [['opening_balances', 'opening_balances', 'opening-balances'], ['bank_reconciliation', 'banking', 'banking'], ['receivables_payables', 'receivables_payables', 'obligations'],
