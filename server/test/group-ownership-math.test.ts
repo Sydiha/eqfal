@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OwnershipMathError, effectiveInterests, frac, fracToPercentString, parsePercentage, pctToFrac, splitAmount } from '../src/modules/group-accounting/group-ownership-math';
-import { POLICY_MATRIX, validatePolicy } from '../src/modules/group-accounting/group-policy-rules';
+import { POLICY_MATRIX, isPolicyV2, validatePolicy } from '../src/modules/group-accounting/group-policy-rules';
 
 const h = (owner: string, investee: string, e: string, v = e) => ({ owner, investee, economic: parsePercentage(e), voting: parsePercentage(v) });
 
@@ -84,5 +84,22 @@ describe('group policy validation (framework-specific, fail closed)', () => {
     expect(validatePolicy('IFRS', { ...ifrs, extra: 'x' })[0]).toEqual({ field: 'extra', code: 'POLICY_FIELD_UNKNOWN' });
     expect(validatePolicy('IFRS', { ...ifrs, common_control_treatment: 'consolidate' })[0]!.code).toBe('POLICY_VALUE_NOT_ALLOWED');
     expect(validatePolicy('IFRS', null).length).toBe(1);
+  });
+});
+
+describe('policy matrix schema 2 (Batch 2A correction)', () => {
+  const v2 = { policy_schema: '2', goodwill_subsequent: 'impairment_only', unrealized_profit_method: 'manual_evidenced', deferred_tax_applicability: 'applies_evidenced', common_control_treatment: 'unsupported', investment_entity_treatment: 'unsupported' };
+  it('NCI basis is not a group policy; goodwill treatment is fixed by the framework; the SMEs edition date is validated by pattern', () => {
+    expect(validatePolicy('IFRS', v2)).toEqual([]);
+    expect(validatePolicy('IFRS', { ...v2, nci_measurement: 'fair_value' }).map((i) => i.code)).toEqual(['POLICY_FIELD_UNKNOWN']);
+    expect(validatePolicy('IFRS', { ...v2, goodwill_subsequent: 'amortise_over_useful_life' }).map((i) => i.code)).toEqual(['POLICY_VALUE_NOT_ALLOWED']);
+    const smes = { ...v2, goodwill_subsequent: 'amortise_over_useful_life' };
+    expect(validatePolicy('IFRS for SMEs', smes).map((i) => i.field)).toEqual(['smes_third_edition_application_date']);
+    for (const ok of ['2027-01-01', 'not_applied']) expect(validatePolicy('IFRS for SMEs', { ...smes, smes_third_edition_application_date: ok })).toEqual([]);
+    for (const bad of ['2027-13-01', '2027-1-1', 'soon', '']) expect(validatePolicy('IFRS for SMEs', { ...smes, smes_third_edition_application_date: bad }).map((i) => i.code)).toEqual(['POLICY_VALUE_NOT_ALLOWED']);
+  });
+  it('a schema-1 (Batch 1) policy still validates against the original matrix, unchanged', () => {
+    expect(isPolicyV2({ nci_measurement: 'fair_value' })).toBe(false);
+    expect(validatePolicy('IFRS', { nci_measurement: 'fair_value', goodwill_subsequent: 'impairment_only', unrealized_profit_method: 'manual_evidenced', deferred_tax_on_eliminations: 'recognise_with_evidence', common_control_treatment: 'unsupported', investment_entity_treatment: 'unsupported' })).toEqual([]);
   });
 });

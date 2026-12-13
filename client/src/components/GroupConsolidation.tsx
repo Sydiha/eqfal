@@ -5,6 +5,7 @@ import { StatusBadge, WorkspaceState } from './SharedUI';
 import { Field, FieldErrors, focusFirstInvalid, hasErrors } from './GroupFields';
 import { Detail, GroupAccount, GroupApiError, groupApi, jsonInit } from './groupApi';
 import { ReasonDialog, useGroupError } from './GroupAccounting';
+import { GroupAcquisition } from './GroupAcquisition';
 
 type Interest = { id: string; owner_group_company_id: string; investee_group_company_id: string; economic_percentage: string; voting_percentage: string; effective_from: string; effective_to: string | null; formation_type: string; classification: string; evidence_reference: string; version: number };
 type Policy = { id: string; framework: string; version_no: number; effective_from: string; effective_to: string | null; policy: Record<string, string>; content_hash: string; status: string; accountant_reference: string | null; version: number };
@@ -21,8 +22,9 @@ const PCT = /^(?:100(?:\.0{1,6})?|\d{1,2}(?:\.\d{1,6})?)$/;
 const MONEY = /^-?(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/;
 // Allowed values per framework mirror the server matrix (group-policy-rules.ts), which stays the authority and re-validates everything.
 const POLICY_OPTIONS: Record<string, Record<string, string[]>> = {
-  IFRS: { nci_measurement: ['fair_value', 'proportionate_share_of_net_assets'], goodwill_subsequent: ['impairment_only'], unrealized_profit_method: ['manual_evidenced'], deferred_tax_on_eliminations: ['recognise_with_evidence', 'not_applicable_with_evidence'], common_control_treatment: ['unsupported'], investment_entity_treatment: ['unsupported'] },
-  'IFRS for SMEs': { nci_measurement: ['proportionate_share_of_net_assets'], goodwill_subsequent: ['amortise_over_useful_life'], unrealized_profit_method: ['manual_evidenced'], deferred_tax_on_eliminations: ['recognise_with_evidence', 'not_applicable_with_evidence'], common_control_treatment: ['unsupported'], investment_entity_treatment: ['unsupported'] },
+  IFRS: { goodwill_subsequent: ['impairment_only'], unrealized_profit_method: ['manual_evidenced'], deferred_tax_applicability: ['applies_evidenced', 'not_applicable_evidenced'], common_control_treatment: ['unsupported'], investment_entity_treatment: ['unsupported'] },
+  // An empty option list means a typed value (a date or not_applied) instead of a list.
+  'IFRS for SMEs': { goodwill_subsequent: ['amortise_over_useful_life'], unrealized_profit_method: ['manual_evidenced'], deferred_tax_applicability: ['applies_evidenced', 'not_applicable_evidenced'], common_control_treatment: ['unsupported'], investment_entity_treatment: ['unsupported'], smes_third_edition_application_date: [] },
 };
 
 export function GroupConsolidation({ detail, has, onUnauthorized, onChanged }: { detail: Detail; has: (c: string) => boolean; onUnauthorized: () => void; onChanged: () => Promise<void> }) {
@@ -51,6 +53,7 @@ export function GroupConsolidation({ detail, has, onUnauthorized, onChanged }: {
     {ov.ownership_source === 'interests' && <InterestsSection ov={ov} detail={detail} live={live} label={label} has={has} act={act} g={g} onUnauthorized={onUnauthorized} />}
     <PoliciesSection ov={ov} has={has} act={act} g={g} onUnauthorized={onUnauthorized} />
     <AcquisitionsSection ov={ov} live={live} label={label} has={has} act={act} g={g} onUnauthorized={onUnauthorized} />
+    <GroupAcquisition detail={detail} acquisitions={ov.acquisitions} has={has} onUnauthorized={onUnauthorized} />
     <EquitySection ov={ov} accounts={accounts.filter((a) => a.account_type === 'equity' && a.is_active)} can={has('group.chart.manage')} act={act} g={g} onUnauthorized={onUnauthorized} ar={ar} />
   </div>;
 }
@@ -192,7 +195,7 @@ function PolicyDialog({ onClose, onSave }: { onClose: () => void; onSave: (b: Re
     setFe(e);
     if (hasErrors(e)) { setM(t('groupConsolidation.fixBelow')); focusFirstInvalid(form); return; }
     setM(null);
-    onSave({ framework, effective_from: from, effective_to: to || undefined, policy: Object.fromEntries(Object.keys(fields).map((k) => [k, vals[k]])) }).catch((x) => {
+    onSave({ framework, effective_from: from, effective_to: to || undefined, policy: { policy_schema: '2', ...Object.fromEntries(Object.keys(fields).map((k) => [k, vals[k]])) } }).catch((x) => {
       if (x instanceof GroupApiError && x.code === 'GROUP_POLICY_INVALID') {
         const issues = ((x.details as { issues?: Array<{ field: string; code: string }> } | undefined)?.issues ?? []);
         setFe(Object.fromEntries(issues.map((i) => [i.field, t(`groupConsolidation.policies.issue.${i.code}`)])));
@@ -205,7 +208,7 @@ function PolicyDialog({ onClose, onSave }: { onClose: () => void; onSave: (b: Re
     <Field label={t('groupConsolidation.policies.framework')}>{(c) => <select {...c} value={framework} onChange={(e) => { setFramework(e.target.value); setVals({}); setFe({}); }}>{Object.keys(POLICY_OPTIONS).map((k) => <option key={k} value={k}>{t(`groupConsolidation.policies.frameworks.${k}`)}</option>)}</select>}</Field>
     <Field label={t('groupConsolidation.from')} error={fe['from']}>{(c) => <input {...c} type="date" value={from} onChange={(e) => setFrom(e.target.value)} />}</Field>
     <Field label={t('groupConsolidation.to')} error={fe['to']}>{(c) => <input {...c} type="date" min={from || undefined} value={to} onChange={(e) => setTo(e.target.value)} />}</Field>
-    {Object.entries(fields).map(([k, options]) => <Field key={k} label={t(`groupConsolidation.policies.fields.${k}`)} error={fe[k]}>{(c) => <select {...c} value={vals[k] ?? ''} onChange={(e) => setVals((p) => ({ ...p, [k]: e.target.value }))}><option value="">{t('groupConsolidation.policies.choose')}</option>{options.map((o) => <option key={o} value={o}>{t(`groupConsolidation.policies.values.${o}`)}</option>)}</select>}</Field>)}
+    {Object.entries(fields).map(([k, options]) => <Field key={k} label={t(`groupConsolidation.policies.fields.${k}`)} error={fe[k]}>{(c) => options.length === 0 ? <input {...c} dir="ltr" placeholder="2027-01-01 / not_applied" value={vals[k] ?? ''} maxLength={10} onChange={(e) => setVals((p) => ({ ...p, [k]: e.target.value.trim() }))} /> : <select {...c} value={vals[k] ?? ''} onChange={(e) => setVals((p) => ({ ...p, [k]: e.target.value }))}><option value="">{t('groupConsolidation.policies.choose')}</option>{options.map((o) => <option key={o} value={o}>{t(`groupConsolidation.policies.values.${o}`)}</option>)}</select>}</Field>)}
     <div className="pt-actions"><button type="button" onClick={onClose}>{t('groupConsolidation.cancel')}</button><button type="submit" className="pt-primary">{t('groupConsolidation.save')}</button></div></form></Dialog>;
 }
 

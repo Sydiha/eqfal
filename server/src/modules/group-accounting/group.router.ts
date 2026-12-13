@@ -6,6 +6,7 @@ import { GROUP_CAPABILITIES, GroupError, gErr, translateDbError } from './group.
 import { cents } from '../accounting/cutover-supplements';
 import { GroupService } from './group.service';
 import { GroupRunService } from './group-run.service';
+import { GroupAcquisitionService } from './group-acquisition.service';
 import { GroupStatementService } from './group-statement.service';
 import { EQUITY_COMPONENTS, FORMATION_TYPES, GroupConsolidationService } from './group-consolidation.service';
 import { RestatementError, RestatementService } from '../restatements/restatement.service';
@@ -248,4 +249,62 @@ groupRouter.put('/groups/:gid/accounts/:aid/equity-component', ...write, croute(
   const comp = b['component'];
   if (comp !== null && !(EQUITY_COMPONENTS as readonly string[]).includes(String(comp))) throw bad('Unknown equity component');
   s.json(await c.setEquityComponent(user(q), p(q, 'gid'), p(q, 'aid'), comp === null ? null : String(comp)));
+}));
+
+// ---------------------------------------------------------------- acquisition accounting (migration 146, Batch 2A)
+const aroute = (fn: (q: Request, s: Response, a: GroupAcquisitionService) => Promise<void>): RequestHandler => (q: Request, s: Response, n: NextFunction) => {
+  if (!pool) { s.status(503).json({ error: 'Database unavailable', code: 'DB_UNAVAILABLE' }); return; }
+  fn(q, s, new GroupAcquisitionService(pool)).catch((e) => {
+    const err = translateDbError(e);
+    if (err instanceof GroupError) { s.status(err.status).json({ error: err.message, code: err.code, details: err.details }); return; }
+    n(err);
+  });
+};
+const oneOf = (v: unknown, allowed: readonly string[]) => { if (typeof v !== 'string' || !allowed.includes(v)) throw bad(); return v; };
+const optAmt = (v: unknown) => (v === undefined || v === null || v === '' ? null : amt(v));
+const optInt = (v: unknown, max: number) => { if (v === undefined || v === null) return null; if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > max) throw bad(); return v; };
+groupRouter.get('/groups/:gid/acquisition-accounting', ...read, aroute(async (q, s, a) => { s.json(await a.overview(user(q), p(q, 'gid'))); }));
+groupRouter.put('/groups/:gid/consolidation-roles/:role', ...write, aroute(async (q, s, a) => {
+  const b = body(q, ['group_account_id']);
+  s.json(await a.setRole(user(q), p(q, 'gid'), String(q.params['role']), b['group_account_id'] === null ? null : id(b['group_account_id'])));
+}));
+groupRouter.post('/groups/:gid/tax-settings', ...write, aroute(async (q, s, a) => {
+  const b = body(q, ['group_company_id', 'effective_from', 'effective_to', 'deferred_tax_applicable', 'tax_rate', 'evidence_reference', 'accountant_reference']);
+  const from = date(b['effective_from']), to = optDate(b['effective_to']); span(from, to);
+  if (typeof b['tax_rate'] !== 'string' || !PCT.test(b['tax_rate'])) throw bad('Rate must be a decimal string between 0 and 100');
+  s.status(201).json(await a.createTaxSetting(user(q), p(q, 'gid'), { groupCompanyId: id(b['group_company_id']), from, to, applicable: bool(b['deferred_tax_applicable']), rate: b['tax_rate'], evidence: str(b['evidence_reference'], 1, 500), accountantReference: optStr(b['accountant_reference'], 300) }));
+}));
+groupRouter.post('/groups/:gid/tax-settings/:tid/approve', ...write, aroute(async (q, s, a) => { const b = body(q, ['version']); s.json(await a.approveTaxSetting(user(q), p(q, 'gid'), p(q, 'tid'), ver(b['version']))); }));
+groupRouter.post('/groups/:gid/tax-settings/:tid/withdraw', ...write, aroute(async (q, s, a) => { const b = body(q, ['version', 'reason']); s.json(await a.withdrawTaxSetting(user(q), p(q, 'gid'), p(q, 'tid'), ver(b['version']), str(b['reason'], 1, 1000))); }));
+groupRouter.post('/groups/:gid/acquisition-measurements', ...write, aroute(async (q, s, a) => {
+  const b = body(q, ['acquisition_record_id', 'parent_percentage', 'contingent_amount', 'contingent_classification', 'contingent_probable_measurable', 'acquisition_costs', 'costs_location', 'investment_group_account_id', 'investment_carrying_amount',
+    'nci_basis', 'nci_fair_value', 'goodwill_useful_life_months', 'bargain_reassessment_evidence', 'evidence_reference', 'notes', 'lines']);
+  if (typeof b['parent_percentage'] !== 'string' || !PCT.test(b['parent_percentage'])) throw bad('Percentage must be a decimal string with at most 4 decimals');
+  if (!Array.isArray(b['lines']) || b['lines'].length < 1 || b['lines'].length > 200) throw bad('Lines are required');
+  const lines = b['lines'].map((raw) => {
+    if (!plain(raw)) throw bad();
+    const l = only(raw, ['kind', 'group_account_id', 'book_amount', 'fair_value_amount', 'life_months', 'expense_group_account_id', 'dta_recoverability_evidence']);
+    const kind = oneOf(l['kind'], ['equity', 'fair_value']) as 'equity' | 'fair_value';
+    return { kind, accountId: id(l['group_account_id']), book: amt(l['book_amount']), fair: kind === 'fair_value' ? amt(l['fair_value_amount']) : null, lifeMonths: optInt(l['life_months'], 1200), expenseAccountId: optId(l['expense_group_account_id']), dtaEvidence: optStr(l['dta_recoverability_evidence'], 1000) };
+  });
+  s.status(201).json(await a.createMeasurement(user(q), p(q, 'gid'), {
+    acquisitionRecordId: id(b['acquisition_record_id']), parentPercentage: b['parent_percentage'], contingentAmount: amt(b['contingent_amount'] ?? '0'), contingentClassification: oneOf(b['contingent_classification'] ?? 'none', ['none', 'liability', 'equity']),
+    contingentProbableMeasurable: b['contingent_probable_measurable'] === undefined ? false : bool(b['contingent_probable_measurable']), acquisitionCosts: amt(b['acquisition_costs'] ?? '0'),
+    costsLocation: oneOf(b['costs_location'] ?? 'expensed_in_parent_pl', ['capitalised_in_parent_investment', 'expensed_in_parent_pl']), investmentAccountId: id(b['investment_group_account_id']), investmentCarrying: amt(b['investment_carrying_amount']),
+    nciBasis: oneOf(b['nci_basis'] ?? 'proportionate', ['proportionate', 'fair_value']), nciFairValue: optAmt(b['nci_fair_value']), goodwillLifeMonths: optInt(b['goodwill_useful_life_months'], 1200),
+    bargainEvidence: optStr(b['bargain_reassessment_evidence'], 1000), evidence: str(b['evidence_reference'], 1, 500), notes: optStr(b['notes'], 2000), lines }));
+}));
+groupRouter.post('/groups/:gid/acquisition-measurements/:mid/approve', ...write, aroute(async (q, s, a) => { const b = body(q, ['version']); s.json(await a.approveMeasurement(user(q), p(q, 'gid'), p(q, 'mid'), ver(b['version']))); }));
+groupRouter.post('/groups/:gid/acquisition-measurements/:mid/withdraw', ...write, aroute(async (q, s, a) => { const b = body(q, ['version', 'reason']); s.json(await a.withdrawMeasurement(user(q), p(q, 'gid'), p(q, 'mid'), ver(b['version']), str(b['reason'], 1, 1000))); }));
+groupRouter.post('/groups/:gid/acquisition-inputs', ...write, aroute(async (q, s, a) => {
+  const b = body(q, ['measurement_id', 'period_start', 'period_end', 'dividends_declared_total', 'goodwill_impairment', 'contingent_change', 'evidence_reference']);
+  const start = date(b['period_start']), end = date(b['period_end']); span(start, end);
+  s.status(201).json(await a.createInput(user(q), p(q, 'gid'), { measurementId: id(b['measurement_id']), start, end, dividends: amt(b['dividends_declared_total'] ?? '0'), impairment: amt(b['goodwill_impairment'] ?? '0'), contingentChange: signedAmt(b['contingent_change'] ?? '0'), evidence: str(b['evidence_reference'], 1, 500) }));
+}));
+groupRouter.post('/groups/:gid/acquisition-inputs/:iid/approve', ...write, aroute(async (q, s, a) => { const b = body(q, ['version']); s.json(await a.approveInput(user(q), p(q, 'gid'), p(q, 'iid'), ver(b['version']))); }));
+groupRouter.post('/groups/:gid/acquisition-inputs/:iid/withdraw', ...write, aroute(async (q, s, a) => { const b = body(q, ['version', 'reason']); s.json(await a.withdrawInput(user(q), p(q, 'gid'), p(q, 'iid'), ver(b['version']), str(b['reason'], 1, 1000))); }));
+groupRouter.get('/groups/:gid/runs/:rid/acquisition-results', ...read, route(async (q, s, _g, r) => { s.json(await r.acquisitionResults(user(q), p(q, 'gid'), p(q, 'rid'))); }));
+groupRouter.post('/groups/:gid/runs/:rid/acquisition-results/:xid/apply', ...write, route(async (q, s, _g, r) => {
+  const b = body(q, ['version', 'reason']);
+  s.json(await r.applyAcquisition(user(q), p(q, 'gid'), p(q, 'rid'), p(q, 'xid'), ver(b['version']), str(b['reason'], 1, 1000)));
 }));

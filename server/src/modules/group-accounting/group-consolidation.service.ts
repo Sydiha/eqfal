@@ -1,7 +1,7 @@
 import { Pool, PoolClient } from 'pg';
 import { GroupAccess, GroupCapability, gErr, tx } from './group.access';
 import { Holding, OwnershipMathError, effectiveInterests, fracToPercentString, parsePercentage } from './group-ownership-math';
-import { validatePolicy } from './group-policy-rules';
+import { isPolicyV2, validatePolicy } from './group-policy-rules';
 
 export const FORMATION_TYPES = ['business_acquisition', 'internally_formed', 'common_control', 'investment_entity_exception'] as const;
 export const EQUITY_COMPONENTS = ['share_capital', 'share_premium', 'statutory_reserve', 'other_reserves', 'retained_earnings', 'other_equity'] as const;
@@ -111,6 +111,8 @@ export class GroupConsolidationService {
 
   // ------------------------------------------------------------------ accounting policy versions
   async createPolicy(user: string, groupId: string, i: { framework: string; from: string; to: string | null; policy: unknown }) {
+    // Batch 1 (legacy) policies remain stored and untouched; new versions must use the corrected schema 2.
+    if (!isPolicyV2(i.policy)) throw gErr(400, 'GROUP_POLICY_SCHEMA_OUTDATED', 'New policy versions must use policy_schema 2');
     const issues = validatePolicy(i.framework, i.policy);
     if (issues.length) throw gErr(400, 'GROUP_POLICY_INVALID', 'The policy is not valid for the framework', { issues });
     return tx(this.db, async (c) => {

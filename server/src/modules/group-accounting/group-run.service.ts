@@ -5,6 +5,7 @@ import { cents, money } from '../accounting/cutover-supplements';
 import { GroupAccess, GroupCapability, gErr, tx } from './group.access';
 import { buildReport, snapshotBalanced } from './group-report';
 import { GroupEliminationService, ELIMINATION_COVERAGE } from './group-elimination.service';
+import { EvalResult, GroupAcquisitionService, OUTSTANDING_TREATMENTS } from './group-acquisition.service';
 import { CompanyStatements, SourceDriftError, captureCompanyStatements, statementInputFingerprint } from './group-statements';
 
 type Runner = Pick<Pool | PoolClient, 'query'>;
@@ -22,6 +23,7 @@ type Inputs = {
   balances: Array<{ company_id: string; company_account_id: string; code: string; name: string; name_ar: string | null; account_type: string; statement_category: string; debit: string; credit: string; group_account_id: string }>;
   source_fingerprint: string;
   config_fingerprint: string;
+  acquisition_results?: EvalResult[];
 };
 
 class StaleApprovalSnapshot extends Error {}
@@ -44,6 +46,9 @@ export class GroupRunService {
     }
     const hasPolicy = (await r.query("SELECT 1 FROM group_accounting_policy_versions WHERE group_id=$1 AND status='approved' AND effective_from <= $2::date AND (effective_to IS NULL OR effective_to >= $2::date) LIMIT 1", [groupId, end])).rows.length > 0;
     const acquired = new Set((await r.query<{ id: string }>("SELECT investee_group_company_id id FROM group_acquisition_records WHERE group_id=$1 AND status='approved'", [groupId])).rows.map((x) => x.id));
+    // Batch 2A: a part-owned subsidiary is admitted only when an approved acquisition MEASUREMENT exists; the engine then re-proves every input (ownership, policy, opening continuity, tax, roles).
+    const measured = new Set((await r.query<{ id: string }>(
+      "SELECT a.investee_group_company_id id FROM group_acquisition_measurements m JOIN group_acquisition_records a ON a.id=m.acquisition_record_id WHERE m.group_id=$1 AND m.status='approved' AND a.status='approved'", [groupId])).rows.map((x) => x.id));
     const invs = (await r.query<{ id: string; investor: string; investee: string; classification: string; pct: string; from: string; to: string | null; a_id: string | null; reason: string | null }>(
       `SELECT id, investor_group_company_id investor, investee_group_company_id investee, classification, ownership_percentage::text pct, effective_from::text "from", effective_to::text "to", control_assessment_id a_id, exclusion_reason reason
          FROM group_investments WHERE group_id=$1 ORDER BY effective_from, id`, [groupId])).rows;
@@ -67,10 +72,10 @@ export class GroupRunService {
       if (!cur) { blockers.push({ code: 'UNCLASSIFIED_ENTITY', ...co }); continue; }
       if (overlapping.length > 1 || cur.from > start || (cur.to !== null && cur.to < end)) blockers.push({ code: 'MID_PERIOD_STRUCTURE_CHANGE', ...co, detail: 'acquisition_or_disposal_accounting_not_supported' });
       if (cur.classification === 'subsidiary' && !roleOf.has(g.id)) blockers.push({ code: 'SUBSIDIARY_CHAIN_BROKEN', ...co });
-      if (cur.classification === 'subsidiary' && !FULL_OWNERSHIP.test(cur.pct)) {
+      if (cur.classification === 'subsidiary' && !FULL_OWNERSHIP.test(cur.pct) && !measured.has(g.id)) {
         // Aggregating a part-owned subsidiary at 100% would overstate the group's share. Not a standalone fix: it stays blocked until the consolidation engine (NCI, acquisition accounting) exists.
         blockers.push({ code: 'SUBSIDIARY_PARTIAL_OWNERSHIP_UNSUPPORTED', ...co, ownership_percentage: cur.pct,
-          missing: [...(hasPolicy ? [] : ['approved_accounting_policy']), ...(acquired.has(g.id) ? [] : ['approved_acquisition_record']), 'nci_consolidation_engine'] });
+          missing: [...(hasPolicy ? [] : ['approved_accounting_policy']), ...(acquired.has(g.id) ? [] : ['approved_acquisition_record']), 'approved_acquisition_measurement'] });
       }
       if (cur.classification !== 'subsidiary') notAggregated.push({ ...co, classification: cur.classification, ownership_percentage: cur.pct, exclusion_reason: cur.reason, control_assessment: cur.a_id ? assessments.get(cur.a_id) ?? null : null });
       if (cur.classification !== 'excluded' && cur.a_id && !assessments.has(cur.a_id)) blockers.push({ code: 'ASSESSMENT_NOT_APPROVED', ...co });
@@ -126,8 +131,13 @@ export class GroupRunService {
       not_aggregated: notAggregated,
     };
     const source_fingerprint = fingerprint(companies.map((c) => [c.company_id, c.company_fingerprint]));
-    const config_fingerprint = fingerprint({ perimeter, accounts, mappingsUsed, policies: companies.map((c) => [c.company_id, c.accounting_framework, c.functional_currency]) });
-    return { blockers, perimeter, companies, accounts, balances, source_fingerprint, config_fingerprint };
+    // Acquisition accounting (Batch 2A). Without any approved measurement nothing is added anywhere, so fingerprints of runs without it are byte-identical to before.
+    const acq = await new GroupAcquisitionService(this.db).evaluate(r, { groupId, start, end, parentGroupCompanyId: parent?.id ?? null,
+      companies: companies.map((c) => ({ company_id: c.company_id, group_company_id: c.group_company_id, company_name: c.company_name })), accounts, balances, activeAccounts: activeGroupAccount,
+      investments: invs.map((i) => ({ investor: i.investor, investee: i.investee, classification: i.classification, pct: i.pct, from: i.from, to: i.to })) });
+    blockers.push(...acq.blockers);
+    const config_fingerprint = fingerprint({ perimeter, accounts, mappingsUsed, policies: companies.map((c) => [c.company_id, c.accounting_framework, c.functional_currency]), ...(acq.fingerprintPart ? { acquisition: acq.fingerprintPart } : {}) });
+    return { blockers, perimeter, companies, accounts, balances, source_fingerprint, config_fingerprint, acquisition_results: acq.results };
   }
 
   async readiness(user: string, groupId: string, start: string, end: string) {
@@ -190,8 +200,9 @@ export class GroupRunService {
         [run.id, b.company_id, b.company_account_id, b.code, b.name, b.name_ar, b.account_type, b.statement_category, b.debit, b.credit, b.group_account_id]);
       await c.query('INSERT INTO group_run_statements(run_id,per_company,intercompany_period_transactions) VALUES($1,$2,$3)',
         [run.id, JSON.stringify(statements), await elim.periodTransactionCount(c, ids, start, end)]);
+      if (i.acquisition_results?.length) await new GroupAcquisitionService(this.db).persist(c, groupId, run.id, i.acquisition_results);
       const proposals = await elim.generate(c, groupId, run.id, i.companies.map((k) => ({ company_id: k.company_id, group_company_id: k.group_company_id })), start, end, i.balances);
-      await this.access.audit(c, groupId, user, 'group.run.captured', 'group_run', run.id, null, { run_no: no, period_start: start, period_end: end, source_fingerprint: i.source_fingerprint, config_fingerprint: i.config_fingerprint, companies: ids, elimination_proposals: proposals });
+      await this.access.audit(c, groupId, user, 'group.run.captured', 'group_run', run.id, null, { acquisition_results: i.acquisition_results?.length ?? 0, run_no: no, period_start: start, period_end: end, source_fingerprint: i.source_fingerprint, config_fingerprint: i.config_fingerprint, companies: ids, elimination_proposals: proposals });
       return { id: run.id, run_no: no, status: 'draft', source_fingerprint: i.source_fingerprint, elimination_proposals: proposals };
     }, 'REPEATABLE READ');
   }
@@ -236,7 +247,12 @@ export class GroupRunService {
     const d = await this.load(this.db, runId);
     const approved = new Set(d.journals.filter((j) => j.status === 'approved').map((j) => j.id));
     const report = buildReport(d.accounts, d.companies, d.balances, d.lines.filter((l) => approved.has(l.journal_id)));
+    const acq = await new GroupAcquisitionService(this.db).list(this.db, groupId, runId);
+    const consolidation = acq.length === 0 ? {} : { consolidation: { status: 'partial_consolidation_batch_2a', ready_for_final_accountant_review: false, label: 'not_complete_consolidation',
+      outstanding_treatments: OUTSTANDING_TREATMENTS, acquisition_results: acq.map((x) => ({ id: x.id, investee_group_company_id: x.investee_group_company_id, rule_set: x.rule_set, rule_set_version: x.rule_set_version, status: x.status, goodwill_carrying: x.goodwill_carrying, nci_closing: x.nci_close,
+        summary: { acquisition: x.result.acquisition, period: x.result.period, closing: x.result.closing, contingent_consideration: x.result.contingent_consideration }, version: x.version })) } };
     return {
+      ...consolidation,
       run: { id: d.run.id, period_start: d.run.period_start, period_end: d.run.period_end, run_no: d.run.run_no, status: d.run.status, source_fingerprint: d.run.source_fingerprint, approved_at: d.run.approved_at },
       pending_adjustments: d.journals.filter((j) => j.status === 'draft').length,
       perimeter: d.run.perimeter, intercompany: d.run.intercompany, intercompany_coverage: ELIMINATION_COVERAGE,
@@ -291,6 +307,20 @@ export class GroupRunService {
     });
   }
 
+  // ------------------------------------------------------------------ acquisition accounting results (Batch 2A)
+  async acquisitionResults(user: string, groupId: string, runId: string) {
+    await this.runAccess(user, groupId, runId, 'group.view');
+    return { outstanding_treatments: OUTSTANDING_TREATMENTS, ready_for_final_accountant_review: false, results: await new GroupAcquisitionService(this.db).list(this.db, groupId, runId) };
+  }
+  async applyAcquisition(user: string, groupId: string, runId: string, resultId: string, version: number, reason: string) {
+    return new GroupAcquisitionService(this.db).apply(user, groupId, runId, resultId, version, reason, (c) => this.runAccess(user, groupId, runId, 'group.elimination.decide', c, true), async (c) => {
+      const run = (await c.query<{ period_start: string; period_end: string }>('SELECT period_start::text, period_end::text FROM group_runs WHERE id=$1', [runId])).rows[0]!;
+      // Recomputed on a fresh read-committed connection: the apply transaction holds the run lock, so every committed change is visible there.
+      const live = await this.compute(this.db, groupId, run.period_start, run.period_end);
+      return { blockers: live.blockers, acquisition_results: live.acquisition_results ?? [] };
+    });
+  }
+
   // ------------------------------------------------------------------ approval (internal review only)
   async approve(user: string, groupId: string, runId: string, version: number, note: string | null) {
     // The REPEATABLE READ snapshot is taken before the lock wait; when a writer committed in between, retry with a fresh snapshot (the lock is released on rollback, writers hold it only briefly).
@@ -313,12 +343,15 @@ export class GroupRunService {
       // We now hold the lock (no writer can add or approve anything), so a separate read-committed connection sees every committed adjustment and proposal.
       const sig = (r: Runner) => r.query<{ s: string }>(
         `SELECT COALESCE((SELECT string_agg(id||':'||status||':'||version, ',' ORDER BY id) FROM group_adjustment_journals WHERE run_id=$1),'')||'|'||
-                COALESCE((SELECT string_agg(id||':'||status||':'||version, ',' ORDER BY id) FROM group_elimination_proposals WHERE run_id=$1),'') s`, [runId]).then((x) => x.rows[0]!.s);
+                COALESCE((SELECT string_agg(id||':'||status||':'||version, ',' ORDER BY id) FROM group_elimination_proposals WHERE run_id=$1),'')||'|'||
+                COALESCE((SELECT string_agg(id||':'||status||':'||version, ',' ORDER BY id) FROM group_run_acquisition_results WHERE run_id=$1),'') s`, [runId]).then((x) => x.rows[0]!.s);
       if (await sig(c) !== await sig(this.db)) throw new StaleApprovalSnapshot();
       const pending = Number((await this.db.query<{ n: string }>("SELECT COUNT(*)::text n FROM group_adjustment_journals WHERE run_id=$1 AND status='draft'", [runId])).rows[0]!.n);
       if (pending > 0) throw gErr(409, 'GROUP_RUN_PENDING_ADJUSTMENTS', 'Approve or cancel every draft adjustment first', { pending });
       const openElim = Number((await this.db.query<{ n: string }>("SELECT COUNT(*)::text n FROM group_elimination_proposals WHERE run_id=$1 AND status IN ('proposed','unresolved')", [runId])).rows[0]!.n);
       if (openElim > 0) throw gErr(409, 'GROUP_RUN_ELIMINATIONS_PENDING', 'Apply or dismiss (with a documented reason) every intercompany elimination proposal first', { open: openElim });
+      const openAcq = Number((await this.db.query<{ n: string }>("SELECT COUNT(*)::text n FROM group_run_acquisition_results WHERE run_id=$1 AND status='proposed'", [runId])).rows[0]!.n);
+      if (openAcq > 0) throw gErr(409, 'GROUP_RUN_ACQUISITION_PENDING', 'Apply every acquisition accounting result first', { open: openAcq });
       const live = await this.compute(c, groupId, run.period_start, run.period_end);
       if (live.blockers.length) throw gErr(409, 'GROUP_RUN_INPUTS_INCOMPLETE', 'Required inputs are no longer complete', { blockers: live.blockers });
       if (live.source_fingerprint !== run.source_fingerprint) throw gErr(409, 'GROUP_RUN_SOURCE_DRIFT', 'Company ledgers changed after the run was captured; capture a new run');
