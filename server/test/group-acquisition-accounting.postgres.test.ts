@@ -225,6 +225,68 @@ describeDatabase('group acquisition accounting, Batch 2A (PostgreSQL)', () => {
     expect([stale.status, stale.json.code]).toEqual([409, 'GROUP_ACQUISITION_RESULT_STALE']);
   }, 120_000);
 
+  it('two-period rollforward: balanced journals each year, cumulative (not duplicated) balances, partial results block statements and flag CSV, approved runs stay partial', async () => {
+    const f = await structure('roll');
+    const { m } = await full(f);
+    const cap1 = (await f.capture('26')).json.id as string;
+    const x1 = (await f.c.req('GET', `/groups/${f.g}/runs/${cap1}/acquisition-results`)).json.results[0];
+    await f.ok(f.c.req('POST', `/groups/${f.g}/runs/${cap1}/acquisition-results/${x1.id}/apply`, { version: x1.version, reason: 'r' }));
+    // Statements stay blocked on a draft run with an applied result, and again after approval.
+    for (const path of ['statements/cash-flow', 'statements/equity']) expect((await f.c.req('GET', `/groups/${f.g}/runs/${cap1}/${path}`)).json).toMatchObject({ status: 'blocked', blockers: expect.arrayContaining(['GROUP_ACQUISITION_PARTIAL_CONSOLIDATION']) });
+    await f.ok(f.c.req('POST', `/groups/${f.g}/runs/${cap1}/approve`, { version: 1, note: 'ok' }));
+    const csv1 = await f.c.req('GET', `/groups/${f.g}/runs/${cap1}/export.csv`);
+    expect((csv1 as unknown as { text: string }).text).toMatch(/PARTIAL CONSOLIDATION/);
+    for (const path of ['statements/cash-flow', 'statements/equity']) expect((await f.c.req('GET', `/groups/${f.g}/runs/${cap1}/${path}`)).json.status).toBe('blocked');
+    expect((await f.c.req('GET', `/groups/${f.g}/runs/${cap1}/report`)).json.consolidation).toMatchObject({ ready_for_final_accountant_review: false, status: 'partial_consolidation_batch_2a' });
+    const journalsBefore = await h.q("SELECT j.id, md5(string_agg(l.group_account_id||':'||l.debit||':'||l.credit, '|' ORDER BY l.id)) h FROM group_adjustment_journals j JOIN group_adjustment_lines l ON l.journal_id=j.id WHERE j.run_id=$1 GROUP BY j.id", [cap1]);
+    // Year 2.
+    await f.step.input(m.id, '27');
+    const cap2 = (await f.capture('27')).json.id as string;
+    const x2 = (await f.c.req('GET', `/groups/${f.g}/runs/${cap2}/acquisition-results`)).json.results[0];
+    await f.ok(f.c.req('POST', `/groups/${f.g}/runs/${cap2}/acquisition-results/${x2.id}/apply`, { version: x2.version, reason: 'r2' }));
+    for (const run of [cap1, cap2]) {
+      const t = (await h.q<{ d: string; c: string; n: number }>("SELECT SUM(l.debit)::text d, SUM(l.credit)::text c, COUNT(*)::int n FROM group_adjustment_journals j JOIN group_adjustment_lines l ON l.journal_id=j.id WHERE j.run_id=$1 AND j.category='acquisition_adjustment'", [run]))[0]!;
+      expect(t.n).toBeGreaterThan(0); expect(t.d).toBe(t.c);
+    }
+    // Prior-year effects are not repeated: goodwill and NCI are cumulative balances, not summed across years.
+    const rep2 = (await f.c.req('GET', `/groups/${f.g}/runs/${cap2}/report`)).json;
+    const bal = (code: string) => rep2.accounts.find((a: { code: string }) => a.code === code).adjusted;
+    expect([bal('G-GW'), bal('G-NCI'), bal('G-DTL')]).toEqual(['116.00', '224.80', '16.00']);
+    // The approved year-1 journals did not change.
+    expect(await h.q("SELECT j.id, md5(string_agg(l.group_account_id||':'||l.debit||':'||l.credit, '|' ORDER BY l.id)) h FROM group_adjustment_journals j JOIN group_adjustment_lines l ON l.journal_id=j.id WHERE j.run_id=$1 GROUP BY j.id", [cap1])).toEqual(journalsBefore);
+    // Comparative against a prior run containing partial results is blocked.
+    await f.ok(f.c.req('POST', `/groups/${f.g}/runs/${cap2}/approve`, { version: 1, note: 'ok' }));
+    const cmp = await f.c.req('GET', `/groups/${f.g}/runs/${cap2}/statements/comparative?prior_run_id=${cap1}`);
+    expect(cmp.json).toMatchObject({ status: 'blocked', blockers: ['GROUP_ACQUISITION_PARTIAL_CONSOLIDATION'] });
+  }, 180_000);
+
+  it('direct SQL: approval/withdrawal transitions cannot alter captured results, and a withdrawn measurement cannot be applied (revalidation)', async () => {
+    const f = await structure('trans');
+    const { m } = await full(f);
+    const cap = (await f.capture('26')).json.id as string;
+    const x = (await f.c.req('GET', `/groups/${f.g}/runs/${cap}/acquisition-results`)).json.results[0];
+    const snap = async () => (await h.q("SELECT result_hash, goodwill_carrying::text g, nci_close::text n, status FROM group_run_acquisition_results WHERE id=$1", [x.id]))[0]!;
+    const before = await snap();
+    // Illegal transitions straight in SQL.
+    for (const q of ["UPDATE group_acquisition_measurements SET status='draft' WHERE id=$1", "UPDATE group_acquisition_measurements SET rule_set='smes_2015' WHERE id=$1", "UPDATE group_acquisition_measurements SET nci_basis='fair_value' WHERE id=$1"])
+      await expect(h.db.query(q, [m.id])).rejects.toThrow(/GROUP_ACQUISITION_RECORD_IMMUTABLE/);
+    // Withdraw through the API: the stored result is unchanged, but the live recompute no longer includes it, so apply is refused.
+    await f.ok(f.c.req('POST', `/groups/${f.g}/acquisition-measurements/${m.id}/withdraw`, { version: (await h.q<{ version: number }>('SELECT version FROM group_acquisition_measurements WHERE id=$1', [m.id]))[0]!.version, reason: 'withdrawn after capture' }));
+    expect(await snap()).toEqual(before);
+    const ap = await f.c.req('POST', `/groups/${f.g}/runs/${cap}/acquisition-results/${x.id}/apply`, { version: x.version, reason: 'should fail' });
+    expect(ap.status).toBe(409);
+    expect((await h.q('SELECT COUNT(*)::int n FROM group_adjustment_journals WHERE run_id=$1', [cap]))[0]!.n).toBe(0);
+    // Withdrawn is final; applied-result status cannot be rewound.
+    await expect(h.db.query("UPDATE group_acquisition_measurements SET status='approved' WHERE id=$1", [m.id])).rejects.toThrow(/GROUP_ACQUISITION_RECORD_IMMUTABLE/);
+    const g2 = await structure('trans2'); const { m: m2 } = await full(g2);
+    const cap2 = (await g2.capture('26')).json.id as string;
+    const y = (await g2.c.req('GET', `/groups/${g2.g}/runs/${cap2}/acquisition-results`)).json.results[0];
+    await g2.ok(g2.c.req('POST', `/groups/${g2.g}/runs/${cap2}/acquisition-results/${y.id}/apply`, { version: y.version, reason: 'r' }));
+    await expect(h.db.query("UPDATE group_run_acquisition_results SET status='proposed' WHERE id=$1", [y.id])).rejects.toThrow(/GROUP_ACQUISITION_RESULT_IMMUTABLE/);
+    await expect(h.db.query("UPDATE group_run_acquisition_results SET result_hash='x' WHERE id=$1", [y.id])).rejects.toThrow(/GROUP_ACQUISITION_RESULT_IMMUTABLE/);
+    expect(m2.id).toBeTruthy();
+  }, 180_000);
+
   it('permissions and tenant isolation: capability checks, hidden companies and non-members', async () => {
     const f = await structure('perm');
     await full(f);

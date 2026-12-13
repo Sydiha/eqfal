@@ -264,7 +264,7 @@ export class GroupRunService {
   async exportCsv(user: string, groupId: string, runId: string): Promise<string> {
     const rep = await this.report(user, groupId, runId, 'group.report.export');
     const esc = (v: string) => (/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""');
-    const rows: string[][] = [['PRELIMINARY GROUP AGGREGATION — NOT CONSOLIDATED FINANCIAL STATEMENTS — INTERNAL REVIEW ONLY'], [`Run ${rep.run.run_no}`, rep.run.period_start, rep.run.period_end, rep.run.status, rep.run.source_fingerprint],
+    const rows: string[][] = [['PRELIMINARY GROUP AGGREGATION — NOT CONSOLIDATED FINANCIAL STATEMENTS — INTERNAL REVIEW ONLY'], ...('consolidation' in rep ? [['PARTIAL CONSOLIDATION (BATCH 2A) — NOT COMPLETE CONSOLIDATED FINANCIAL STATEMENTS — OUTSTANDING: ' + OUTSTANDING_TREATMENTS.join(', ')]] : []), [`Run ${rep.run.run_no}`, rep.run.period_start, rep.run.period_end, rep.run.status, rep.run.source_fingerprint],
       ['code', 'name_en', 'name_ar', 'category', ...rep.companies.map((c) => c.company_name), 'aggregated', 'adjustments', 'adjusted']];
     for (const a of rep.accounts) rows.push([a.code, a.name_en, a.name_ar, a.statement_category, ...rep.companies.map((c) => a.by_company[c.company_id] ?? '0.00'), a.aggregated, a.adjustments, a.adjusted]);
     await tx(this.db, async (c) => { await this.access.audit(c, groupId, user, 'group.run.exported', 'group_run', runId, null, { format: 'csv' }); });
