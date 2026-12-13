@@ -4,7 +4,7 @@ import { Dialog } from './Dialog';
 import { Field, FieldErrors, focusFirstInvalid, hasErrors } from './GroupFields';
 import { StatusBadge, WorkspaceState } from './SharedUI';
 import { GroupAccount, groupApi, jsonInit } from './groupApi';
-import { useGroupError } from './GroupAccounting';
+import { ReasonDialog, useGroupError } from './GroupAccounting';
 
 type Proposal = { id: string; elimination_type: string; company_a_name: string; company_b_name: string; amount_a: string; amount_b: string; difference: string; blockers: string[]; status: string; decision_reason: string | null; evidence_reference: string | null; version: number };
 type Eliminations = { coverage: { not_covered: string[] }; proposals: Proposal[]; summary: { open: number; unresolved_difference_total: string } };
@@ -20,10 +20,11 @@ export function GroupRunExtras({ groupId, runId, runStatus, has, accounts, onCha
   groupId: string; runId: string; runStatus: string; has: (c: string) => boolean; accounts: GroupAccount[]; onChanged: () => void; onUnauthorized: () => void;
 }) {
   const { t } = useTranslation();
-  const [tab, setTab] = useState<'elim' | 'equity' | 'cash' | 'comparative' | 'restate'>('elim');
+  const [tab, setTab] = useState<'elim' | 'acq' | 'equity' | 'cash' | 'comparative' | 'restate'>('elim');
   return <div className="ga-section" data-testid="group-run-extras">
-    <div className="ga-tabs" role="tablist">{(['elim', 'equity', 'cash', 'comparative', 'restate'] as const).map((k) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'is-active' : ''} onClick={() => setTab(k)}>{t(`groupAccounting.ext.tabs.${k}`)}</button>)}</div>
+    <div className="ga-tabs" role="tablist">{(['elim', 'acq', 'equity', 'cash', 'comparative', 'restate'] as const).map((k) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'is-active' : ''} onClick={() => setTab(k)}>{k === 'acq' ? t('groupAcquisition.results.tab') : t(`groupAccounting.ext.tabs.${k}`)}</button>)}</div>
     {tab === 'elim' && <Eliminations {...{ groupId, runId, runStatus, has, onChanged, onUnauthorized }} />}
+    {tab === 'acq' && <AcquisitionResults {...{ groupId, runId, runStatus, has, onChanged, onUnauthorized }} />}
     {tab === 'equity' && <StatementView kind="equity" {...{ groupId, runId, onUnauthorized }} />}
     {tab === 'cash' && <StatementView kind="cash-flow" {...{ groupId, runId, onUnauthorized }} />}
     {tab === 'comparative' && <Comparative {...{ groupId, runId, onUnauthorized }} />}
@@ -192,4 +193,24 @@ function RestatementDialog({ accounts, ar, onClose, onSave }: { accounts: GroupA
     {fe['balance'] && <p className="ga-field-error" role="alert">{fe['balance']}</p>}
     <div><button type="button" onClick={() => setLines([...lines, { account: '', debit: '', credit: '' }])}>{t('groupAccounting.addLine')}</button></div>
     <div className="pt-actions"><button type="button" onClick={onClose}>{t('groupAccounting.cancel')}</button><button type="submit" className="pt-primary">{t('groupAccounting.save')}</button></div></form></Dialog>;
+}
+
+type AcqRes = { id: string; rule_set: string; status: string; goodwill_carrying: string; nci_close: string; version: number; result: { adjusted_profit?: string; reported_profit?: string } };
+function AcquisitionResults({ groupId, runId, runStatus, has, onChanged, onUnauthorized }: { groupId: string; runId: string; runStatus: string; has: (c: string) => boolean; onChanged: () => void; onUnauthorized: () => void }) {
+  const { t } = useTranslation(); const err = useGroupError();
+  const { data, m, reload } = useLoad<{ outstanding_treatments: string[]; results: AcqRes[] }>(`/api/groups/${groupId}/runs/${runId}/acquisition-results`, onUnauthorized);
+  const [dlg, setDlg] = useState<AcqRes | null>(null); const [problem, setProblem] = useState<string | null>(null);
+  if (m) return <WorkspaceState tone="error">{m}</WorkspaceState>;
+  if (!data) return <WorkspaceState>{t('groupAcquisition.loading')}</WorkspaceState>;
+  const can = runStatus === 'draft' && has('group.elimination.decide') && has('group.adjustment.approve');
+  return <div data-testid="group-acquisition-results">
+    <div role="note" className="ga-banner"><strong>{t('groupAcquisition.results.notFinal')}</strong><ul className="ga-blockers">{data.outstanding_treatments.map((k) => <li key={k}>{t(`groupAcquisition.results.outstanding.${k}`, { defaultValue: k })}</li>)}</ul></div>
+    {problem && <WorkspaceState tone="error">{problem}</WorkspaceState>}
+    {data.results.length === 0 ? <WorkspaceState>{t('groupAcquisition.results.empty')}</WorkspaceState> : <div className="ptx-table-wrap"><table className="ptx-table ga-stack"><thead><tr><th>{t('groupAcquisition.results.rule')}</th><th>{t('groupAcquisition.results.adjusted')}</th><th>{t('groupAcquisition.results.goodwill')}</th><th>{t('groupAcquisition.results.nci')}</th><th>{t('groupAcquisition.status')}</th><th>{t('groupAcquisition.actions')}</th></tr></thead><tbody>
+      {data.results.map((r) => <tr key={r.id}><td data-label={t('groupAcquisition.results.rule')}>{t(`groupAcquisition.meas.ruleSets.${r.rule_set}`, { defaultValue: r.rule_set })}</td><td data-label={t('groupAcquisition.results.adjusted')}>{num(r.result.adjusted_profit ?? '—')}</td><td data-label={t('groupAcquisition.results.goodwill')}>{num(r.goodwill_carrying)}</td><td data-label={t('groupAcquisition.results.nci')}>{num(r.nci_close)}</td>
+        <td data-label={t('groupAcquisition.status')}><StatusBadge status={r.status === 'applied' ? 'open' : 'draft'}>{t(`groupAcquisition.statusValues.${r.status}`, { defaultValue: r.status })}</StatusBadge></td>
+        <td data-label={t('groupAcquisition.actions')}>{r.status === 'proposed' && can && <button type="button" onClick={() => setDlg(r)}>{t('groupAcquisition.results.apply')}</button>}</td></tr>)}</tbody></table></div>}
+    <p className="ga-small">{t('groupAcquisition.results.applyHelp')}</p>
+    {dlg && <ReasonDialog title={t('groupAcquisition.results.applyTitle')} onClose={() => setDlg(null)} onSave={async (reason) => { try { await groupApi(`/api/groups/${groupId}/runs/${runId}/acquisition-results/${dlg.id}/apply`, jsonInit('POST', { version: dlg.version, reason }), onUnauthorized); setDlg(null); setProblem(null); reload(); onChanged(); } catch (e) { setDlg(null); setProblem(err(e)); reload(); } }} />}
+  </div>;
 }

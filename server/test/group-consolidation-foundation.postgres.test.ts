@@ -10,8 +10,9 @@ describeDatabase('group consolidation foundation (PostgreSQL)', () => {
   beforeAll(async () => { h = await startHarness(); });
   afterAll(() => h.close());
 
-  const IFRS = { nci_measurement: 'fair_value', goodwill_subsequent: 'impairment_only', unrealized_profit_method: 'manual_evidenced', deferred_tax_on_eliminations: 'recognise_with_evidence', common_control_treatment: 'unsupported', investment_entity_treatment: 'unsupported' };
-  const SMES = { ...IFRS, nci_measurement: 'proportionate_share_of_net_assets', goodwill_subsequent: 'amortise_over_useful_life' };
+  // Policy schema 2 (Batch 2A corrected the Batch 1 matrix; schema-1 versions are no longer accepted for NEW versions but stay readable).
+  const IFRS = { policy_schema: '2', goodwill_subsequent: 'impairment_only', unrealized_profit_method: 'manual_evidenced', deferred_tax_applicability: 'applies_evidenced', common_control_treatment: 'unsupported', investment_entity_treatment: 'unsupported' };
+  const SMES = { ...IFRS, goodwill_subsequent: 'amortise_over_useful_life', smes_third_edition_application_date: '2027-01-01' };
 
   async function fixture(label: string) {
     const owner = await h.user(`${label}-own`);
@@ -138,7 +139,7 @@ describeDatabase('group consolidation foundation (PostgreSQL)', () => {
     const post = (framework: string, policy: unknown, extra: Record<string, unknown> = {}) => f.c.req('POST', `/groups/${f.g}/policies`, { framework, effective_from: '2026-01-01', policy, ...extra });
     const bad = await post('IFRS for SMEs', IFRS);
     expect([bad.status, bad.json.code]).toEqual([400, 'GROUP_POLICY_INVALID']);
-    expect(bad.json.details.issues.map((i: { field: string }) => i.field).sort()).toEqual(['goodwill_subsequent', 'nci_measurement']);
+    expect(bad.json.details.issues.map((i: { field: string }) => i.field).sort()).toEqual(['goodwill_subsequent', 'smes_third_edition_application_date']);
     expect((await post('Other / accountant-reviewed', IFRS)).json.code).toBe('GROUP_POLICY_INVALID');
     expect((await post('IFRS', { ...IFRS, common_control_treatment: 'consolidate' })).status).toBe(400);
     const v1 = (await post('IFRS', IFRS)).json;
@@ -152,7 +153,7 @@ describeDatabase('group consolidation foundation (PostgreSQL)', () => {
     await expect(h.db.query('UPDATE group_accounting_policy_versions SET effective_from=$2 WHERE id=$1', [v1.id, '2025-01-01'])).rejects.toThrow(/GROUP_POLICY_IMMUTABLE/);
     await expect(h.db.query('DELETE FROM group_accounting_policy_versions WHERE id=$1', [v1.id])).rejects.toThrow(/GROUP_POLICY_IMMUTABLE/);
     // A change needs a new version; two approved versions may not overlap; end-dating makes room, once.
-    const v2 = (await post('IFRS', { ...IFRS, nci_measurement: 'proportionate_share_of_net_assets' }, { effective_from: '2027-01-01' })).json;
+    const v2 = (await post('IFRS', { ...IFRS, deferred_tax_applicability: 'not_applicable_evidenced' }, { effective_from: '2027-01-01' })).json;
     expect(v2.version_no).toBe(2);
     const overlap = await f.c.req('POST', `/groups/${f.g}/policies/${v2.id}/approve`, { version: v2.version, accountant_reference: 'memo 2' });
     expect([overlap.status, overlap.json.code]).toEqual([409, 'GROUP_POLICY_OVERLAP']);
@@ -194,7 +195,7 @@ describeDatabase('group consolidation foundation (PostgreSQL)', () => {
     const qs = 'period_start=2026-01-01&period_end=2026-12-31';
     const ready = (await f.c.req('GET', `/groups/${f.g}/readiness?${qs}`)).json;
     const partial = ready.blockers.find((b: { code: string }) => b.code === 'SUBSIDIARY_PARTIAL_OWNERSHIP_UNSUPPORTED');
-    expect(partial).toMatchObject({ ownership_percentage: '70.0000', missing: ['approved_accounting_policy', 'approved_acquisition_record', 'nci_consolidation_engine'] });
+    expect(partial).toMatchObject({ ownership_percentage: '70.0000', missing: ['approved_accounting_policy', 'approved_acquisition_record', 'approved_acquisition_measurement'] });
     expect(ready.ready).toBe(false);
     const cap = await f.c.req('POST', `/groups/${f.g}/runs`, { period_start: '2026-01-01', period_end: '2026-12-31' });
     expect([cap.status, cap.json.code]).toEqual([409, 'GROUP_RUN_BLOCKED']);

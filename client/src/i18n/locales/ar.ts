@@ -4,6 +4,7 @@ import { relatedPartiesAr } from './relatedParties';
 import { externalAuditAr } from './externalAudit';
 import { groupAccountingAr } from './groupAccounting';
 import { groupConsolidationAr } from './groupConsolidation';
+import { groupAcquisitionAr } from './groupAcquisition';
 import { correctionsAr } from './corrections';
 import { bonusReversalAr } from './bonusReversal';
 const ar = {
@@ -674,6 +675,7 @@ const ar = {
   ...externalAuditAr,
   ...groupAccountingAr,
   ...groupConsolidationAr,
+  ...groupAcquisitionAr,
   ...correctionsAr,
   ...bonusReversalAr,
   ...wave01Ar,

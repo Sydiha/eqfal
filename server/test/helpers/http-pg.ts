@@ -32,7 +32,7 @@ export async function startHarness() {
       const text = await res.text();
       let json: any = null;
       try { json = JSON.parse(text); } catch { /* empty */ }
-      return { status: res.status, json };
+      return Object.defineProperty({ status: res.status, json }, "text", { value: text, enumerable: false });
     }
     async login() { const r = await this.req('POST', '/auth/login', { email: this.email, password: PASSWORD }); if (r.status !== 200) throw new Error(`login failed: ${r.status}`); }
   }

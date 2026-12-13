@@ -4,6 +4,7 @@ import { relatedPartiesEn } from './relatedParties';
 import { externalAuditEn } from './externalAudit';
 import { groupAccountingEn } from './groupAccounting';
 import { groupConsolidationEn } from './groupConsolidation';
+import { groupAcquisitionEn } from './groupAcquisition';
 import { correctionsEn } from './corrections';
 import { bonusReversalEn } from './bonusReversal';
 const en = {
@@ -670,6 +671,7 @@ const en = {
   ...externalAuditEn,
   ...groupAccountingEn,
   ...groupConsolidationEn,
+  ...groupAcquisitionEn,
   ...correctionsEn,
   ...bonusReversalEn,
   ...wave01En,

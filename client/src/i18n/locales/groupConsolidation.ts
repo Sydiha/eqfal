@@ -6,8 +6,8 @@ const pick = (node: Leaf | Tree, i: 0 | 1): unknown =>
 
 const dict: Tree = {
   title: ['Consolidation setup', 'إعداد التوحيد'],
-  notice: ['Foundation only. Consolidated statements, non-controlling interests, goodwill and eliminations of investments are not available yet. Every run stays a preliminary aggregation, and nothing here certifies accounting compliance.',
-    'أساس فقط. القوائم الموحّدة وحقوق الأقلية والشهرة واستبعاد الاستثمارات غير متاحة بعد. تبقى كل التشغيلات تجميعًا أوليًا، ولا يشهد أي شيء هنا بالتوافق المحاسبي.'],
+  notice: ['Foundation only. Acquisition accounting (Batch 2A) covers direct holdings; intercompany eliminations, unrealized profit and consolidated cash flow are not available yet. Every run stays a preliminary aggregation, and nothing here certifies accounting compliance.',
+    'أساس فقط. محاسبة الاستحواذ (الدفعة 2A) تغطي الحيازات المباشرة؛ استبعاد المعاملات بين الشركات والأرباح غير المحققة والتدفقات النقدية الموحدة غير متاحة بعد. تبقى كل التشغيلات تجميعًا أوليًا، ولا يشهد أي شيء هنا بالتوافق المحاسبي.'],
   loading: ['Loading…', 'جارٍ التحميل…'], none: ['None', 'لا يوجد'], open: ['Open', 'مفتوح'], actions: ['Actions', 'إجراءات'], status: ['Status', 'الحالة'], save: ['Save', 'حفظ'], cancel: ['Cancel', 'إلغاء'],
   company: ['Company', 'الشركة'], from: ['Effective from', 'ساري من'], to: ['Effective to', 'ساري حتى'], evidence: ['Evidence reference', 'مرجع الدليل'], reason: ['Reason', 'السبب'], version: ['Version', 'الإصدار'],
   fixBelow: ['Fix the fields marked below and try again.', 'صحّح الحقول المعلَّمة أدناه وأعد المحاولة.'],
@@ -58,10 +58,12 @@ const dict: Tree = {
     frameworks: { IFRS: ['IFRS (as endorsed in Saudi Arabia)', 'المعايير الدولية (المعتمدة في السعودية)'], 'IFRS for SMEs': ['IFRS for SMEs (as endorsed in Saudi Arabia)', 'المعيار الدولي للمنشآت الصغيرة والمتوسطة (المعتمد في السعودية)'] },
     fields: {
       nci_measurement: ['Non-controlling interest measurement', 'قياس حقوق الأقلية'], goodwill_subsequent: ['Goodwill after acquisition', 'الشهرة بعد الاستحواذ'], unrealized_profit_method: ['Unrealized intercompany profit', 'الأرباح غير المحققة بين الشركات'],
+      deferred_tax_applicability: ['Deferred tax on fair value adjustments', 'الضريبة المؤجلة على تسويات القيمة العادلة'], smes_third_edition_application_date: ['IFRS for SMEs 2025 first application date (YYYY-MM-DD) or not_applied', 'تاريخ أول تطبيق IFRS للمنشآت الصغيرة والمتوسطة 2025 (YYYY-MM-DD) أو not_applied'],
       deferred_tax_on_eliminations: ['Deferred tax on eliminations', 'الضريبة المؤجلة على الاستبعادات'], common_control_treatment: ['Common-control transactions', 'المعاملات تحت السيطرة المشتركة'], investment_entity_treatment: ['Investment-entity exception', 'استثناء المنشأة الاستثمارية'],
     },
     values: {
       fair_value: ['Fair value', 'القيمة العادلة'], proportionate_share_of_net_assets: ['Proportionate share of net assets', 'الحصة النسبية من صافي الأصول'], impairment_only: ['Impairment testing only', 'اختبار الانخفاض فقط'],
+      applies_evidenced: ['Applies (accountant concluded, with evidence)', 'منطبقة (استنتاج المحاسب مع الدليل)'], not_applicable_evidenced: ['Does not apply (accountant concluded, with evidence)', 'غير منطبقة (استنتاج المحاسب مع الدليل)'],
       amortise_over_useful_life: ['Amortise over useful life', 'الإطفاء على العمر الإنتاجي'], manual_evidenced: ['Manual, evidence-backed', 'يدوي مدعوم بالدليل'], recognise_with_evidence: ['Recognise, with evidence', 'الاعتراف مع الدليل'],
       not_applicable_with_evidence: ['Not applicable, with evidence', 'لا ينطبق، مع الدليل'], unsupported: ['Not supported (blocks runs)', 'غير مدعوم (يحجب التشغيلات)'],
     },
