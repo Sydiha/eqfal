@@ -33,7 +33,10 @@ type Period = {
   ready: boolean;
   disclosed_total: number;
   has_hidden_blockers: boolean;
+  /** Month kept outside EQFAL (cut-over range): it cannot be closed here, so it is never "ready". */
+  external_period?: boolean;
   blockers: {
+    bank_reconciliation?: number;
     documents: number;
     obligations: number;
     bank_transactions: number;
@@ -344,7 +347,9 @@ export function Home({
             ready: acc.ready && p.ready,
             disclosed_total: acc.disclosed_total + p.disclosed_total,
             has_hidden_blockers: acc.has_hidden_blockers || p.has_hidden_blockers,
+            external_period: acc.external_period === true || p.external_period === true,
             blockers: {
+              bank_reconciliation: (acc.blockers.bank_reconciliation ?? 0) + (p.blockers.bank_reconciliation ?? 0),
               documents: acc.blockers.documents + p.blockers.documents,
               obligations: acc.blockers.obligations + p.blockers.obligations,
               bank_transactions: acc.blockers.bank_transactions + p.blockers.bank_transactions,
@@ -355,7 +360,7 @@ export function Home({
               periodic_adjustments: acc.blockers.periodic_adjustments + p.blockers.periodic_adjustments,
             },
           }),
-          { ...yearPeriods[0], blockers: { documents: 0, obligations: 0, bank_transactions: 0, vat: 0, ledger: 0, assets: 0, opening_balances: 0, periodic_adjustments: 0 }, disclosed_total: 0 },
+          { ...yearPeriods[0], blockers: { bank_reconciliation: 0, documents: 0, obligations: 0, bank_transactions: 0, vat: 0, ledger: 0, assets: 0, opening_balances: 0, periodic_adjustments: 0 }, disclosed_total: 0 },
         )
       : null;
   // A selected calendar month with no monthly-close record has no readiness data; never fall back to another month.
@@ -436,6 +441,14 @@ export function Home({
         }),
     },
     {
+      key: "bank_reconciliation",
+      labelAr: "تسوية البنوك",
+      labelEn: "Bank Reconciliation",
+      count: selected?.blockers.bank_reconciliation ?? 0,
+      canOpen: can("bank.view"),
+      navigate: () => navigateToDiscovery("banks", { section: "reconciliation" }),
+    },
+    {
       key: "vat",
       labelAr: "ضريبة القيمة المضافة",
       labelEn: "VAT",
@@ -497,9 +510,17 @@ export function Home({
     },
   ];
 
-  const readyAreas = blockerAreas.filter((item) => item.count === 0).length;
+  // The server decides readiness (`ready`: no blockers and not an external period). Every counted item blocks the close;
+  // there is no severity threshold. Blockers the user may not see are never shown as "complete".
+  const blockingAreas = blockerAreas.filter((item) => item.count > 0);
+  const visibleAreas = blockerAreas.filter((item) => item.canOpen);
+  const restrictedAreas = blockerAreas.length - visibleAreas.length;
+  const readyAreas = visibleAreas.filter((item) => item.count === 0).length;
   const totalBlockers = blockerAreas.reduce((sum, item) => sum + item.count, 0);
-  const readyPercentage = Math.round((readyAreas / blockerAreas.length) * 100);
+  const periodClosed = selected?.status === "closed";
+  const periodExternal = selected?.external_period === true;
+  const periodReady = selected?.ready === true && !periodExternal;
+  const readyPercentage = periodReady ? 100 : visibleAreas.length > 0 ? Math.round((readyAreas / visibleAreas.length) * 100) : 0;
 
   const today = new Date();
   const periodRange = selected
@@ -535,7 +556,7 @@ export function Home({
   // Receivables/payables are all-time open balances; revenue/expenses follow the selected period. Other cards state no scope.
   const kpiScopeLabel = (key: string): string | null => {
     if (key === "amounts_to_collect" || key === "amounts_to_pay") return isArabic ? "كل الأرصدة المفتوحة" : "All open balances";
-    if (key === "current_month_sales" || key === "current_month_purchases_expenses") return monthYear;
+    if (key === "current_month_sales" || key === "current_month_purchases_expenses" || key === "net_profit") return monthYear;
     return null;
   };
 
@@ -571,6 +592,7 @@ export function Home({
   })();
 
   const renderKPIValue = (kpi: typeof kpiMetrics[0]) => {
+    if (kpi.key === "net_profit") return netProfit === null ? (isArabic ? "غير متاح" : "Unavailable") : formatFinancialAmount(netProfit);
     if (!snapshot) {
       return isArabic ? "غير متاح" : "Unavailable";
     }
@@ -594,9 +616,6 @@ export function Home({
     if (kpi.key === "net_profit" && value === (isArabic ? "غير متاح" : "Unavailable")) {
       return value;
     }
-    if (kpi.key === "net_profit") {
-      return value;
-    }
     return `${value} ${isArabic ? "ر.س" : "SAR"}`;
   };
 
@@ -609,7 +628,7 @@ export function Home({
         className="home__ring"
         viewBox="0 0 210 210"
         role="img"
-        aria-label={`${readyAreas}/${blockerAreas.length}`}
+        aria-label={`${readyAreas}/${visibleAreas.length}`}
       >
         <circle cx="105" cy="105" r={radius} fill="none" stroke="#e5e9f0" strokeWidth="22" />
         <circle
@@ -634,30 +653,55 @@ export function Home({
 
   // Monthly performance: the same read-only snapshot endpoint, one request per month of the selected fiscal year.
   // A month whose figures are hidden or unavailable is shown as a gap, never as zero.
-  type MonthPoint = { key: string; start: string; sales: string | null; expenses: string | null };
-  const [chart, setChart] = useState<{ status: "idle" | "loading" | "ready" | "error"; points: MonthPoint[] }>({ status: "idle", points: [] });
-  const chartRequest = useRef(0);
+  // A month that fails to load is a labelled gap of its own; the other months keep their figures. Superseded requests are aborted.
+  type MonthPoint = { key: string; start: string; failed: boolean; sales: string | null; expenses: string | null };
+  const [chart, setChart] = useState<{ status: "idle" | "loading" | "ready"; points: MonthPoint[] }>({ status: "idle", points: [] });
   const chartMonthsKey = availablePeriodsForSelectedYear.map((p) => p.id).join(",");
   useEffect(() => {
     if (!canViewDocumentSummaries || !selectedFiscalYearId || availablePeriodsForSelectedYear.length === 0) { setChart({ status: "idle", points: [] }); return; }
-    const requestId = ++chartRequest.current;
+    const controller = new AbortController();
     setChart({ status: "loading", points: [] });
     const months = availablePeriodsForSelectedYear.slice(0, 12);
     void Promise.all(months.map(async (p): Promise<MonthPoint> => {
-      const params = new URLSearchParams();
-      if (isMonthOnlyPeriodId(p.id)) { params.set("month", p.id.slice(MONTH_PERIOD_PREFIX.length)); params.set("fiscal_year_id", selectedFiscalYearId); }
-      else params.set("period_id", p.id);
-      const response = await fetch(`/api/manager-financial-snapshot?${params.toString()}`, { credentials: "same-origin" });
-      if (response.status === 401) onUnauthorized();
-      if (!response.ok) throw new Error(String(response.status));
-      const payload = (await response.json()) as Partial<FinancialSnapshot>;
-      const pick = (m: SnapshotMetric | undefined) => (m && m.state === "available" ? m.amount : null);
-      return { key: p.id, start: p.period_start.slice(0, 10), sales: pick(payload.metrics?.current_month_sales), expenses: pick(payload.metrics?.current_month_purchases_expenses) };
-    })).then(
-      (points) => { if (requestId === chartRequest.current) setChart({ status: "ready", points }); },
-      () => { if (requestId === chartRequest.current) setChart({ status: "error", points: [] }); },
-    );
+      const gap = { key: p.id, start: p.period_start.slice(0, 10), failed: true, sales: null, expenses: null };
+      try {
+        const params = new URLSearchParams();
+        if (isMonthOnlyPeriodId(p.id)) { params.set("month", p.id.slice(MONTH_PERIOD_PREFIX.length)); params.set("fiscal_year_id", selectedFiscalYearId); }
+        else params.set("period_id", p.id);
+        const response = await fetch(`/api/manager-financial-snapshot?${params.toString()}`, { credentials: "same-origin", signal: controller.signal });
+        if (response.status === 401 && !controller.signal.aborted) onUnauthorized();
+        if (!response.ok) return gap;
+        const payload = (await response.json()) as Partial<FinancialSnapshot>;
+        const pick = (m: SnapshotMetric | undefined) => (m && m.state === "available" ? m.amount : null);
+        return { key: p.id, start: gap.start, failed: false, sales: pick(payload.metrics?.current_month_sales), expenses: pick(payload.metrics?.current_month_purchases_expenses) };
+      } catch {
+        return gap;
+      }
+    })).then((points) => { if (!controller.signal.aborted) setChart({ status: "ready", points }); });
+    return () => controller.abort();
   }, [canViewDocumentSummaries, selectedFiscalYearId, chartMonthsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Net profit: the ledger profit-or-loss statement for exactly the selected scope (never derived from sales and expenses).
+  // Any refusal (permission, unmapped accounts, external period, error) leaves it unavailable.
+  const [netProfit, setNetProfit] = useState<string | null>(null);
+  const profitFrom = scopeRange?.from;
+  const profitTo = scopeRange?.to;
+  const canViewProfit = can("accounting.view");
+  useEffect(() => {
+    setNetProfit(null);
+    if (!canViewProfit || !selectedFiscalYearId || !profitFrom || !profitTo) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ fiscal_year_id: selectedFiscalYearId, start_date: profitFrom, end_date: profitTo });
+    fetch(`/api/financial-statements/profit-or-loss?${params.toString()}`, { credentials: "same-origin", signal: controller.signal })
+      .then(async (response) => {
+        if (response.status === 401 && !controller.signal.aborted) onUnauthorized();
+        if (!response.ok) return;
+        const body = (await response.json()) as { statement?: string; profit_or_loss?: unknown };
+        if (!controller.signal.aborted && body.statement === "profit_or_loss" && typeof body.profit_or_loss === "string" && moneyToMinorUnits(body.profit_or_loss) !== null) setNetProfit(body.profit_or_loss);
+      })
+      .catch(() => { /* stays unavailable */ });
+    return () => controller.abort();
+  }, [canViewProfit, selectedFiscalYearId, profitFrom, profitTo, company]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Recent bank transactions within the selected scope (read-only list the banking page already uses).
   type BankTx = { id: string; transaction_date: string; description: string | null; amount: string; currency_code?: string };
@@ -697,15 +741,12 @@ export function Home({
   const amountText = (value: string | null | "hidden") =>
     value === "hidden" ? (isArabic ? "مقيّد" : "Restricted") : value === null ? unavailableText : `${formatMoney(value)} ${currency}`;
 
-  const needsAction = blockerAreas.filter((a) => a.count > 0 && a.count < 3).length;
-  const blocking = blockerAreas.filter((a) => a.count >= 3).length;
 
   const chartView = () => {
     if (chart.status === "loading") return <p role="status" className="home__muted">{isArabic ? "جارٍ تحميل الأداء الشهري…" : "Loading monthly performance…"}</p>;
-    if (chart.status === "error") return <p role="alert" className="home__muted">{isArabic ? "تعذر تحميل الأداء الشهري." : "Could not load monthly performance."}</p>;
     if (chart.status !== "ready" || chart.points.length === 0) return <p className="home__muted">{unavailableText}</p>;
     const values = chart.points.flatMap((p) => [p.sales, p.expenses]).filter((v): v is string => v !== null).map(Number);
-    if (values.length === 0) return <p className="home__muted">{isArabic ? "لا تتوفر بيانات مالية لهذه السنة." : "No financial data is available for this year."}</p>;
+    if (values.length === 0) return <p className="home__muted" role={chart.points.some((p) => p.failed) ? "alert" : undefined}>{chart.points.every((p) => p.failed) ? (isArabic ? "تعذر تحميل الأداء الشهري." : "Could not load monthly performance.") : (isArabic ? "لا تتوفر بيانات مالية لهذه السنة." : "No financial data is available for this year.")}</p>;
     const max = Math.max(...values, 1);
     const monthName = (start: string) => new Intl.DateTimeFormat(isArabic ? "ar-u-ca-gregory-nu-latn" : "en-US", { month: isArabic ? "2-digit" : "short", timeZone: "UTC" }).format(new Date(`${start}T00:00:00Z`));
     return (
@@ -716,8 +757,8 @@ export function Home({
         </div>
         <div className="home__chart" role="img" aria-label={isArabic ? "الإيرادات والمصروفات الشهرية" : "Monthly revenue and expenses"} data-testid="home-monthly-chart">
           {chart.points.map((p) => (
-            <div key={p.key} className="home__chart-col" title={`${monthName(p.start)} · ${isArabic ? "الإيرادات" : "Revenue"}: ${p.sales === null ? unavailableText : formatMoney(p.sales)} · ${isArabic ? "المصروفات" : "Expenses"}: ${p.expenses === null ? unavailableText : formatMoney(p.expenses)}`}>
-              <div className="home__chart-bars">
+            <div key={p.key} className="home__chart-col" title={p.failed ? `${monthName(p.start)} · ${isArabic ? "تعذر تحميل هذا الشهر" : "Could not load this month"}` : `${monthName(p.start)} · ${isArabic ? "الإيرادات" : "Revenue"}: ${p.sales === null ? unavailableText : formatMoney(p.sales)} · ${isArabic ? "المصروفات" : "Expenses"}: ${p.expenses === null ? unavailableText : formatMoney(p.expenses)}`}>
+              <div className={`home__chart-bars${p.failed ? " is-failed" : ""}`}>
                 <span className={`home__chart-bar home__chart-bar--sales${p.sales === null ? " is-missing" : ""}`} style={{ height: p.sales === null ? undefined : `${Math.max(0, (Number(p.sales) / max) * 100)}%` }} />
                 <span className={`home__chart-bar home__chart-bar--expenses${p.expenses === null ? " is-missing" : ""}`} style={{ height: p.expenses === null ? undefined : `${Math.max(0, (Number(p.expenses) / max) * 100)}%` }} />
               </div>
@@ -725,6 +766,7 @@ export function Home({
             </div>
           ))}
         </div>
+        {chart.points.some((p) => p.failed) && <p className="home__muted" role="status">{isArabic ? "تعذر تحميل بعض الأشهر (الأشرطة المخططة)." : "Some months could not be loaded (hatched bars)."}</p>}
         <p className="home__chart-max">{isArabic ? "أعلى قيمة" : "Peak"}: {formatMoney(String(max))} {currency}</p>
       </>
     );
@@ -833,21 +875,23 @@ export function Home({
                 <div className="home__readiness-top">
                   <div className="home__ring-container">
                     {ring()}
-                    <div className="home__ring-subtitle">{isArabic ? `${readyAreas} من ${blockerAreas.length} مجالات مكتملة` : `${readyAreas} of ${blockerAreas.length} areas completed`}</div>
+                    <div className="home__ring-subtitle">{isArabic ? `${readyAreas} من ${visibleAreas.length} مجالات مكتملة` : `${readyAreas} of ${visibleAreas.length} areas completed`}</div>
                   </div>
                   <ul className="home__readiness-legend">
                     <li><i className="home__legend-dot home__legend-complete" /><span>{isArabic ? "مكتمل" : "Complete"}</span><b>{readyAreas}</b></li>
-                    <li><i className="home__legend-dot home__legend-warning" /><span>{isArabic ? "يحتاج إجراء" : "Needs Action"}</span><b>{needsAction}</b></li>
-                    <li><i className="home__legend-dot home__legend-critical" /><span>{isArabic ? "معوق للإقفال" : "Blocking close"}</span><b>{blocking}</b></li>
+                    <li><i className="home__legend-dot home__legend-critical" /><span>{isArabic ? "معوق للإقفال" : "Blocking close"}</span><b>{blockingAreas.length}</b></li>
+                    {(restrictedAreas > 0 || selected?.has_hidden_blockers) && (
+                      <li><i className="home__legend-dot home__legend-restricted" /><span>{isArabic ? "مقيّد" : "Restricted"}</span><b>{restrictedAreas}</b></li>
+                    )}
                   </ul>
                 </div>
-                {blockerAreas.some((a) => a.count > 0) && (
+                {blockingAreas.length > 0 && (
                   <table className="home__blockers-table">
                     <caption className="eqfal-home__sr-only">{isArabic ? "معوقات الإقفال حسب المجال" : "Close blockers by area"}</caption>
                     <tbody>
-                      {blockerAreas.filter((a) => a.count > 0).map((item) => (
-                        <tr key={item.key} className={item.count >= 3 ? "is-critical" : "is-warning"}>
-                          <th scope="row"><i className={`home__legend-dot ${item.count >= 3 ? "home__legend-critical" : "home__legend-warning"}`} />{isArabic ? item.labelAr : item.labelEn}</th>
+                      {blockingAreas.map((item) => (
+                        <tr key={item.key} className="is-critical">
+                          <th scope="row"><i className="home__legend-dot home__legend-critical" />{isArabic ? item.labelAr : item.labelEn}</th>
                           <td>{item.count}</td>
                           <td>{item.canOpen && <button type="button" className="home__link-button" onClick={item.navigate}>{isArabic ? "معالجة" : "Handle"}</button>}</td>
                         </tr>
@@ -855,14 +899,20 @@ export function Home({
                     </tbody>
                   </table>
                 )}
-                <div className={`home__readiness-footer${totalBlockers > 0 ? " has-blockers" : ""}`}>
-                  {totalBlockers > 0 && (
-                    <span className="home__warning-text">
-                      {isArabic
-                        ? `الإقفال غير متاح – يوجد ${totalBlockers} ${totalBlockers === 1 ? "معوقة" : "معوقات"}`
-                        : `Close unavailable – ${totalBlockers} ${totalBlockers === 1 ? "blocker" : "blockers"}`}
-                    </span>
-                  )}
+                <div className={`home__readiness-footer${!periodClosed && !periodReady ? " has-blockers" : ""}`}>
+                  <span className={!periodClosed && !periodReady ? "home__warning-text" : "home__ok-text"}>
+                    {periodClosed
+                      ? (isArabic ? "الفترة مقفلة" : "Period closed")
+                      : periodExternal
+                        ? (isArabic ? "هذه الفترة تُدار خارج إقفال ولا يمكن إقفالها هنا" : "This period is maintained outside EQFAL and cannot be closed here")
+                        : periodReady
+                          ? (isArabic ? "الفترة جاهزة للإقفال" : "Ready to close")
+                          : totalBlockers > 0
+                            ? (isArabic
+                              ? `الإقفال غير متاح – يوجد ${totalBlockers} ${totalBlockers === 1 ? "معوقة" : "معوقات"}`
+                              : `Close unavailable – ${totalBlockers} ${totalBlockers === 1 ? "blocker" : "blockers"}`)
+                            : (isArabic ? "الإقفال غير متاح – توجد معوقات في مجالات لا تملك صلاحية عرضها" : "Close unavailable – blockers exist in areas you cannot view")}
+                  </span>
                   <button type="button" onClick={() => navigate("monthlyClose")} className="home__link-button">
                     {isArabic ? "عرض تفاصيل الإقفال" : "View close details"}
                   </button>

@@ -140,6 +140,7 @@
 .home__legend-complete { background: var(--home-teal); }
 .home__legend-warning { background: #f5b301; }
 .home__legend-critical { background: var(--home-danger); }
+.home__legend-restricted { background: #94a3b8; }
 .home__blockers-table { width: 100%; margin-top: 12px; border-collapse: collapse; font-size: 0.86rem; }
 .home__blockers-table th { font-weight: 600; text-align: start; padding: 6px 0; }
 .home__blockers-table td { padding: 6px 4px; font-variant-numeric: tabular-nums; }
@@ -147,6 +148,7 @@
 .home__blockers-table tr + tr { border-top: 1px solid var(--home-line); }
 .home__readiness-footer { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 14px; padding: 10px 12px; border-radius: 12px; background: var(--home-bg); }
 .home__readiness-footer.has-blockers { justify-content: space-between; background: var(--home-danger-soft); }
+.home__ok-text { font-size: 0.86rem; font-weight: 700; color: #00876c; }
 .home__warning-text { font-size: 0.86rem; font-weight: 700; color: var(--home-danger); }
 .home__month-note, .home__error { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: var(--home-bg); font-size: 0.86rem; color: var(--home-muted); }
 .home__error p { margin: 0 0 6px; }
@@ -195,3 +197,4 @@
 }
 .home__hero-export button { padding: 6px 12px !important; font-size: 0.84rem !important; min-height: 0 !important; height: auto !important; }
 .home__blockers-table th, .home__tx-table th { text-transform: none; letter-spacing: 0; }
+.home__chart-bars.is-failed { background: repeating-linear-gradient(45deg, transparent 0 4px, #f3d9d6 4px 8px); border-radius: 3px; }

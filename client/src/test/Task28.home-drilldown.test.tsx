@@ -105,12 +105,11 @@ describe('Home KPI drill-down', () => {
     expect(screen.getAllByText('All open balances')).toHaveLength(2);
   });
 
-  it('keeps Net Profit as a non-clickable card without a scope caption', async () => {
+  it('keeps Net Profit as a non-clickable card', async () => {
     renderHome(ALL);
     await screen.findByRole('button', { name: /Cash and Banks/ });
     const card = screen.getByText('Net Profit').closest('.home__kpi-card')!;
     expect(card.tagName).toBe('DIV');
-    expect(card.querySelector('.home__kpi-scope')).toBeNull();
   });
 
   it('uses the whole fiscal-year range in the subtitle in all-year mode', async () => {
