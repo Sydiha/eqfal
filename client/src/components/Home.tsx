@@ -358,7 +358,7 @@ export function Home({
             has_hidden_blockers: acc.has_hidden_blockers || p.has_hidden_blockers,
             external_period: acc.external_period === true || p.external_period === true,
             blockers: {
-              bank_reconciliation: (acc.blockers.bank_reconciliation ?? 0) + (p.blockers.bank_reconciliation ?? 0),
+              bank_reconciliation: acc.blockers.bank_reconciliation === undefined && p.blockers.bank_reconciliation === undefined ? undefined : (acc.blockers.bank_reconciliation ?? 0) + (p.blockers.bank_reconciliation ?? 0),
               documents: acc.blockers.documents + p.blockers.documents,
               obligations: acc.blockers.obligations + p.blockers.obligations,
               bank_transactions: acc.blockers.bank_transactions + p.blockers.bank_transactions,
@@ -369,7 +369,7 @@ export function Home({
               periodic_adjustments: acc.blockers.periodic_adjustments + p.blockers.periodic_adjustments,
             },
           }),
-          { ...yearPeriods[0], blockers: { bank_reconciliation: 0, documents: 0, obligations: 0, bank_transactions: 0, vat: 0, ledger: 0, assets: 0, opening_balances: 0, periodic_adjustments: 0 }, disclosed_total: 0 },
+          { ...yearPeriods[0], blockers: { bank_reconciliation: yearPeriods[0].blockers.bank_reconciliation === undefined ? undefined : 0, documents: 0, obligations: 0, bank_transactions: 0, vat: 0, ledger: 0, assets: 0, opening_balances: 0, periodic_adjustments: 0 }, disclosed_total: 0 },
         )
       : null;
   // A selected calendar month with no monthly-close record has no readiness data; never fall back to another month.
@@ -454,6 +454,7 @@ export function Home({
       labelAr: "تسوية البنوك",
       labelEn: "Bank Reconciliation",
       count: selected?.blockers.bank_reconciliation ?? 0,
+      applicable: selected?.blockers.bank_reconciliation !== undefined,
       canOpen: can("bank.view"),
       navigate: () => navigateToDiscovery("banks", { section: "reconciliation" }),
     },
@@ -522,14 +523,21 @@ export function Home({
   // The server decides readiness (`ready`: no blockers and not an external period). Every counted item blocks the close;
   // there is no severity threshold. Blockers the user may not see are never shown as "complete".
   const blockingAreas = blockerAreas.filter((item) => item.count > 0);
-  const visibleAreas = blockerAreas.filter((item) => item.canOpen);
-  const restrictedAreas = blockerAreas.length - visibleAreas.length;
+  // Applicable and visible areas only: reconciliation is absent from the response when not enforced.
+  const visibleAreas = blockerAreas.filter((item) => item.canOpen && (item as { applicable?: boolean }).applicable !== false);
+  const restrictedAreas = blockerAreas.filter((item) => !item.canOpen).length;
   const readyAreas = visibleAreas.filter((item) => item.count === 0).length;
   const totalBlockers = blockerAreas.reduce((sum, item) => sum + item.count, 0);
   const periodClosed = selected?.status === "closed";
   const periodExternal = selected?.external_period === true;
   const periodReady = selected?.ready === true && !periodExternal;
-  const readyPercentage = periodReady ? 100 : visibleAreas.length > 0 ? Math.round((readyAreas / visibleAreas.length) * 100) : 0;
+  // The server only reports counts for areas the user may view. Hidden areas are unknown, so a percentage over the visible
+  // areas alone would overstate readiness. It is exact only when the server says the whole period is ready (100%) or every
+  // area is visible; otherwise it is unavailable. External periods cannot be closed here, so they have no percentage either.
+  const readyPercentage: number | null = periodExternal ? null
+    : periodReady ? 100
+      : restrictedAreas > 0 || selected?.has_hidden_blockers || visibleAreas.length === 0 ? null
+        : Math.round((readyAreas / visibleAreas.length) * 100);
 
   const today = new Date();
   const periodRange = selected
@@ -641,13 +649,13 @@ export function Home({
   const ring = () => {
     const radius = 82;
     const circumference = 2 * Math.PI * radius;
-    const filled = (readyPercentage / 100) * circumference;
+    const filled = ((readyPercentage ?? 0) / 100) * circumference;
     return (
       <svg
         className="home__ring"
         viewBox="0 0 210 210"
         role="img"
-        aria-label={`${readyAreas}/${visibleAreas.length}`}
+        aria-label={readyPercentage === null ? unavailableText : `${readyAreas}/${visibleAreas.length}`}
       >
         <circle cx="105" cy="105" r={radius} fill="none" stroke="#e5e9f0" strokeWidth="22" />
         <circle
@@ -661,7 +669,7 @@ export function Home({
           transform="rotate(-90 105 105)"
         />
         <text x="105" y="106" textAnchor="middle" dominantBaseline="middle" className="home__ring-text">
-          {readyPercentage}%
+          {readyPercentage === null ? "—" : `${readyPercentage}%`}
         </text>
       </svg>
     );
@@ -917,7 +925,9 @@ export function Home({
                 <div className="home__readiness-top">
                   <div className="home__ring-container">
                     {ring()}
-                    <div className="home__ring-subtitle">{isArabic ? `${readyAreas} من ${visibleAreas.length} مجالات بلا معوقات` : `${readyAreas} of ${visibleAreas.length} areas with no blockers`}</div>
+                    <div className="home__ring-subtitle" data-testid="home-ring-subtitle">{readyPercentage === null
+                      ? (isArabic ? "النسبة غير متاحة: توجد مجالات خارج صلاحيتك" : "Percentage unavailable: some areas are outside your access")
+                      : (isArabic ? `${readyAreas} من ${visibleAreas.length} مجالات بلا معوقات` : `${readyAreas} of ${visibleAreas.length} areas with no blockers`)}</div>
                   </div>
                   <ul className="home__readiness-legend">
                     <li><i className="home__legend-dot home__legend-complete" /><span>{isArabic ? "مكتمل" : "Complete"}</span><b>{readyAreas}</b></li>
