@@ -34,7 +34,12 @@ describe('Home needs-attention section', () => {
       alert('documents_needs_review', 'current_user', 3),
       alert('documents_uploaded', 'current_user', 0, { parameters: { status: 'uploaded' } }),
     ]));
-    const items = await screen.findAllByRole('button', { name: /documents/i });
+    // The Documents quick-access shortcut also matches; only action-center rows carry an alert key.
+    const items = await waitFor(() => {
+      const rows = screen.getAllByRole('button', { name: /documents/i }).filter(b => b.hasAttribute('data-alert-key'));
+      expect(rows).toHaveLength(2);
+      return rows;
+    });
     expect(items.map(i => i.getAttribute('data-alert-key'))).toEqual(['documents_needs_review', 'documents_incomplete']);
     expect(screen.queryByText('Uploaded documents awaiting review')).toBeNull();
     fireEvent.click(items[0]);
@@ -85,7 +90,7 @@ describe('Home needs-attention section', () => {
   it('renders Arabic labels with RTL', async () => {
     await i18n.changeLanguage('ar');
     renderHome(['document.view'], ok([alert('documents_needs_review', 'current_user', 1)]));
-    expect(await screen.findByText('بانتظارك')).toBeInTheDocument();
+    expect(await screen.findByText('مركز الإجراءات')).toBeInTheDocument();
     expect(screen.getByText('مستندات تحتاج مراجعة')).toBeInTheDocument();
   });
 });

@@ -61,8 +61,8 @@ describe('Home KPI drill-down', () => {
     renderHome(ALL);
     const bank = await screen.findByRole('button', { name: /Cash and Banks/ });
     bank.click();
-    screen.getByRole('button', { name: /Receivables/ }).click();
-    screen.getByRole('button', { name: /Payables/ }).click();
+    screen.getByRole('button', { name: /^Receivables:/ }).click();
+    screen.getByRole('button', { name: /^Payables:/ }).click();
     screen.getByRole('button', { name: /Revenue/ }).click();
     screen.getByRole('button', { name: /Expenses/ }).click();
     expect(navigateToDiscovery).toHaveBeenCalledWith('banks', { section: 'accounts' });
@@ -83,7 +83,7 @@ describe('Home KPI drill-down', () => {
   it('does not make cards actionable without the destination capability', async () => {
     renderHome(['bank.view']);
     expect(await screen.findByRole('button', { name: /Cash and Banks/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Receivables/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Receivables:/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Revenue/ })).not.toBeInTheDocument();
     expect(screen.getByText('Receivables')).toBeInTheDocument();
   });
