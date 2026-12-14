@@ -101,7 +101,7 @@ describe('Home KPI drill-down', () => {
     await screen.findByRole('button', { name: /Cash and Banks/ });
     const range = screen.getByTestId('home-period-range');
     expect(range).toHaveTextContent('2026');
-    expect(screen.getAllByText('March 2026').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(/^March 2026/).length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText('All open balances')).toHaveLength(2);
   });
 

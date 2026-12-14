@@ -21,6 +21,9 @@ const KpiIconArrowIn = () => (<svg {...svgProps}><path d="M17 7 7 17M7 9v8h8" />
 const KpiIconArrowOut = () => (<svg {...svgProps}><path d="M7 17 17 7M9 7h8v8" /></svg>);
 const KpiIconTrend = () => (<svg {...svgProps}><path d="m3 17 6-6 4 4 8-8" /><path d="M15 7h6v6" /></svg>);
 
+const KpiIconTrendDown = () => (<svg {...svgProps}><path d="m3 7 6 6 4-4 8 8" /><path d="M15 17h6v-6" /></svg>);
+const KpiIconFlat = () => (<svg {...svgProps}><path d="M4 12h16M16 8l4 4-4 4" /></svg>);
+
 type HomePage = NavigationPage;
 type DiscoveryPage = NavigationPage;
 
@@ -136,6 +139,12 @@ function AlertDetails({ alert, companyId, isArabic, navigateToDiscovery, onUnaut
   );
 }
 
+// Red is reserved for genuine blockers and overdue items; ready periods are green; the rest need follow-up (amber) or are informational.
+const alertTone = (alert: HomeAlert) =>
+  alert.key === "overdue_obligations" || alert.key === "monthly_close_blocked" ? "danger"
+    : alert.key === "monthly_close_ready" ? "ok"
+      : alert.class === "upcoming_due" ? "neutral" : "warn";
+
 function AttentionSection({ isArabic, navigateToDiscovery, onUnauthorized }: { isArabic: boolean; navigateToDiscovery: Props["navigateToDiscovery"]; onUnauthorized: () => void }) {
   const state = useHomeAlerts();
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -175,7 +184,7 @@ function AttentionSection({ isArabic, navigateToDiscovery, onUnauthorized }: { i
           <li key={alert.key}>
             <div className="home__attention-row">
               <button type="button" className="home__attention-item" data-alert-key={alert.key} onClick={() => navigateToDiscovery(alert.destination, alert.parameters)}>
-                <span className="home__attention-count">{alert.count}</span>
+                <span className="home__attention-count" data-tone={alertTone(alert)}>{alert.count}</span>
                 <span className="home__attention-label">{isArabic ? ALERT_LABELS[alert.key].ar : ALERT_LABELS[alert.key].en}</span>
               </button>
               <button type="button" className="home__attention-toggle" aria-expanded={expanded === alert.key} aria-controls={`alert-details-${alert.key}`} onClick={() => setExpanded(expanded === alert.key ? null : alert.key)}>
@@ -252,15 +261,15 @@ export function Home({
     },
     {
       key: "current_month_sales",
-      labelAr: "الإيرادات",
-      labelEn: "Revenue",
+      labelAr: "الإيرادات التشغيلية",
+      labelEn: "Operational Revenue",
       icon: KpiIconArrowIn,
       colorClass: "kpi-gray-light",
     },
     {
       key: "current_month_purchases_expenses",
-      labelAr: "المصروفات",
-      labelEn: "Expenses",
+      labelAr: "المصروفات التشغيلية",
+      labelEn: "Operational Expenses",
       icon: KpiIconArrowOut,
       colorClass: "kpi-green-light",
     },
@@ -349,7 +358,7 @@ export function Home({
             has_hidden_blockers: acc.has_hidden_blockers || p.has_hidden_blockers,
             external_period: acc.external_period === true || p.external_period === true,
             blockers: {
-              bank_reconciliation: (acc.blockers.bank_reconciliation ?? 0) + (p.blockers.bank_reconciliation ?? 0),
+              bank_reconciliation: acc.blockers.bank_reconciliation === undefined && p.blockers.bank_reconciliation === undefined ? undefined : (acc.blockers.bank_reconciliation ?? 0) + (p.blockers.bank_reconciliation ?? 0),
               documents: acc.blockers.documents + p.blockers.documents,
               obligations: acc.blockers.obligations + p.blockers.obligations,
               bank_transactions: acc.blockers.bank_transactions + p.blockers.bank_transactions,
@@ -360,7 +369,7 @@ export function Home({
               periodic_adjustments: acc.blockers.periodic_adjustments + p.blockers.periodic_adjustments,
             },
           }),
-          { ...yearPeriods[0], blockers: { bank_reconciliation: 0, documents: 0, obligations: 0, bank_transactions: 0, vat: 0, ledger: 0, assets: 0, opening_balances: 0, periodic_adjustments: 0 }, disclosed_total: 0 },
+          { ...yearPeriods[0], blockers: { bank_reconciliation: yearPeriods[0].blockers.bank_reconciliation === undefined ? undefined : 0, documents: 0, obligations: 0, bank_transactions: 0, vat: 0, ledger: 0, assets: 0, opening_balances: 0, periodic_adjustments: 0 }, disclosed_total: 0 },
         )
       : null;
   // A selected calendar month with no monthly-close record has no readiness data; never fall back to another month.
@@ -445,6 +454,7 @@ export function Home({
       labelAr: "تسوية البنوك",
       labelEn: "Bank Reconciliation",
       count: selected?.blockers.bank_reconciliation ?? 0,
+      applicable: selected?.blockers.bank_reconciliation !== undefined,
       canOpen: can("bank.view"),
       navigate: () => navigateToDiscovery("banks", { section: "reconciliation" }),
     },
@@ -513,14 +523,21 @@ export function Home({
   // The server decides readiness (`ready`: no blockers and not an external period). Every counted item blocks the close;
   // there is no severity threshold. Blockers the user may not see are never shown as "complete".
   const blockingAreas = blockerAreas.filter((item) => item.count > 0);
-  const visibleAreas = blockerAreas.filter((item) => item.canOpen);
-  const restrictedAreas = blockerAreas.length - visibleAreas.length;
+  // Applicable and visible areas only: reconciliation is absent from the response when not enforced.
+  const visibleAreas = blockerAreas.filter((item) => item.canOpen && (item as { applicable?: boolean }).applicable !== false);
+  const restrictedAreas = blockerAreas.filter((item) => !item.canOpen).length;
   const readyAreas = visibleAreas.filter((item) => item.count === 0).length;
   const totalBlockers = blockerAreas.reduce((sum, item) => sum + item.count, 0);
   const periodClosed = selected?.status === "closed";
   const periodExternal = selected?.external_period === true;
   const periodReady = selected?.ready === true && !periodExternal;
-  const readyPercentage = periodReady ? 100 : visibleAreas.length > 0 ? Math.round((readyAreas / visibleAreas.length) * 100) : 0;
+  // The server only reports counts for areas the user may view. Hidden areas are unknown, so a percentage over the visible
+  // areas alone would overstate readiness. It is exact only when the server says the whole period is ready (100%) or every
+  // area is visible; otherwise it is unavailable. External periods cannot be closed here, so they have no percentage either.
+  const readyPercentage: number | null = periodExternal ? null
+    : periodReady ? 100
+      : restrictedAreas > 0 || selected?.has_hidden_blockers || visibleAreas.length === 0 ? null
+        : Math.round((readyAreas / visibleAreas.length) * 100);
 
   const today = new Date();
   const periodRange = selected
@@ -556,7 +573,9 @@ export function Home({
   // Receivables/payables are all-time open balances; revenue/expenses follow the selected period. Other cards state no scope.
   const kpiScopeLabel = (key: string): string | null => {
     if (key === "amounts_to_collect" || key === "amounts_to_pay") return isArabic ? "كل الأرصدة المفتوحة" : "All open balances";
-    if (key === "current_month_sales" || key === "current_month_purchases_expenses" || key === "net_profit") return monthYear;
+    // Operational figures are totals of approved documents (VAT-inclusive); net profit is the ledger statement.
+    if (key === "current_month_sales" || key === "current_month_purchases_expenses") return `${monthYear} · ${isArabic ? "مستندات معتمدة شاملة الضريبة" : "approved documents, incl. VAT"}`;
+    if (key === "net_profit") return `${monthYear} · ${isArabic ? "محاسبي (دفتر الأستاذ)" : "accounting (ledger)"}`;
     return null;
   };
 
@@ -612,23 +631,31 @@ export function Home({
     return isArabic ? "غير متاح" : "Unavailable";
   };
 
-  const renderKPIAmount = (kpi: typeof kpiMetrics[0], value: string) => {
-    if (kpi.key === "net_profit" && value === (isArabic ? "غير متاح" : "Unavailable")) {
-      return value;
+  // Amount and sign always render left-to-right in their own isolate, so a minus sign never jumps to the wrong side in RTL.
+  const renderKPIAmount = (value: string) => (
+    <>
+      <bdi dir="ltr" className="home__money">{value}</bdi>{" "}
+      <span className="home__currency">{isArabic ? "ر.س" : "SAR"}</span>
+    </>
+  );
+  const kpiLabelFor = (kpi: typeof kpiMetrics[0]) => {
+    if (kpi.key === "net_profit") {
+      if (profitTone === "profit") return isArabic ? "صافي الربح" : "Net Profit";
+      if (profitTone === "loss") return isArabic ? "صافي الخسارة" : "Net Loss";
     }
-    return `${value} ${isArabic ? "ر.س" : "SAR"}`;
+    return isArabic ? kpi.labelAr : kpi.labelEn;
   };
 
   const ring = () => {
     const radius = 82;
     const circumference = 2 * Math.PI * radius;
-    const filled = (readyPercentage / 100) * circumference;
+    const filled = ((readyPercentage ?? 0) / 100) * circumference;
     return (
       <svg
         className="home__ring"
         viewBox="0 0 210 210"
         role="img"
-        aria-label={`${readyAreas}/${visibleAreas.length}`}
+        aria-label={readyPercentage === null ? unavailableText : `${readyAreas}/${visibleAreas.length}`}
       >
         <circle cx="105" cy="105" r={radius} fill="none" stroke="#e5e9f0" strokeWidth="22" />
         <circle
@@ -642,7 +669,7 @@ export function Home({
           transform="rotate(-90 105 105)"
         />
         <text x="105" y="106" textAnchor="middle" dominantBaseline="middle" className="home__ring-text">
-          {readyPercentage}%
+          {readyPercentage === null ? "—" : `${readyPercentage}%`}
         </text>
       </svg>
     );
@@ -684,6 +711,8 @@ export function Home({
   // Net profit: the ledger profit-or-loss statement for exactly the selected scope (never derived from sales and expenses).
   // Any refusal (permission, unmapped accounts, external period, error) leaves it unavailable.
   const [netProfit, setNetProfit] = useState<string | null>(null);
+  const profitMinor = netProfit === null ? null : moneyToMinorUnits(netProfit);
+  const profitTone: "profit" | "loss" | "zero" | null = profitMinor === null ? null : profitMinor > 0n ? "profit" : profitMinor < 0n ? "loss" : "zero";
   const profitFrom = scopeRange?.from;
   const profitTo = scopeRange?.to;
   const canViewProfit = can("accounting.view");
@@ -739,7 +768,7 @@ export function Home({
     return r === null || p === null ? null : formatMinorUnits(r - p);
   })();
   const amountText = (value: string | null | "hidden") =>
-    value === "hidden" ? (isArabic ? "مقيّد" : "Restricted") : value === null ? unavailableText : `${formatMoney(value)} ${currency}`;
+    value === "hidden" ? (isArabic ? "مقيّد" : "Restricted") : value === null ? unavailableText : renderKPIAmount(formatMoney(value));
 
 
   const chartView = () => {
@@ -758,8 +787,8 @@ export function Home({
     return (
       <>
         <div className="home__chart-legend">
-          <span><i className="home__chart-swatch home__chart-swatch--sales" />{isArabic ? "الإيرادات" : "Revenue"}</span>
-          <span><i className="home__chart-swatch home__chart-swatch--expenses" />{isArabic ? "المصروفات" : "Expenses"}</span>
+          <span><i className="home__chart-swatch home__chart-swatch--sales" />{isArabic ? "الإيرادات التشغيلية" : "Operational revenue"}</span>
+          <span><i className="home__chart-swatch home__chart-swatch--expenses" />{isArabic ? "المصروفات التشغيلية" : "Operational expenses"}</span>
         </div>
         <div className="home__chart-frame">
         <div className="home__chart-axis" aria-hidden="true">
@@ -783,7 +812,7 @@ export function Home({
         </div>
         </div>
         {chart.points.some((p) => p.failed) && <p className="home__muted" role="status">{isArabic ? "تعذر تحميل بعض الأشهر (الأشرطة المخططة)." : "Some months could not be loaded (hatched bars)."}</p>}
-        <p className="home__chart-max">{isArabic ? "أعلى قيمة" : "Peak"}: {formatMoney(String(peak))} {currency}</p>
+        <p className="home__chart-max">{isArabic ? "أعلى قيمة" : "Peak"}: <bdi dir="ltr">{formatMoney(String(peak))}</bdi> {currency}</p>
       </>
     );
   };
@@ -824,20 +853,21 @@ export function Home({
           <div className="home__kpi-grid">
             {kpiMetrics.map((kpi) => {
               const value = renderKPIValue(kpi);
-              const IconComponent = kpi.icon;
+              const isProfit = kpi.key === "net_profit";
+              const IconComponent = isProfit ? (profitTone === "loss" ? KpiIconTrendDown : profitTone === "zero" ? KpiIconFlat : kpi.icon) : kpi.icon;
               const open = kpiNavigation[kpi.key];
-              const label = isArabic ? kpi.labelAr : kpi.labelEn;
+              const label = kpiLabelFor(kpi);
               const Card = open ? "button" : "div";
               const isUnavailable = value === unavailableText || value === (isArabic ? "مقيّد" : "Restricted");
               return (
                 <Card
                   key={kpi.key}
-                  className={`home__kpi-card ${kpi.colorClass}${open ? " home__kpi-card--action" : ""}${isUnavailable ? " is-unavailable" : ""}`}
+                  className={`home__kpi-card ${kpi.colorClass}${isProfit && profitTone ? ` is-${profitTone}` : ""}${open ? " home__kpi-card--action" : ""}${isUnavailable ? " is-unavailable" : ""}`}
                   {...(open ? { type: "button" as const, onClick: open, "aria-label": `${label}: ${value}` } : {})}
                 >
                   <div className="home__kpi-text">
                     <div className="home__kpi-label">{label}</div>
-                    <div className="home__kpi-value">{isUnavailable ? value : renderKPIAmount(kpi, value)}</div>
+                    <div className="home__kpi-value">{isUnavailable ? value : renderKPIAmount(value)}</div>
                     {kpiScopeLabel(kpi.key) && <div className="home__kpi-scope">{kpiScopeLabel(kpi.key)}</div>}
                   </div>
                   <div className="home__kpi-icon"><IconComponent /></div>
@@ -848,6 +878,8 @@ export function Home({
         </section>
       )}
 
+      <HomeShortcuts capabilities={capabilities} userId={userId} navigate={navigate} navigateToDestination={navigateToDiscovery} />
+
       <div className="home__row home__row--main">
         <AttentionSection isArabic={isArabic} navigateToDiscovery={navigateToDiscovery} onUnauthorized={onUnauthorized} />
 
@@ -856,7 +888,7 @@ export function Home({
             <div className="home__card-head">
               <div>
                 <h2 id="home-performance-title" className="home__card-title">{isArabic ? "الأداء المالي الشهري" : "Monthly Financial Performance"}</h2>
-                <p className="home__card-subtitle">{isArabic ? `الإيرادات مقابل المصروفات (${currency})` : `Revenue vs. expenses (${currency})`}</p>
+                <p className="home__card-subtitle">{isArabic ? `مؤشرات تشغيلية: إجمالي المستندات المعتمدة شاملة الضريبة (${currency}) – ليست ربحاً محاسبياً` : `Operational indicators: approved document totals incl. VAT (${currency}) – not accounting profit`}</p>
               </div>
             </div>
             {chartView()}
@@ -873,9 +905,11 @@ export function Home({
           <section className="home__card home__readiness-card" aria-labelledby="home-readiness-title">
             <div className="home__card-head">
               <div>
-                <h2 id="home-readiness-title" className="home__card-title">{isArabic ? "جاهزية إقفال الفترة الشهرية" : "Monthly Close Readiness"}</h2>
+                <h2 id="home-readiness-title" className="home__card-title">{allYearPeriod ? (isArabic ? "جاهزية الإقفال الشهري – السنة كاملة" : "Monthly Close Readiness – Full Year") : (isArabic ? "جاهزية إقفال الفترة الشهرية" : "Monthly Close Readiness")}</h2>
                 <p className="home__card-subtitle">
-                  {isArabic ? `مستوى اكتمال مجالات الإقفال ${allYearPeriod ? "لـ" : "لشهر"} ${monthYear}` : `Completion of close areas for ${monthYear}`}
+                  {allYearPeriod
+                    ? (isArabic ? `المجالات الخالية من معوقات الإقفال، مجمّعة عبر أشهر ${monthYear} (ليست إقفال السنة المالية)` : `Close areas with no blockers, aggregated across the months of ${monthYear} (not the fiscal-year close)`)
+                    : (isArabic ? `المجالات الخالية من معوقات الإقفال لشهر ${monthYear}` : `Close areas with no blockers for ${monthYear}`)}
                 </p>
               </div>
             </div>
@@ -891,7 +925,9 @@ export function Home({
                 <div className="home__readiness-top">
                   <div className="home__ring-container">
                     {ring()}
-                    <div className="home__ring-subtitle">{isArabic ? `${readyAreas} من ${visibleAreas.length} مجالات مكتملة` : `${readyAreas} of ${visibleAreas.length} areas completed`}</div>
+                    <div className="home__ring-subtitle" data-testid="home-ring-subtitle">{readyPercentage === null
+                      ? (isArabic ? "النسبة غير متاحة: توجد مجالات خارج صلاحيتك" : "Percentage unavailable: some areas are outside your access")
+                      : (isArabic ? `${readyAreas} من ${visibleAreas.length} مجالات بلا معوقات` : `${readyAreas} of ${visibleAreas.length} areas with no blockers`)}</div>
                   </div>
                   <ul className="home__readiness-legend">
                     <li><i className="home__legend-dot home__legend-complete" /><span>{isArabic ? "مكتمل" : "Complete"}</span><b>{readyAreas}</b></li>
@@ -915,8 +951,8 @@ export function Home({
                     </tbody>
                   </table>
                 )}
-                <div className={`home__readiness-footer${!periodClosed && !periodReady ? " has-blockers" : ""}`}>
-                  <span className={!periodClosed && !periodReady ? "home__warning-text" : "home__ok-text"}>
+                <div className={`home__readiness-footer${periodReady && !periodClosed ? " is-ready" : ""}${!periodClosed && !periodReady && !periodExternal ? " has-blockers" : ""}`}>
+                  <span className={periodClosed || periodExternal ? "home__neutral-text" : periodReady ? "home__ok-text" : "home__warning-text"}>
                     {periodClosed
                       ? (isArabic ? "الفترة مقفلة" : "Period closed")
                       : periodExternal
@@ -940,8 +976,6 @@ export function Home({
       </div>
 
       <div className="home__row home__row--secondary">
-        <HomeShortcuts capabilities={capabilities} userId={userId} navigate={navigate} navigateToDestination={navigateToDiscovery} />
-
         {canViewBank && (
           <section className="home__card home__transactions" aria-labelledby="home-transactions-title">
             <div className="home__card-head">
@@ -993,9 +1027,9 @@ export function Home({
               </button>
             </div>
             <ul className="home__balances-list">
-              <li className="is-in"><span>{isArabic ? "العملاء" : "Customers"}</span><b><bdi>{snapshot ? amountText(receivable) : unavailableText}</bdi></b></li>
-              <li className="is-out"><span>{isArabic ? "الموردون" : "Suppliers"}</span><b><bdi>{snapshot ? amountText(payable) : unavailableText}</bdi></b></li>
-              <li className="is-net"><span>{isArabic ? "صافي الذمم" : "Net position"}</span><b><bdi>{netPosition === null ? unavailableText : `${netPosition} ${currency}`}</bdi></b></li>
+              <li className="is-in"><span>{isArabic ? "العملاء" : "Customers"}</span><b>{snapshot ? amountText(receivable) : unavailableText}</b></li>
+              <li className="is-out"><span>{isArabic ? "الموردون" : "Suppliers"}</span><b>{snapshot ? amountText(payable) : unavailableText}</b></li>
+              <li className={`is-net${netPosition !== null && netPosition.startsWith("-") ? " is-negative" : ""}`}><span>{isArabic ? "صافي الذمم" : "Net position"}</span><b><bdi>{netPosition === null ? unavailableText : renderKPIAmount(netPosition)}</bdi></b></li>
             </ul>
           </section>
         )}
