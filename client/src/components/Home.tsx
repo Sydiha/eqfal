@@ -747,13 +747,27 @@ export function Home({
     if (chart.status !== "ready" || chart.points.length === 0) return <p className="home__muted">{unavailableText}</p>;
     const values = chart.points.flatMap((p) => [p.sales, p.expenses]).filter((v): v is string => v !== null).map(Number);
     if (values.length === 0) return <p className="home__muted" role={chart.points.some((p) => p.failed) ? "alert" : undefined}>{chart.points.every((p) => p.failed) ? (isArabic ? "تعذر تحميل الأداء الشهري." : "Could not load monthly performance.") : (isArabic ? "لا تتوفر بيانات مالية لهذه السنة." : "No financial data is available for this year.")}</p>;
-    const max = Math.max(...values, 1);
+    const peak = Math.max(...values, 1);
+    // Round the axis up to a readable scale (1/2/2.5/5 x 10^n) with four equal gridline steps.
+    const rawStep = peak / 4;
+    const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+    const step = ([1, 2, 2.5, 5, 10].find((m) => m * magnitude >= rawStep) ?? 10) * magnitude;
+    const max = step * 4;
+    const axisTicks = [4, 3, 2, 1, 0].map((i) => ({ pct: (i / 4) * 100, text: new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(step * i) }));
     const monthName = (start: string) => new Intl.DateTimeFormat(isArabic ? "ar-u-ca-gregory-nu-latn" : "en-US", { month: isArabic ? "2-digit" : "short", timeZone: "UTC" }).format(new Date(`${start}T00:00:00Z`));
     return (
       <>
         <div className="home__chart-legend">
           <span><i className="home__chart-swatch home__chart-swatch--sales" />{isArabic ? "الإيرادات" : "Revenue"}</span>
           <span><i className="home__chart-swatch home__chart-swatch--expenses" />{isArabic ? "المصروفات" : "Expenses"}</span>
+        </div>
+        <div className="home__chart-frame">
+        <div className="home__chart-axis" aria-hidden="true">
+          <div className="home__chart-axis-scale">{axisTicks.map((t) => <span key={t.pct} style={{ bottom: `${t.pct}%` }}>{t.text}</span>)}</div>
+        </div>
+        <div className="home__chart-plot">
+        <div className="home__chart-grid" aria-hidden="true">
+          {axisTicks.map((t) => <i key={t.pct} style={{ bottom: `${t.pct}%` }} />)}
         </div>
         <div className="home__chart" role="img" aria-label={isArabic ? "الإيرادات والمصروفات الشهرية" : "Monthly revenue and expenses"} data-testid="home-monthly-chart">
           {chart.points.map((p) => (
@@ -766,8 +780,10 @@ export function Home({
             </div>
           ))}
         </div>
+        </div>
+        </div>
         {chart.points.some((p) => p.failed) && <p className="home__muted" role="status">{isArabic ? "تعذر تحميل بعض الأشهر (الأشرطة المخططة)." : "Some months could not be loaded (hatched bars)."}</p>}
-        <p className="home__chart-max">{isArabic ? "أعلى قيمة" : "Peak"}: {formatMoney(String(max))} {currency}</p>
+        <p className="home__chart-max">{isArabic ? "أعلى قيمة" : "Peak"}: {formatMoney(String(peak))} {currency}</p>
       </>
     );
   };

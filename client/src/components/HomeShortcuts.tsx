@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { canShowNavigationPage, type NavigationPage } from "./navigationVisibility";
 import { NAV_GROUPS } from "./AppShell";
+import { IconSales, IconPurchases, IconDocuments, IconBanks, IconObligations, IconAccounting, IconOpeningBalances, IconPeriodicAdjustments, IconFixedAssets, IconVAT, IconMonthlyClose, IconAnnualClose, IconFiscalYears, IconPartners, IconCompanyProfile } from "./EqfalIcons";
 
 /** A quick-access shortcut opens an existing page (optionally one of its existing sections). */
 type Shortcut = { id: string; page: NavigationPage; query?: Record<string, string>; labelAr?: string; labelEn?: string };
@@ -29,6 +30,16 @@ const CATALOG: Shortcut[] = [
     .filter((page) => !EXCLUDED.includes(page) && !DEFAULT_SHORTCUTS.some((s) => s.id === page))
     .map((page) => ({ id: page, page })),
 ];
+
+// Reuses the sidebar's EQFAL icons so each shortcut matches its page; presentation only.
+type ShortcutIconComponent = React.FC<{ size?: number; stroke?: number; className?: string }>;
+const SHORTCUT_ICONS: Partial<Record<string, ShortcutIconComponent>> = {
+  sales: IconSales, purchases: IconPurchases, documents: IconDocuments, banks: IconBanks, obligations: IconObligations,
+  accounting: IconAccounting, invoiceMappings: IconAccounting, openingBalances: IconOpeningBalances, periodicAdjustments: IconPeriodicAdjustments,
+  assets: IconFixedAssets, vat: IconVAT, monthlyClose: IconMonthlyClose, annualClosing: IconAnnualClose, corrections: IconAnnualClose,
+  fiscalYears: IconFiscalYears, partners: IconPartners, relatedParties: IconPartners, groupAccounting: IconPartners,
+  employeeCosts: IconPartners, monthlyPayroll: IconPartners, companyProfile: IconCompanyProfile,
+};
 
 const storageKey = (userId: string) => `eqfal.home.shortcuts.${userId}`;
 
@@ -109,6 +120,7 @@ export function HomeShortcuts({ capabilities, userId, navigate, navigateToDestin
         <div className="home__shortcuts-grid">
           {visible.map((s) => (
             <button key={s.id} type="button" className="home__shortcut" data-shortcut={s.id} onClick={() => open(s)}>
+              <span className="home__shortcut-icon" aria-hidden="true">{(() => { const Icon = SHORTCUT_ICONS[s.page] ?? IconDocuments; return <Icon size={22} stroke={1.9} />; })()}</span>
               <span className="home__shortcut-label">{label(s)}</span>
             </button>
           ))}
