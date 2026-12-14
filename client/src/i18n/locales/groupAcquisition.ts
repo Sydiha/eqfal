@@ -58,6 +58,13 @@ const dict: Tree = {
     GROUP_ACQUISITION_NOT_APPROVED: ['The acquisition record must be approved first.', 'يجب اعتماد سجل الاستحواذ أولاً.'], GROUP_ACQUISITION_RECORD_IMMUTABLE: ['An approved record cannot be changed; withdraw it and enter a new one.', 'لا يمكن تعديل سجل معتمد؛ اسحبه وأدخل سجلاً جديداً.'],
     GROUP_ACQUISITION_RESULT_STALE: ['Inputs changed since the run was captured; capture a new run.', 'تغيّرت المدخلات منذ التقاط التشغيل؛ التقط تشغيلاً جديداً.'], GROUP_RUN_ACQUISITION_PENDING: ['Apply every acquisition accounting result first.', 'طبّق كل نتائج محاسبة الاستحواذ أولاً.'],
     GROUP_ROLE_ACCOUNT_TYPE_INVALID: ['The account type does not fit this role.', 'نوع الحساب لا يناسب هذا الدور.'], GROUP_POLICY_SCHEMA_OUTDATED: ['New policy versions must use the corrected policy schema.', 'يجب أن تستخدم إصدارات السياسة الجديدة المخطط المصحَّح.'],
+    GROUP_ACQUISITION_FRAMEWORK_MISSING: ['The parent company has no approved accounting profile covering the acquisition date. Open the parent’s accounting profile and approve a version whose effective period includes that date (without changing the acquisition date), then retry.', 'لا يوجد ملف محاسبي معتمد للشركة الأم يغطي تاريخ الاستحواذ. افتح الملف المحاسبي للشركة الأم واعتمد نسخة تشمل فترة سريانها هذا التاريخ (دون تغيير تاريخ الاستحواذ)، ثم أعد المحاولة.'],
+    GROUP_NO_PARENT: ['The group has no active parent company. Set an active parent company in the group, then retry.', 'لا توجد شركة أم نشطة في المجموعة. حدّد شركة أم نشطة للمجموعة ثم أعد المحاولة.'],
+    GROUP_RULE_SET_UNSUPPORTED: ['The parent’s accounting framework or the policy edition cannot be mapped to a supported rule set. Check the framework in the parent’s profile and the edition in the group policy.', 'تعذّر ربط إطار الشركة الأم المحاسبي أو إصدار السياسة بمجموعة قواعد مدعومة. راجع الإطار في ملف الشركة الأم والإصدار في سياسة المجموعة.'],
+    GROUP_ACQUISITION_RECORD_NOT_FOUND: ['The acquisition record was not found; reload the page.', 'سجل الاستحواذ غير موجود؛ أعد تحميل الصفحة.'],
+    GROUP_ACQUISITION_RESULT_NOT_FOUND: ['The acquisition result was not found; reload the page.', 'نتيجة الاستحواذ غير موجودة؛ أعد تحميل الصفحة.'],
+    GROUP_ACCOUNT_NOT_FOUND: ['A selected group account was not found; choose another account.', 'حساب المجموعة المختار غير موجود؛ اختر حساباً آخر.'],
+    GROUP_ACCOUNT_INACTIVE: ['A selected group account is inactive; choose an active account.', 'حساب المجموعة المختار غير نشط؛ اختر حساباً نشطاً.'],
     GROUP_VERSION_CONFLICT: ['The record changed; reload and retry.', 'تغيّر السجل؛ أعد التحميل وحاول مجدداً.'],
   },
   blockers: {
