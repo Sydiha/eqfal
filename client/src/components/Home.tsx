@@ -7,7 +7,9 @@ import "./HomeApproved.css";
 import { useTranslation } from "react-i18next";
 import { formatDisplayDate, formatDisplayDateLtr } from "../date-format";
 import { isMonthOnlyPeriodId, MONTH_PERIOD_PREFIX, useDateContext } from "../context/DateContext";
-import { formatMoney, sumMoney } from '../money-format';
+import { formatMinorUnits, formatMoney, moneyToMinorUnits, sumMoney } from "../money-format";
+import type { NavigationPage } from "./navigationVisibility";
+import { HomeShortcuts } from "./HomeShortcuts";
 import { describeAlertItem, fetchAlertItems, isActionable, useHomeAlerts, visibleHomeAlerts, type HomeAlert, type HomeAlertItem } from "./homeAlerts";
 
 // Figma Home KPI and status icons (presentation only).
@@ -18,41 +20,9 @@ const KpiIconBook = () => (<svg {...svgProps}><path d="M5 4h11a2 2 0 0 1 2 2v14H
 const KpiIconArrowIn = () => (<svg {...svgProps}><path d="M17 7 7 17M7 9v8h8" /></svg>);
 const KpiIconArrowOut = () => (<svg {...svgProps}><path d="M7 17 17 7M9 7h8v8" /></svg>);
 const KpiIconTrend = () => (<svg {...svgProps}><path d="m3 17 6-6 4 4 8-8" /><path d="M15 7h6v6" /></svg>);
-const IconFile = () => (<svg {...svgProps} width={16} height={16}><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></svg>);
-const IconCheckCircle = () => (<svg {...svgProps} width={18} height={18}><circle cx="12" cy="12" r="9" /><path d="m8 12.5 2.5 2.5L16 9.5" /></svg>);
-const IconRing = () => (<svg {...svgProps} width={18} height={18}><circle cx="12" cy="12" r="8.5" /></svg>);
 
-type HomePage =
-  | "fiscalYears"
-  | "monthlyClose"
-  | "vat"
-  | "documents"
-  | "banks"
-  | "partners"
-  | "obligations"
-  | "accounting"
-  | "sales"
-  | "purchases"
-  | "assets"
-  | "openingBalances"
-  | "periodicAdjustments"
-  | "sales"
-  | "purchases";
-
-type DiscoveryPage =
-  | "monthlyPayroll"
-  | "corrections"
-  | "monthlyClose"
-  | "documents"
-  | "banks"
-  | "obligations"
-  | "vat"
-  | "accounting"
-  | "assets"
-  | "openingBalances"
-  | "periodicAdjustments"
-  | "sales"
-  | "purchases";
+type HomePage = NavigationPage;
+type DiscoveryPage = NavigationPage;
 
 type Period = {
   id: string;
@@ -63,7 +33,10 @@ type Period = {
   ready: boolean;
   disclosed_total: number;
   has_hidden_blockers: boolean;
+  /** Month kept outside EQFAL (cut-over range): it cannot be closed here, so it is never "ready". */
+  external_period?: boolean;
   blockers: {
+    bank_reconciliation?: number;
     documents: number;
     obligations: number;
     bank_transactions: number;
@@ -108,6 +81,7 @@ type Props = {
     parameters: Record<string, string>,
   ) => void;
   onUnauthorized: () => void;
+  userId?: string;
 };
 
 
@@ -215,8 +189,13 @@ function AttentionSection({ isArabic, navigateToDiscovery, onUnauthorized }: { i
     </div>
   ));
   return (
-    <section id="home-attention" className="home__attention" aria-labelledby="home-attention-title">
-      <h2 id="home-attention-title" className="home__section-title">{isArabic ? "بانتظارك" : "Needs Your Attention"}</h2>
+    <section id="home-attention" className="home__card home__attention" aria-labelledby="home-attention-title">
+      <div className="home__card-head">
+        <div>
+          <h2 id="home-attention-title" className="home__card-title">{isArabic ? "مركز الإجراءات" : "Action Center"}</h2>
+          <p className="home__card-subtitle">{isArabic ? "المهام التي تتطلب متابعتك" : "Items that need your follow-up"}</p>
+        </div>
+      </div>
       {body}
     </section>
   );
@@ -232,6 +211,7 @@ export function Home({
   navigate,
   navigateToDiscovery,
   onUnauthorized,
+  userId,
 }: Props) {
   const { i18n } = useTranslation();
   const isArabic = i18n.language.startsWith("ar");
@@ -367,7 +347,9 @@ export function Home({
             ready: acc.ready && p.ready,
             disclosed_total: acc.disclosed_total + p.disclosed_total,
             has_hidden_blockers: acc.has_hidden_blockers || p.has_hidden_blockers,
+            external_period: acc.external_period === true || p.external_period === true,
             blockers: {
+              bank_reconciliation: (acc.blockers.bank_reconciliation ?? 0) + (p.blockers.bank_reconciliation ?? 0),
               documents: acc.blockers.documents + p.blockers.documents,
               obligations: acc.blockers.obligations + p.blockers.obligations,
               bank_transactions: acc.blockers.bank_transactions + p.blockers.bank_transactions,
@@ -378,7 +360,7 @@ export function Home({
               periodic_adjustments: acc.blockers.periodic_adjustments + p.blockers.periodic_adjustments,
             },
           }),
-          { ...yearPeriods[0], blockers: { documents: 0, obligations: 0, bank_transactions: 0, vat: 0, ledger: 0, assets: 0, opening_balances: 0, periodic_adjustments: 0 }, disclosed_total: 0 },
+          { ...yearPeriods[0], blockers: { bank_reconciliation: 0, documents: 0, obligations: 0, bank_transactions: 0, vat: 0, ledger: 0, assets: 0, opening_balances: 0, periodic_adjustments: 0 }, disclosed_total: 0 },
         )
       : null;
   // A selected calendar month with no monthly-close record has no readiness data; never fall back to another month.
@@ -459,6 +441,14 @@ export function Home({
         }),
     },
     {
+      key: "bank_reconciliation",
+      labelAr: "تسوية البنوك",
+      labelEn: "Bank Reconciliation",
+      count: selected?.blockers.bank_reconciliation ?? 0,
+      canOpen: can("bank.view"),
+      navigate: () => navigateToDiscovery("banks", { section: "reconciliation" }),
+    },
+    {
       key: "vat",
       labelAr: "ضريبة القيمة المضافة",
       labelEn: "VAT",
@@ -520,9 +510,17 @@ export function Home({
     },
   ];
 
-  const readyAreas = blockerAreas.filter((item) => item.count === 0).length;
+  // The server decides readiness (`ready`: no blockers and not an external period). Every counted item blocks the close;
+  // there is no severity threshold. Blockers the user may not see are never shown as "complete".
+  const blockingAreas = blockerAreas.filter((item) => item.count > 0);
+  const visibleAreas = blockerAreas.filter((item) => item.canOpen);
+  const restrictedAreas = blockerAreas.length - visibleAreas.length;
+  const readyAreas = visibleAreas.filter((item) => item.count === 0).length;
   const totalBlockers = blockerAreas.reduce((sum, item) => sum + item.count, 0);
-  const readyPercentage = Math.round((readyAreas / blockerAreas.length) * 100);
+  const periodClosed = selected?.status === "closed";
+  const periodExternal = selected?.external_period === true;
+  const periodReady = selected?.ready === true && !periodExternal;
+  const readyPercentage = periodReady ? 100 : visibleAreas.length > 0 ? Math.round((readyAreas / visibleAreas.length) * 100) : 0;
 
   const today = new Date();
   const periodRange = selected
@@ -558,7 +556,7 @@ export function Home({
   // Receivables/payables are all-time open balances; revenue/expenses follow the selected period. Other cards state no scope.
   const kpiScopeLabel = (key: string): string | null => {
     if (key === "amounts_to_collect" || key === "amounts_to_pay") return isArabic ? "كل الأرصدة المفتوحة" : "All open balances";
-    if (key === "current_month_sales" || key === "current_month_purchases_expenses") return monthYear;
+    if (key === "current_month_sales" || key === "current_month_purchases_expenses" || key === "net_profit") return monthYear;
     return null;
   };
 
@@ -594,6 +592,7 @@ export function Home({
   })();
 
   const renderKPIValue = (kpi: typeof kpiMetrics[0]) => {
+    if (kpi.key === "net_profit") return netProfit === null ? (isArabic ? "غير متاح" : "Unavailable") : formatFinancialAmount(netProfit);
     if (!snapshot) {
       return isArabic ? "غير متاح" : "Unavailable";
     }
@@ -617,9 +616,6 @@ export function Home({
     if (kpi.key === "net_profit" && value === (isArabic ? "غير متاح" : "Unavailable")) {
       return value;
     }
-    if (kpi.key === "net_profit") {
-      return value;
-    }
     return `${value} ${isArabic ? "ر.س" : "SAR"}`;
   };
 
@@ -632,15 +628,15 @@ export function Home({
         className="home__ring"
         viewBox="0 0 210 210"
         role="img"
-        aria-label={`${readyAreas}/${blockerAreas.length}`}
+        aria-label={`${readyAreas}/${visibleAreas.length}`}
       >
-        <circle cx="105" cy="105" r={radius} fill="none" stroke="#e4e8ec" strokeWidth="22" />
+        <circle cx="105" cy="105" r={radius} fill="none" stroke="#e5e9f0" strokeWidth="22" />
         <circle
           cx="105"
           cy="105"
           r={radius}
           fill="none"
-          stroke="#16b88f"
+          stroke="#00b894"
           strokeWidth="22"
           strokeDasharray={`${filled} ${circumference}`}
           transform="rotate(-90 105 105)"
@@ -652,6 +648,146 @@ export function Home({
     );
   };
 
+  const unavailableText = isArabic ? "غير متاح" : "Unavailable";
+  const currency = isArabic ? "ر.س" : "SAR";
+
+  // Monthly performance: the same read-only snapshot endpoint, one request per month of the selected fiscal year.
+  // A month whose figures are hidden or unavailable is shown as a gap, never as zero.
+  // A month that fails to load is a labelled gap of its own; the other months keep their figures. Superseded requests are aborted.
+  type MonthPoint = { key: string; start: string; failed: boolean; sales: string | null; expenses: string | null };
+  const [chart, setChart] = useState<{ status: "idle" | "loading" | "ready"; points: MonthPoint[] }>({ status: "idle", points: [] });
+  const chartMonthsKey = availablePeriodsForSelectedYear.map((p) => p.id).join(",");
+  useEffect(() => {
+    if (!canViewDocumentSummaries || !selectedFiscalYearId || availablePeriodsForSelectedYear.length === 0) { setChart({ status: "idle", points: [] }); return; }
+    const controller = new AbortController();
+    setChart({ status: "loading", points: [] });
+    const months = availablePeriodsForSelectedYear.slice(0, 12);
+    void Promise.all(months.map(async (p): Promise<MonthPoint> => {
+      const gap = { key: p.id, start: p.period_start.slice(0, 10), failed: true, sales: null, expenses: null };
+      try {
+        const params = new URLSearchParams();
+        if (isMonthOnlyPeriodId(p.id)) { params.set("month", p.id.slice(MONTH_PERIOD_PREFIX.length)); params.set("fiscal_year_id", selectedFiscalYearId); }
+        else params.set("period_id", p.id);
+        const response = await fetch(`/api/manager-financial-snapshot?${params.toString()}`, { credentials: "same-origin", signal: controller.signal });
+        if (response.status === 401 && !controller.signal.aborted) onUnauthorized();
+        if (!response.ok) return gap;
+        const payload = (await response.json()) as Partial<FinancialSnapshot>;
+        const pick = (m: SnapshotMetric | undefined) => (m && m.state === "available" ? m.amount : null);
+        return { key: p.id, start: gap.start, failed: false, sales: pick(payload.metrics?.current_month_sales), expenses: pick(payload.metrics?.current_month_purchases_expenses) };
+      } catch {
+        return gap;
+      }
+    })).then((points) => { if (!controller.signal.aborted) setChart({ status: "ready", points }); });
+    return () => controller.abort();
+  }, [canViewDocumentSummaries, selectedFiscalYearId, chartMonthsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Net profit: the ledger profit-or-loss statement for exactly the selected scope (never derived from sales and expenses).
+  // Any refusal (permission, unmapped accounts, external period, error) leaves it unavailable.
+  const [netProfit, setNetProfit] = useState<string | null>(null);
+  const profitFrom = scopeRange?.from;
+  const profitTo = scopeRange?.to;
+  const canViewProfit = can("accounting.view");
+  useEffect(() => {
+    setNetProfit(null);
+    if (!canViewProfit || !selectedFiscalYearId || !profitFrom || !profitTo) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ fiscal_year_id: selectedFiscalYearId, start_date: profitFrom, end_date: profitTo });
+    fetch(`/api/financial-statements/profit-or-loss?${params.toString()}`, { credentials: "same-origin", signal: controller.signal })
+      .then(async (response) => {
+        if (response.status === 401 && !controller.signal.aborted) onUnauthorized();
+        if (!response.ok) return;
+        const body = (await response.json()) as { statement?: string; profit_or_loss?: unknown };
+        if (!controller.signal.aborted && body.statement === "profit_or_loss" && typeof body.profit_or_loss === "string" && moneyToMinorUnits(body.profit_or_loss) !== null) setNetProfit(body.profit_or_loss);
+      })
+      .catch(() => { /* stays unavailable */ });
+    return () => controller.abort();
+  }, [canViewProfit, selectedFiscalYearId, profitFrom, profitTo, company]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Recent bank transactions within the selected scope (read-only list the banking page already uses).
+  type BankTx = { id: string; transaction_date: string; description: string | null; amount: string; currency_code?: string };
+  const canViewBank = can("bank.view");
+  const [transactions, setTransactions] = useState<{ status: "loading" | "ready" | "error"; rows: BankTx[] }>({ status: "loading", rows: [] });
+  useEffect(() => {
+    if (!canViewBank) return;
+    const controller = new AbortController();
+    setTransactions({ status: "loading", rows: [] });
+    fetch("/api/bank-transactions", { credentials: "same-origin", signal: controller.signal })
+      .then(async (response) => {
+        if (response.status === 401) onUnauthorized();
+        if (!response.ok) throw new Error(String(response.status));
+        const payload = (await response.json()) as { transactions?: BankTx[] };
+        if (!controller.signal.aborted) setTransactions({ status: "ready", rows: Array.isArray(payload.transactions) ? payload.transactions : [] });
+      })
+      .catch(() => { if (!controller.signal.aborted) setTransactions({ status: "error", rows: [] }); });
+    return () => controller.abort();
+  }, [canViewBank, company]); // eslint-disable-line react-hooks/exhaustive-deps
+  const recentTransactions = transactions.rows
+    .filter((tx) => !periodRange || (tx.transaction_date.slice(0, 10) >= periodRange.from && tx.transaction_date.slice(0, 10) <= periodRange.to))
+    .sort((a, b) => (a.transaction_date < b.transaction_date ? 1 : a.transaction_date > b.transaction_date ? -1 : 0))
+    .slice(0, 5);
+
+  const metricAmount = (key: "amounts_to_collect" | "amounts_to_pay"): string | null | "hidden" => {
+    const m = snapshot?.metrics[key];
+    if (!m) return null;
+    return m.state === "available" ? m.amount : "hidden";
+  };
+  const receivable = metricAmount("amounts_to_collect");
+  const payable = metricAmount("amounts_to_pay");
+  const netPosition = (() => {
+    if (!receivable || !payable || receivable === "hidden" || payable === "hidden") return null;
+    const r = moneyToMinorUnits(receivable); const p = moneyToMinorUnits(payable);
+    return r === null || p === null ? null : formatMinorUnits(r - p);
+  })();
+  const amountText = (value: string | null | "hidden") =>
+    value === "hidden" ? (isArabic ? "مقيّد" : "Restricted") : value === null ? unavailableText : `${formatMoney(value)} ${currency}`;
+
+
+  const chartView = () => {
+    if (chart.status === "loading") return <p role="status" className="home__muted">{isArabic ? "جارٍ تحميل الأداء الشهري…" : "Loading monthly performance…"}</p>;
+    if (chart.status !== "ready" || chart.points.length === 0) return <p className="home__muted">{unavailableText}</p>;
+    const values = chart.points.flatMap((p) => [p.sales, p.expenses]).filter((v): v is string => v !== null).map(Number);
+    if (values.length === 0) return <p className="home__muted" role={chart.points.some((p) => p.failed) ? "alert" : undefined}>{chart.points.every((p) => p.failed) ? (isArabic ? "تعذر تحميل الأداء الشهري." : "Could not load monthly performance.") : (isArabic ? "لا تتوفر بيانات مالية لهذه السنة." : "No financial data is available for this year.")}</p>;
+    const peak = Math.max(...values, 1);
+    // Round the axis up to a readable scale (1/2/2.5/5 x 10^n) with four equal gridline steps.
+    const rawStep = peak / 4;
+    const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+    const step = ([1, 2, 2.5, 5, 10].find((m) => m * magnitude >= rawStep) ?? 10) * magnitude;
+    const max = step * 4;
+    const axisTicks = [4, 3, 2, 1, 0].map((i) => ({ pct: (i / 4) * 100, text: new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(step * i) }));
+    const monthName = (start: string) => new Intl.DateTimeFormat(isArabic ? "ar-u-ca-gregory-nu-latn" : "en-US", { month: isArabic ? "2-digit" : "short", timeZone: "UTC" }).format(new Date(`${start}T00:00:00Z`));
+    return (
+      <>
+        <div className="home__chart-legend">
+          <span><i className="home__chart-swatch home__chart-swatch--sales" />{isArabic ? "الإيرادات" : "Revenue"}</span>
+          <span><i className="home__chart-swatch home__chart-swatch--expenses" />{isArabic ? "المصروفات" : "Expenses"}</span>
+        </div>
+        <div className="home__chart-frame">
+        <div className="home__chart-axis" aria-hidden="true">
+          <div className="home__chart-axis-scale">{axisTicks.map((t) => <span key={t.pct} style={{ bottom: `${t.pct}%` }}>{t.text}</span>)}</div>
+        </div>
+        <div className="home__chart-plot">
+        <div className="home__chart-grid" aria-hidden="true">
+          {axisTicks.map((t) => <i key={t.pct} style={{ bottom: `${t.pct}%` }} />)}
+        </div>
+        <div className="home__chart" role="img" aria-label={isArabic ? "الإيرادات والمصروفات الشهرية" : "Monthly revenue and expenses"} data-testid="home-monthly-chart">
+          {chart.points.map((p) => (
+            <div key={p.key} className="home__chart-col" title={p.failed ? `${monthName(p.start)} · ${isArabic ? "تعذر تحميل هذا الشهر" : "Could not load this month"}` : `${monthName(p.start)} · ${isArabic ? "الإيرادات" : "Revenue"}: ${p.sales === null ? unavailableText : formatMoney(p.sales)} · ${isArabic ? "المصروفات" : "Expenses"}: ${p.expenses === null ? unavailableText : formatMoney(p.expenses)}`}>
+              <div className={`home__chart-bars${p.failed ? " is-failed" : ""}`}>
+                <span className={`home__chart-bar home__chart-bar--sales${p.sales === null ? " is-missing" : ""}`} style={{ height: p.sales === null ? undefined : `${Math.max(0, (Number(p.sales) / max) * 100)}%` }} />
+                <span className={`home__chart-bar home__chart-bar--expenses${p.expenses === null ? " is-missing" : ""}`} style={{ height: p.expenses === null ? undefined : `${Math.max(0, (Number(p.expenses) / max) * 100)}%` }} />
+              </div>
+              <span className="home__chart-month">{monthName(p.start)}</span>
+            </div>
+          ))}
+        </div>
+        </div>
+        </div>
+        {chart.points.some((p) => p.failed) && <p className="home__muted" role="status">{isArabic ? "تعذر تحميل بعض الأشهر (الأشرطة المخططة)." : "Some months could not be loaded (hatched bars)."}</p>}
+        <p className="home__chart-max">{isArabic ? "أعلى قيمة" : "Peak"}: {formatMoney(String(peak))} {currency}</p>
+      </>
+    );
+  };
+
   return (
     <section
       className="eqfal-home"
@@ -659,40 +795,32 @@ export function Home({
       data-language={i18n.language}
       aria-labelledby="home-title"
     >
-      {/* Page Header */}
-      <header className="home__header">
-        <h1 id="home-title" className="home__title">
-          {isArabic ? "نظرة عامة مالية" : "Financial overview"}
-        </h1>
-        <div className="home__header-row">
-          <p className="home__date">
-            {isArabic ? stripDirectionalMarks(fullDate) : fullDate}
-          </p>
-          <p className="home__greeting">
-            {isArabic
-              ? "مرحباً. إليك أهم ما يتطلب اهتمامك اليوم"
-              : "Hello. Here is what needs your attention today"}
-          </p>
+      <header className="home__hero">
+        <div className="home__hero-main">
+          <span className="home__hero-mark" aria-hidden="true"><i /><i /><i /></span>
+          <div>
+            <h1 id="home-title" className="home__title">{isArabic ? "نظرة عامة مالية" : "Financial overview"}</h1>
+            <p className="home__subtitle">
+              {isArabic ? `لمحة مالية مجمعة – ${monthYear}` : `Aggregate Financial Summary – ${monthYear}`}
+              {periodRange && (
+                <>
+                  {" "}
+                  <bdi dir="ltr" className="home__subtitle-range" data-testid="home-period-range">
+                    ({formatDisplayDateLtr(periodRange.from, i18n.language)} – {formatDisplayDateLtr(periodRange.to, i18n.language)})
+                  </bdi>
+                </>
+              )}
+            </p>
+          </div>
         </div>
-        <p className="home__subtitle">
-          {isArabic
-            ? `لمحة مالية مجمعة – ${monthYear}`
-            : `Aggregate Financial Summary – ${monthYear}`}
-          {periodRange && (
-            <>
-              {" "}
-              <bdi dir="ltr" className="home__subtitle-range" data-testid="home-period-range">
-                ({formatDisplayDateLtr(periodRange.from, i18n.language)} – {formatDisplayDateLtr(periodRange.to, i18n.language)})
-              </bdi>
-            </>
-          )}
-        </p>
+        <div className="home__hero-side">
+          <p className="home__date">{isArabic ? stripDirectionalMarks(fullDate) : fullDate}</p>
+          {canViewSnapshot && <div className="home__hero-export"><ExportButtons language={i18n.language} document={exportDoc} /></div>}
+        </div>
       </header>
 
-      {/* KPI Section - Always Visible */}
       {canViewSnapshot && (
-        <section className="home__kpi-section">
-          <ExportButtons language={i18n.language} document={exportDoc} />
+        <section className="home__kpi-section" aria-label={isArabic ? "المؤشرات المالية" : "Financial indicators"}>
           <div className="home__kpi-grid">
             {kpiMetrics.map((kpi) => {
               const value = renderKPIValue(kpi);
@@ -700,26 +828,19 @@ export function Home({
               const open = kpiNavigation[kpi.key];
               const label = isArabic ? kpi.labelAr : kpi.labelEn;
               const Card = open ? "button" : "div";
+              const isUnavailable = value === unavailableText || value === (isArabic ? "مقيّد" : "Restricted");
               return (
                 <Card
                   key={kpi.key}
-                  className={`home__kpi-card ${kpi.colorClass}${open ? " home__kpi-card--action" : ""}`}
+                  className={`home__kpi-card ${kpi.colorClass}${open ? " home__kpi-card--action" : ""}${isUnavailable ? " is-unavailable" : ""}`}
                   {...(open ? { type: "button" as const, onClick: open, "aria-label": `${label}: ${value}` } : {})}
                 >
                   <div className="home__kpi-text">
-                    <div className="home__kpi-label">
-                      {isArabic ? kpi.labelAr : kpi.labelEn}
-                    </div>
-                    <div className="home__kpi-value">
-                      {renderKPIAmount(kpi, value)}
-                    </div>
-                    {kpiScopeLabel(kpi.key) && (
-                      <div className="home__kpi-scope">{kpiScopeLabel(kpi.key)}</div>
-                    )}
+                    <div className="home__kpi-label">{label}</div>
+                    <div className="home__kpi-value">{isUnavailable ? value : renderKPIAmount(kpi, value)}</div>
+                    {kpiScopeLabel(kpi.key) && <div className="home__kpi-scope">{kpiScopeLabel(kpi.key)}</div>}
                   </div>
-                  <div className="home__kpi-icon">
-                    <IconComponent />
-                  </div>
+                  <div className="home__kpi-icon"><IconComponent /></div>
                 </Card>
               );
             })}
@@ -727,227 +848,165 @@ export function Home({
         </section>
       )}
 
-      <AttentionSection isArabic={isArabic} navigateToDiscovery={navigateToDiscovery} onUnauthorized={onUnauthorized} />
+      <div className="home__row home__row--main">
+        <AttentionSection isArabic={isArabic} navigateToDiscovery={navigateToDiscovery} onUnauthorized={onUnauthorized} />
 
-      {canViewClose && !loading && !error && monthOnlySelected && (
-        <p className="home__month-note" role="status">
-          {isArabic
-            ? "لا يوجد سجل إقفال شهري لهذا الشهر بعد، لذا لا تتوفر بيانات الجاهزية له."
-            : "No monthly close record exists for this month yet, so readiness data is not available."}
-        </p>
-      )}
-
-      {/* Tasks Table - BEFORE Readiness */}
-      {canViewClose && !loading && !error && selected && (
-        <section className="home__tasks-section">
-          <div className="home__tasks-card">
-            <div className="home__tasks-header-content">
-              <h2 className="home__section-title">
-                {isArabic ? "المهام التي تتطلب متابعة" : "Tasks Requiring Follow-up"}
-              </h2>
-              <p className="home__tasks-subtitle">
-                {isArabic ? `${blockerAreas.filter(a => a.count > 0).length} مجالات تتطلب معالجة` : `${blockerAreas.filter(a => a.count > 0).length} areas requiring attention`}
-              </p>
+        {canViewDocumentSummaries && (
+          <section className="home__card home__performance" aria-labelledby="home-performance-title">
+            <div className="home__card-head">
+              <div>
+                <h2 id="home-performance-title" className="home__card-title">{isArabic ? "الأداء المالي الشهري" : "Monthly Financial Performance"}</h2>
+                <p className="home__card-subtitle">{isArabic ? `الإيرادات مقابل المصروفات (${currency})` : `Revenue vs. expenses (${currency})`}</p>
+              </div>
             </div>
-            <div className="eqfal-home__table-wrap">
-              <table className="eqfal-home__table">
+            {chartView()}
+          </section>
+        )}
+
+        {canViewClose && monthOnlySelected && !loading && !error && (
+          <p className="home__month-note" role="status">
+            {isArabic ? "لا يوجد سجل إقفال شهري لهذا الشهر بعد، لذا لا تتوفر بيانات الجاهزية له." : "No monthly close record exists for this month yet, so readiness data is not available."}
+          </p>
+        )}
+
+        {canViewClose && !monthOnlySelected && (
+          <section className="home__card home__readiness-card" aria-labelledby="home-readiness-title">
+            <div className="home__card-head">
+              <div>
+                <h2 id="home-readiness-title" className="home__card-title">{isArabic ? "جاهزية إقفال الفترة الشهرية" : "Monthly Close Readiness"}</h2>
+                <p className="home__card-subtitle">
+                  {isArabic ? `مستوى اكتمال مجالات الإقفال ${allYearPeriod ? "لـ" : "لشهر"} ${monthYear}` : `Completion of close areas for ${monthYear}`}
+                </p>
+              </div>
+            </div>
+            {loading && <p role="status" className="home__muted">{isArabic ? "جارٍ التحميل…" : "Loading…"}</p>}
+            {error && (
+              <div className="home__error">
+                <p>{isArabic ? "غير قادر على تحميل البيانات" : "Unable to load data"}</p>
+                <button onClick={load} className="home__retry-button">{isArabic ? "حاول مجدداً" : "Try Again"}</button>
+              </div>
+            )}
+            {!loading && !error && selected && (
+              <>
+                <div className="home__readiness-top">
+                  <div className="home__ring-container">
+                    {ring()}
+                    <div className="home__ring-subtitle">{isArabic ? `${readyAreas} من ${visibleAreas.length} مجالات مكتملة` : `${readyAreas} of ${visibleAreas.length} areas completed`}</div>
+                  </div>
+                  <ul className="home__readiness-legend">
+                    <li><i className="home__legend-dot home__legend-complete" /><span>{isArabic ? "مكتمل" : "Complete"}</span><b>{readyAreas}</b></li>
+                    <li><i className="home__legend-dot home__legend-critical" /><span>{isArabic ? "معوق للإقفال" : "Blocking close"}</span><b>{blockingAreas.length}</b></li>
+                    {(restrictedAreas > 0 || selected?.has_hidden_blockers) && (
+                      <li><i className="home__legend-dot home__legend-restricted" /><span>{isArabic ? "مقيّد" : "Restricted"}</span><b>{restrictedAreas}</b></li>
+                    )}
+                  </ul>
+                </div>
+                {blockingAreas.length > 0 && (
+                  <table className="home__blockers-table">
+                    <caption className="eqfal-home__sr-only">{isArabic ? "معوقات الإقفال حسب المجال" : "Close blockers by area"}</caption>
+                    <tbody>
+                      {blockingAreas.map((item) => (
+                        <tr key={item.key} className="is-critical">
+                          <th scope="row"><i className="home__legend-dot home__legend-critical" />{isArabic ? item.labelAr : item.labelEn}</th>
+                          <td>{item.count}</td>
+                          <td>{item.canOpen && <button type="button" className="home__link-button" onClick={item.navigate}>{isArabic ? "معالجة" : "Handle"}</button>}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                <div className={`home__readiness-footer${!periodClosed && !periodReady ? " has-blockers" : ""}`}>
+                  <span className={!periodClosed && !periodReady ? "home__warning-text" : "home__ok-text"}>
+                    {periodClosed
+                      ? (isArabic ? "الفترة مقفلة" : "Period closed")
+                      : periodExternal
+                        ? (isArabic ? "هذه الفترة تُدار خارج إقفال ولا يمكن إقفالها هنا" : "This period is maintained outside EQFAL and cannot be closed here")
+                        : periodReady
+                          ? (isArabic ? "الفترة جاهزة للإقفال" : "Ready to close")
+                          : totalBlockers > 0
+                            ? (isArabic
+                              ? `الإقفال غير متاح – يوجد ${totalBlockers} ${totalBlockers === 1 ? "معوقة" : "معوقات"}`
+                              : `Close unavailable – ${totalBlockers} ${totalBlockers === 1 ? "blocker" : "blockers"}`)
+                            : (isArabic ? "الإقفال غير متاح – توجد معوقات في مجالات لا تملك صلاحية عرضها" : "Close unavailable – blockers exist in areas you cannot view")}
+                  </span>
+                  <button type="button" onClick={() => navigate("monthlyClose")} className="home__link-button">
+                    {isArabic ? "عرض تفاصيل الإقفال" : "View close details"}
+                  </button>
+                </div>
+              </>
+            )}
+          </section>
+        )}
+      </div>
+
+      <div className="home__row home__row--secondary">
+        <HomeShortcuts capabilities={capabilities} userId={userId} navigate={navigate} navigateToDestination={navigateToDiscovery} />
+
+        {canViewBank && (
+          <section className="home__card home__transactions" aria-labelledby="home-transactions-title">
+            <div className="home__card-head">
+              <h2 id="home-transactions-title" className="home__card-title">{isArabic ? "آخر الحركات" : "Recent Transactions"}</h2>
+              <button type="button" className="home__link-button" onClick={() => navigateToDiscovery("banks", { section: "transactions", ...(periodRange ?? {}) })}>
+                {isArabic ? "عرض جميع الحركات" : "View all transactions"}
+              </button>
+            </div>
+            {transactions.status === "loading" && <p role="status" className="home__muted">{isArabic ? "جارٍ التحميل…" : "Loading…"}</p>}
+            {transactions.status === "error" && <p role="alert" className="home__muted">{isArabic ? "تعذر تحميل الحركات البنكية." : "Could not load bank transactions."}</p>}
+            {transactions.status === "ready" && recentTransactions.length === 0 && <p className="home__muted">{isArabic ? "لا توجد حركات بنكية في الفترة المحددة." : "No bank transactions in the selected period."}</p>}
+            {transactions.status === "ready" && recentTransactions.length > 0 && (
+              <table className="home__tx-table">
                 <thead>
                   <tr>
-                    <th>{isArabic ? "التصنيف" : "Classification"}</th>
-                    <th>{isArabic ? "العنصر" : "Item"}</th>
-                    <th>{isArabic ? "العدد" : "Count"}</th>
+                    <th>{isArabic ? "التاريخ" : "Date"}</th>
+                    <th>{isArabic ? "البيان" : "Description"}</th>
+                    <th>{isArabic ? "النوع" : "Type"}</th>
                     <th>{isArabic ? "المبلغ" : "Amount"}</th>
-                    <th>{isArabic ? "المسؤول" : "Responsible"}</th>
-                    <th>{isArabic ? "الحالة" : "Status"}</th>
-                    <th>{isArabic ? "الأولوية" : "Priority"}</th>
-                    <th>
-                      <span className="eqfal-home__sr-only">
-                        {isArabic ? "الإجراء" : "Action"}
-                      </span>
-                    </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {blockerAreas.map((item) => (
-                    item.count > 0 && (
-                      <tr key={item.key} className={item.count >= 3 ? "home__table-row-critical" : ""}>
-                        <td>
-                          <span className="home__task-category">
-                            <IconFile />
-                            {isArabic ? item.labelAr : item.labelEn}
-                          </span>
-                        </td>
-                        <td data-empty="true">—</td>
-                        <td>{item.count}</td>
-                        <td data-empty="true">—</td>
-                        <td data-empty="true">—</td>
-                        <td>
-                          <span className={`home__status-badge ${item.count >= 3 ? "critical" : item.count >= 1 ? "warning" : "neutral"}`}>
-                            {item.count >= 3 ? (isArabic ? "حرج" : "Critical") : item.count >= 1 ? (isArabic ? "تحذير" : "Warning") : (isArabic ? "محايد" : "Neutral")}
-                          </span>
-                        </td>
-                        <td data-empty="true">—</td>
-                        <td style={{ textAlign: isArabic ? "right" : "left" }}>
-                          {item.canOpen && (
-                            <button
-                              type="button"
-                              className="home__action-button"
-                              onClick={item.navigate}
-                            >
-                              {isArabic ? "معالجة" : "Handle"}
-                            </button>
-                          )}
-                        </td>
+                  {recentTransactions.map((tx) => {
+                    const negative = tx.amount.trim().startsWith("-");
+                    return (
+                      <tr key={tx.id}>
+                        <td><bdi dir="ltr">{formatDisplayDateLtr(tx.transaction_date.slice(0, 10), i18n.language)}</bdi></td>
+                        <td dir="auto">{tx.description || "—"}</td>
+                        <td><span className={`home__tx-type ${negative ? "is-out" : "is-in"}`}>{negative ? (isArabic ? "صرف" : "Payment") : (isArabic ? "تحصيل" : "Receipt")}</span></td>
+                        <td className="home__num"><bdi dir="ltr">{formatMoney(tx.amount.replace(/^-/, ""))}{tx.currency_code ? ` ${tx.currency_code}` : ""}</bdi></td>
                       </tr>
-                    )
-                  ))}
-                  {blockerAreas.filter(a => a.count > 0).length > 0 && (
-                    <tr className="home__table-totals">
-                      <td colSpan={2}><strong>{isArabic ? "الإجمالي" : "Total"}</strong></td>
-                      <td><strong>{totalBlockers}</strong></td>
-                      <td>—</td>
-                      <td colSpan={4}></td>
-                    </tr>
-                  )}
+                    );
+                  })}
                 </tbody>
               </table>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Closing Readiness Card */}
-      {canViewClose && !loading && !error && selected && (
-        <section className="home__readiness-section">
-          <div className="home__readiness-card">
-            <div className="home__readiness-header">
-              <div className="home__readiness-header-content">
-                <h2 className="home__section-title">
-                  {isArabic ? "جاهزية إقفال الفترة الشهرية" : "Monthly Close Readiness"}
-                </h2>
-                <p className="home__readiness-subtitle">
-                  {isArabic
-                    ? `مستوى اكتمال مجالات الإقفال ${allYearPeriod ? "لـ" : "لشهر"} ${monthYear}`
-                    : `Completion of close areas for ${monthYear}`}
-                </p>
-              </div>
-              <div className="home__readiness-actions">
-                <span className="home__readiness-updated">
-                  {isArabic
-                    ? `آخر تحديث: ${stripDirectionalMarks(formatDisplayDate(today.toISOString().split('T')[0], i18n.language))}`
-                    : `Last updated: ${formatDisplayDate(today.toISOString().split('T')[0], i18n.language)}`}
-                </span>
-                <button
-                  onClick={() => navigate("monthlyClose")}
-                  className="home__readiness-button"
-                >
-                  {isArabic ? "عرض معوقات الإقفال" : "View Close Blockers"}
-                </button>
-              </div>
-            </div>
-
-            {totalBlockers > 0 && (
-              <div className="home__warning-banner">
-                <span>
-                  {isArabic
-                    ? `الإقفال غير متاح – يوجد ${totalBlockers} ${totalBlockers === 1 ? "معوقة" : "معوقات"}`
-                    : `Close unavailable – ${totalBlockers} ${totalBlockers === 1 ? "blocker" : "blockers"}`}
-                </span>
-                <span className="home__warning-dot" aria-hidden="true"></span>
-              </div>
             )}
+          </section>
+        )}
 
-            <div className="home__readiness-grid">
-              {/* Ring Chart */}
-              <div className="home__ring-container">
-                {ring()}
-                <div className="home__ring-caption">
-                  <div className="home__ring-title">
-                    {isArabic ? "نسبة الإنجاز الكلية" : "Overall Progress"}
-                  </div>
-                  <div className="home__ring-subtitle">
-                    {isArabic
-                      ? `${readyAreas} من ${blockerAreas.length} مجالات مكتملة`
-                      : `${readyAreas} of ${blockerAreas.length} areas completed`}
-                  </div>
-                </div>
+        {can("obligation.view") && canViewSnapshot && (
+          <section className="home__card home__balances" aria-labelledby="home-balances-title">
+            <div className="home__card-head">
+              <div>
+                <h2 id="home-balances-title" className="home__card-title">{isArabic ? "ملخص الذمم" : "Balances Summary"}</h2>
+                <p className="home__card-subtitle">{isArabic ? "الأرصدة القائمة لجميع الفترات" : "Outstanding across all periods"}</p>
               </div>
-
-              {/* Steps List */}
-              <div className="home__steps-list">
-                {blockerAreas.map((item) => (
-                  <div
-                    key={item.key}
-                    className={`home__step ${item.count === 0 ? "completed" : item.count >= 3 ? "critical" : "warning"}`}
-                  >
-                    <span className="home__step-icon">
-                      {item.count === 0 ? <IconCheckCircle /> : <IconRing />}
-                    </span>
-                    <span className="home__step-label">
-                      {isArabic ? item.labelAr : item.labelEn}
-                    </span>
-                    <span className="home__step-status">
-                      {item.count === 0
-                        ? (isArabic ? "مكتملة" : "Complete")
-                        : item.count >= 3
-                          ? (isArabic ? "معوق للإقفال" : "Blocking close")
-                          : (isArabic ? "قيد التنفيذ" : "In progress")}
-                    </span>
-                    <span className="home__step-count">
-                      {item.count > 0
-                        ? (isArabic ? `${item.count} عناصر مفتوحة` : `${item.count} open items`)
-                        : "—"}
-                    </span>
-                    <span className="home__step-action">
-                      {item.canOpen && (
-                        <button type="button" className="home__step-link" onClick={item.navigate}>
-                          {item.count === 0 ? (isArabic ? "عرض" : "View") : (isArabic ? "متابعة" : "Follow up")}
-                        </button>
-                      )}
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              {/* Legend Panel */}
-              <div className="home__readiness-legend">
-                <div className="home__legend-item">
-                  <div className="home__legend-dot home__legend-complete"></div>
-                  <span>{isArabic ? "مكتمل" : "Complete"}</span>
-                </div>
-                <div className="home__legend-item">
-                  <div className="home__legend-dot home__legend-warning"></div>
-                  <span>{isArabic ? "يحتاج إجراء" : "Needs Action"}</span>
-                </div>
-                <div className="home__legend-item">
-                  <div className="home__legend-dot home__legend-critical"></div>
-                  <span>{isArabic ? "معوق للإقفال" : "Blocking close"}</span>
-                </div>
-              </div>
+              <button type="button" className="home__link-button" onClick={() => navigateToDiscovery("obligations", { obligationsView: "aging", agingSide: "receivables" })}>
+                {isArabic ? "تقرير الأعمار" : "Aging report"}
+              </button>
             </div>
-          </div>
-        </section>
-      )}
+            <ul className="home__balances-list">
+              <li className="is-in"><span>{isArabic ? "العملاء" : "Customers"}</span><b><bdi>{snapshot ? amountText(receivable) : unavailableText}</bdi></b></li>
+              <li className="is-out"><span>{isArabic ? "الموردون" : "Suppliers"}</span><b><bdi>{snapshot ? amountText(payable) : unavailableText}</bdi></b></li>
+              <li className="is-net"><span>{isArabic ? "صافي الذمم" : "Net position"}</span><b><bdi>{netPosition === null ? unavailableText : `${netPosition} ${currency}`}</bdi></b></li>
+            </ul>
+          </section>
+        )}
+      </div>
 
-      {/* Error State */}
-      {canViewClose && error && (
-        <div className="home__error">
-          <p>{isArabic ? "غير قادر على تحميل البيانات" : "Unable to load data"}</p>
-          <button onClick={load} className="home__retry-button">
-            {isArabic ? "حاول مجدداً" : "Try Again"}
-          </button>
-        </div>
-      )}
-
-      {/* Last Update Footer */}
       <footer className="home__footer">
-        <div className="home__footer-content">
-          <span>
-            {isArabic
-              ? `آخر تحديث: ${stripDirectionalMarks(formatDisplayDate(today.toISOString().split('T')[0], i18n.language))}`
-              : `Last updated: ${stripDirectionalMarks(formatDisplayDate(today.toISOString().split('T')[0], i18n.language))}`}
-          </span>
-        </div>
+        <span>
+          {isArabic
+            ? `آخر تحديث: ${stripDirectionalMarks(formatDisplayDate(today.toISOString().split('T')[0], i18n.language))}`
+            : `Last updated: ${stripDirectionalMarks(formatDisplayDate(today.toISOString().split('T')[0], i18n.language))}`}
+        </span>
       </footer>
     </section>
   );
