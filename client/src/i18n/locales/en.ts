@@ -176,6 +176,9 @@ const en = {
     login: 'Sign in',
     logout: 'Sign out',
     invalid: 'Unable to sign in. Check your credentials and try again.',
+    showPassword: 'Show password',
+    hidePassword: 'Hide password',
+    hero: { kicker: 'An integrated financial platform', title: 'For financial close and operations', clarity: 'Clear financial visibility', integrated: 'Integrated operations', secure: 'Secure and trusted' },
   },
   company: {
     label: 'Active Company',
