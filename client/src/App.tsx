@@ -81,9 +81,20 @@ export function MantineDirectionSync() {
   return null;
 }
 
-function LoginBrand({ inverse = false }: { inverse?: boolean }) {
+function LoginBrand() {
   const { t } = useTranslation();
-  return <div className="login-brand" aria-hidden="true"><EqfalBrandLockup subtitle={t('app.subtitle')} inverse={inverse} /></div>;
+  return <div className="login-brand" aria-hidden="true"><EqfalBrandLockup subtitle={t('app.subtitle')} /></div>;
+}
+
+function LoginLanguageSwitch() {
+  const { t, i18n } = useTranslation();
+  const ar = i18n.language === 'ar';
+  return <button type="button" className="login-lang" onClick={() => void i18n.changeLanguage(ar ? 'en' : 'ar')}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg>
+    <span aria-hidden="true" className={ar ? '' : 'on'} lang="en">English</span>
+    <span aria-hidden="true" className={ar ? 'on' : ''} lang="ar">العربية</span>
+    <span className="sr-only">{t('app.switchLanguage')}</span>
+  </button>;
 }
 
 function LoginForm() {
@@ -91,6 +102,7 @@ function LoginForm() {
   const { login } = useAuth();
   const [submitting, setSubmitting] = useState(false);
   const [invalid, setInvalid] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [failureMessage, setFailureMessage] = useState<string | null>(null);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); setSubmitting(true); setInvalid(false); setFailureMessage(null);
@@ -99,29 +111,45 @@ function LoginForm() {
     catch (reason) { setInvalid(true); setFailureMessage(apiErrorMessage(toApiError(reason), t) ?? t('auth.invalid')); } finally { setSubmitting(false); }
   };
   return <main className="login-shell">
-    <div className="login-language"><LanguageButton /></div>
+    <svg className="login-bg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+      <path className="bg-wave" d="M0 0H760C640 120 420 250 0 250Z"/>
+      <path className="bg-navy" d="M1600 0H1230L1090 900H1600Z"/>
+      <path className="bg-navy2" d="M1600 520L1330 900H1600Z"/>
+      <path className="bg-gold" d="M1600 330L1470 600"/>
+      <g className="bg-net"><path d="M0 700L80 735L135 870L300 835L430 800M80 735L300 835M135 870L0 900M1450 40L1500 110L1620 200M1500 110L1560 20"/></g>
+      <g className="bg-dots"><circle cx="80" cy="735" r="7"/><circle cx="135" cy="870" r="7"/><circle cx="300" cy="835" r="6"/><circle cx="1500" cy="110" r="6"/><circle cx="1560" cy="195" r="5"/></g>
+    </svg>
+    <div className="login-language"><LoginLanguageSwitch /></div>
     <section className="login-layout" aria-labelledby="login-title">
-      <aside className="login-identity">
-        <LoginBrand inverse />
-        <div className="login-identity-copy">
-          <p className="eyebrow">EQFAL</p>
-          <h1>{t('app.title')}</h1>
-          <p>{t('app.subtitle')}</p>
-        </div>
-      </aside>
       <div className="login-card">
         <div className="login-card-header">
-          <div className="login-card-mobile-brand"><LoginBrand /></div>
-          <h2 id="login-title">{t('auth.login')}</h2>
-          <p>{t('app.subtitle')}</p>
+          <LoginBrand />
+          <h2 id="login-title" className="sr-only">{t('auth.login')}</h2>
         </div>
         <form className="login-form" onSubmit={submit}>
-          <label>{t('auth.email')}<input name="email" type="email" autoComplete="username" required aria-invalid={invalid || undefined}/></label>
-          <label>{t('auth.password')}<input name="password" type="password" autoComplete="current-password" required aria-invalid={invalid || undefined}/></label>
+          <label className="login-field"><span className="sr-only">{t('auth.email')}</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+            <input name="email" type="email" placeholder={t('auth.email')} autoComplete="username" required aria-invalid={invalid || undefined}/></label>
+          <label className="login-field"><span className="sr-only">{t('auth.password')}</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+            <input name="password" type={showPassword ? 'text' : 'password'} placeholder={t('auth.password')} autoComplete="current-password" required aria-invalid={invalid || undefined}/>
+            <button type="button" className="login-eye" aria-pressed={showPassword} aria-label={t(showPassword ? 'auth.hidePassword' : 'auth.showPassword')} onClick={() => setShowPassword(v => !v)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>{showPassword && <path d="M4 20 20 4"/>}</svg>
+            </button></label>
           {invalid && <p role="alert" className="login-error">{failureMessage ?? t('auth.invalid')}</p>}
-          <button className="primary login-submit" disabled={submitting}>{t('auth.login')}</button>
+          <button className="primary login-submit" disabled={submitting}>{t('auth.login')}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5"/></svg></button>
         </form>
       </div>
+      <aside className="login-identity">
+        <span className="login-rule" aria-hidden="true"/>
+        <p className="login-kicker">{t('auth.hero.kicker')}</p>
+        <h1>{t('auth.hero.title')}</h1>
+        <ul className="login-points">
+          <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-6M12 20V8M19 20V4"/></svg>{t('auth.hero.clarity')}</li>
+          <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5ZM3 13l9 5 9-5"/></svg>{t('auth.hero.integrated')}</li>
+          <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6Z"/><path d="m9 12 2 2 4-4"/></svg>{t('auth.hero.secure')}</li>
+        </ul>
+      </aside>
     </section>
   </main>;
 }
