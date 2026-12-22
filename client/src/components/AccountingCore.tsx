@@ -3,6 +3,7 @@ import { FieldError, fieldA11y } from "./FieldError";
 import { localizeJournalDescription } from "../labels/generatedText";
 import { formatMoney, sumMoney } from "../money-format";
 import { ApiError, apiErrorMessage, parseApiError, toApiError } from "../api/apiError";
+import { BankJournalUncertainties } from "./BankJournalUncertainties";
 import { DeleteRecordAction } from "./DeleteRecordAction";
 import { ReverseJournalAction } from "./ReverseJournalAction";
 import { FormEvent, Fragment, ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -1254,6 +1255,7 @@ export function Accounting({
       {showAccountImport&&<AccountImportDialog onClose={()=>setShowAccountImport(false)} onUnauthorized={onUnauthorized} onComplete={()=>{mutationSucceeded();void load(true);}}/>}
       {!loading && tab === "sources" && (
         <div className="ac-tabview">
+          <BankJournalUncertainties canClear={canPost} onUnauthorized={onUnauthorized} />
           <div className="ac-tab__card ac-tab__filters">
             <WorkspaceToolbar
               className="ac-tab__toolbar ac-tab__toolbar--sources"

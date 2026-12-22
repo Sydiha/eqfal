@@ -24,11 +24,11 @@ export const AGED_OUTSTANDING_DAYS = 10;
 /**
  * One definition of an unresolved bank transaction, shared by the monthly and annual closing counts (alias `t` = bank_transactions).
  * Resolved only by a ledger-bearing relationship (settlement, custody movement, posted partner transaction). A bare `reconciliation_status`
- * never counts as accounting completion (sales-purchases-ledger-coverage contract). Document settlements (R9: one or several allocations)
+ * never counts as accounting completion (sales-purchases-ledger-coverage contract). Obligation and document settlements (one or several allocations)
  * resolve the transaction only when they explain its whole absolute amount; an unallocated remainder keeps it unresolved.
  */
 export const UNRESOLVED_BANK_TRANSACTION_SQL = `NOT (
-        EXISTS(SELECT 1 FROM obligation_settlements s WHERE s.company_id=t.company_id AND s.bank_transaction_id=t.id)
+        COALESCE((SELECT SUM(s.amount) FROM obligation_settlements s WHERE s.company_id=t.company_id AND s.bank_transaction_id=t.id),0)=ABS(t.amount) AND t.amount<>0
         OR EXISTS(SELECT 1 FROM bank_transaction_matches m WHERE m.company_id=t.company_id AND m.bank_transaction_id=t.id AND m.match_type IN ('custody_funding','custody_return'))
         OR EXISTS(SELECT 1 FROM journal_entries j JOIN bank_transaction_matches m ON m.id=j.source_id AND m.company_id=j.company_id JOIN employee_salary_advances a ON a.id=m.employee_salary_advance_id AND a.company_id=m.company_id WHERE j.company_id=t.company_id AND j.source_type='employee_advance_funding' AND j.status='posted' AND m.bank_transaction_id=t.id AND a.status='issued')
         OR EXISTS(SELECT 1 FROM partner_transactions pt WHERE pt.company_id=t.company_id AND pt.bank_transaction_id=t.id AND pt.status='posted')
@@ -184,12 +184,12 @@ async function evaluateAccount(db: Queryable, companyId: string, bank: Candidate
   let deposits = 0n;
   let payments = 0n;
   const rawRows = (await db.query<EvidenceRow>(EVIDENCE_SQL, [companyId, bank.id, link.account_id, periodEnd])).rows;
-  // R9: the allocations of one bank row are several document-settlement journals; together they are one piece of evidence (their nets summed).
+  // R9: the allocations of one bank row are several settlement journals; together they are one piece of evidence (their nets summed).
   const grouped = new Map<string, EvidenceRow[]>();
   for (const row of rawRows) grouped.set(row.bank_transaction_id, [...(grouped.get(row.bank_transaction_id) ?? []), row]);
   const evidenceRows: Array<EvidenceRow & { journal_ids: string[] }> = [];
   for (const rows of grouped.values()) {
-    if (rows.length > 1 && (rows.every(r => r.kind === 'document_settlement') || rows.every(r => r.kind === 'payroll_settlement'))) {
+    if (rows.length > 1 && (rows.every(r => r.kind === 'document_settlement') || rows.every(r => r.kind === 'obligation_settlement') || rows.every(r => r.kind === 'payroll_settlement'))) {
       const first = rows[0]!;
       evidenceRows.push({ ...first, accounting_date: rows.map(r => r.accounting_date).sort().at(-1)!, net: fromCents(rows.reduce((n, r) => n + toCents(r.net), 0n)), journal_ids: rows.map(r => r.journal_id) });
     } else for (const row of rows) evidenceRows.push({ ...row, journal_ids: [row.journal_id] });

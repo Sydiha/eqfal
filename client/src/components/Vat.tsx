@@ -12,6 +12,8 @@ import { matchVatPeriod } from '../context/vatPeriodMatch';
 import { ApiError, apiErrorMessage, parseApiError, toApiError } from '../api/apiError';
 import { apiFieldErrors, focusFirstInvalid, periodFormErrors, type FieldErrors } from '../forms/apiFieldErrors';
 import { FieldError, fieldA11y } from './FieldError';
+import { VatReturnPanel } from './VatReturnPanel';
+import { VatAdjustments } from './VatAdjustments';
 import './Vat.css';
 
 type Blockers={unapproved_documents:number;missing_reviews:number;pending_reviews:number;vat_recoverability_pending:number;vat_ledger_mismatches:number;vat_adjustments_pending:number;total:number};
@@ -36,6 +38,7 @@ export function Vat({canView,canReview,canClose,canReopen,canViewDocuments=false
  const {t,i18n}=useTranslation();
  const scope=useFinancialScope();
  const [periods,setPeriods]=useState<Period[]>([]);const [years,setYears]=useState<FiscalYear[]>([]);const [selectedId,setSelectedId]=useState<string|null>(null);const [loadedDocuments,setDocuments]=useState<VatDocument[]>([]);const [loadedFor,setLoadedFor]=useState<string|null>(null);const [selectedDocument,setSelectedDocument]=useState<VatDocument|null>(null);const [search,setSearch]=useState('');const [reviewFilter,setReviewFilter]=useState('');const [typeFilter,setTypeFilter]=useState('');const [treatmentFilter,setTreatmentFilter]=useState('');const [loading,setLoading]=useState(canView);const [error,setError]=useState(false);const [creating,setCreating]=useState(false);const [editing,setEditing]=useState<VatDocument|null>(null);const [reopen,setReopen]=useState<Period|null>(null);const [saving,setSaving]=useState(false);const [actionError,setActionError]=useState<string|null>(null);const [periodErrors,setPeriodErrors]=useState<FieldErrors>({});const createRef=useRef<HTMLFormElement>(null);
+ const [adjusting,setAdjusting]=useState<VatDocument|null>(null);
  const [side,setSide]=useState<''|'output'|'input'|'net'>('');
  const selected=periods.find(p=>p.id===selectedId)??null;
  // Details are bound to the period they were loaded for: never show another period's documents/totals/actions under the selected one.
@@ -46,7 +49,7 @@ export function Vat({canView,canReview,canClose,canReopen,canViewDocuments=false
  const loadDetail=async(id:string)=>{const seq=++detailSeq.current;try{const response=await api(`/api/vat-periods/${id}`,{},onUnauthorized);const data=await response.json() as {period:Period;documents:VatDocument[]};if(seq!==detailSeq.current)return;setLoadedFor(id);setPeriods(current=>current.map(p=>p.id===id?data.period:p));setDocuments(data.documents);setSelectedDocument(current=>current?data.documents.find(document=>document.id===current.id)??null:null);}catch{if(seq===detailSeq.current)setError(true)}};
  useEffect(()=>{if(canView)void loadPeriods();// eslint-disable-next-line react-hooks/exhaustive-deps
  },[canView]);
- useEffect(()=>{setSide('');setSelectedDocument(null);if(selectedId)void loadDetail(selectedId);else{detailSeq.current++;setDocuments([]);setLoadedFor(null)}// eslint-disable-next-line react-hooks/exhaustive-deps
+ useEffect(()=>{setSide('');setSelectedDocument(null);setAdjusting(null);if(selectedId)void loadDetail(selectedId);else{detailSeq.current++;setDocuments([]);setLoadedFor(null)}// eslint-disable-next-line react-hooks/exhaustive-deps
  },[selectedId]);
  const vatMatch=useMemo(()=>matchVatPeriod(scope,periods),[scope?.key,scope?.ready,periods]);
  const syncedScope=useRef<string|null>(null);
@@ -91,7 +94,7 @@ export function Vat({canView,canReview,canClose,canReopen,canViewDocuments=false
   {key:'pending',label:t('vat.pendingReviewsLabel'),count:selected.blockers.pending_reviews,action:showRegister('pending')},
   {key:'recoverability',label:t('vat.recoverabilityLabel'),count:selected.blockers.vat_recoverability_pending??0,action:showRegister('recoverability')},
   {key:'ledger',label:t('vat.ledgerMismatchLabel'),count:selected.blockers.vat_ledger_mismatches??0,action:canViewAccounting?()=>onNavigate('accounting',{accountingTab:'sources',sourceFrom:selected.period_start,sourceTo:selected.period_end}):null},
-  {key:'adjustments',label:t('vat.adjustmentsPendingLabel'),count:selected.blockers.vat_adjustments_pending??0,action:null}]:[];
+  {key:'adjustments',label:t('vat.adjustmentsPendingLabel'),count:selected.blockers.vat_adjustments_pending??0,action:()=>{const panel=document.getElementById('vat-adjustments');panel?.scrollIntoView?.({block:'start'});panel?.focus?.({preventScroll:true})}}]:[];
  const hasFilters=Boolean(search||reviewFilter||typeFilter||treatmentFilter||side);
  // Summary figures are sums of reviewed documents already loaded in the register, so drilling in only filters that register (no recalculation).
  const drill=(next:'output'|'input'|'net')=>()=>{const active=side===next;setSide(active?'':next);if(!active){setSearch('');setReviewFilter('');setTypeFilter('');setTreatmentFilter('');setSelectedDocument(null);window.setTimeout(()=>document.getElementById('vat-register')?.scrollIntoView?.({block:'start'}),0)}};
@@ -123,6 +126,8 @@ export function Vat({canView,canReview,canClose,canReopen,canViewDocuments=false
      {selected.status==='open'&&!selected.ready&&<div className="vat-readiness__reason"><p>{t('vat.closeUnavailable')}</p><p>{t('vat.nextStep')}</p></div>}
     </div>
    </section>}
+   {selected?.status==='closed'&&<VatReturnPanel periodId={selected.id} canClose={canClose} onUnauthorized={onUnauthorized} onChanged={()=>void refresh()}/>}
+   {selected&&!detailLoading&&<VatAdjustments periodId={selected.id} periods={periods} canReview={canReview} pending={selected.blockers.vat_adjustments_pending??0} target={adjusting} onTargetDone={()=>setAdjusting(null)} onUnauthorized={onUnauthorized} onChanged={()=>void refresh()}/>}
    <section className="vat-card vat-summary" aria-label={t('vat.summaryTitle')}>
     <dl className="vat-summary__values">
      <div><dt>{t('vat.outputVat')}</dt><dd>{drillValue('output',sumMoney(totals.output))}<small>{currency}</small></dd></div>
@@ -155,6 +160,7 @@ export function Vat({canView,canReview,canClose,canReopen,canViewDocuments=false
      </dl>
      {selectedDocument.total_amount&&selectedDocument.taxable_amount&&selectedDocument.vat_amount&&<div className="vat-detail__compare"><span>{t('vat.totalFormula')}</span><bdi dir="ltr">{selectedDocument.total_amount} = {selectedDocument.taxable_amount} + {selectedDocument.vat_amount}</bdi></div>}
      <dl className="vat-detail__rows"><div><dt>{t('vat.note')}</dt><dd>{selectedDocument.review_note??'—'}</dd></div></dl>
+     {canReview&&selected?.status==='closed'&&selectedDocument.review_status==='reviewed'&&<button type="button" className="vat-ghost vat-detail__edit" onClick={()=>setAdjusting(selectedDocument)}>{t('vat.adjustment.create')}</button>}
      {canEdit(selectedDocument)&&<button className="vat-ghost vat-detail__edit" onClick={()=>{setActionError(null);setEditing(selectedDocument)}}>{selectedDocument.review_id?t('vat.editReview'):t('vat.review')}<svg className="vat-icon" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 12l.6-2.6L9.5 2.5l2 2-6.9 6.9L2 12z" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round"/></svg></button>}
     </aside>}
    </div>}

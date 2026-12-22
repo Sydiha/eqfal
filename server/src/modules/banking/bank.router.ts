@@ -799,7 +799,7 @@ class BankRepository {
   }
   async transactions(companyId:string): Promise<unknown[]> {
     const { rows } = await this.db.query(`SELECT t.*,
-      -- Migration 017 enforces UNIQUE(bank_transaction_id), so this relation has at most one settlement.
+      -- Migration 147: one bank transaction may carry several settlements of the same counterparty; the first is kept for existing readers.
       (SELECT json_build_object('id',s.id,'direction',o.direction,'counterparty',c.name,
         'amount',s.amount::text,'journal_status',j.status)
        FROM obligation_settlements s
@@ -807,7 +807,11 @@ class BankRepository {
        JOIN counterparties c ON c.id=o.counterparty_id AND c.company_id=o.company_id
        LEFT JOIN journal_entries j ON j.company_id=s.company_id AND j.source_type='obligation_settlement' AND j.source_id=s.id
        WHERE s.company_id=t.company_id AND s.bank_transaction_id=t.id
-       LIMIT 1) AS obligation_settlement
+       ORDER BY s.created_at,s.id LIMIT 1) AS obligation_settlement,
+      COALESCE((SELECT json_agg(json_build_object('id',s.id,'obligation_id',s.obligation_id,'amount',s.amount::text,'journal_status',j.status) ORDER BY s.created_at,s.id)
+       FROM obligation_settlements s
+       LEFT JOIN journal_entries j ON j.company_id=s.company_id AND j.source_type='obligation_settlement' AND j.source_id=s.id
+       WHERE s.company_id=t.company_id AND s.bank_transaction_id=t.id),'[]'::json) AS obligation_settlements
       FROM bank_transactions t WHERE t.company_id=$1 ORDER BY t.transaction_date DESC, t.created_at DESC, t.id`,[companyId]); return rows;
   }
 }

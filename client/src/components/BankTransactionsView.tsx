@@ -26,6 +26,7 @@ type Transaction = {
   manual_category?: string | null;
   manual_counterparty?: string | null;
   obligation_settlement?: { id: string; direction: 'receivable' | 'payable'; counterparty: string; amount: string; journal_status: string | null } | null;
+  obligation_settlements?: { id: string; amount: string; journal_status: string | null }[];
 };
 type Match = { id: string; document_id: string; note: string | null };
 type LinkedObligation = {
@@ -337,8 +338,10 @@ export function BankTransactionsView({ canView, canMatch, canReconcile, canCreat
         <Stack gap="xs">
           <Text size="sm">{s.settlementRecorded}</Text>
           <Text size="sm">{s.settlementCounterparty}: <bdi dir="auto">{selectedTransaction.obligation_settlement.counterparty}</bdi></Text>
-          <Text size="sm">{s.settlementAmount}: <bdi dir="ltr" className="fin-amount">{formatMoney(selectedTransaction.obligation_settlement.amount, selectedTransaction.currency_code)}</bdi></Text>
-          <Text size="sm">{s.settlementJournal}: {selectedTransaction.obligation_settlement.journal_status === 'posted' ? s.journalPosted : selectedTransaction.obligation_settlement.journal_status === 'draft' ? s.journalDraft : selectedTransaction.obligation_settlement.journal_status ? t(s.journalOther, { status: selectedTransaction.obligation_settlement.journal_status }) : s.journalPending}</Text>
+          {(selectedTransaction.obligation_settlements?.length ? selectedTransaction.obligation_settlements : [selectedTransaction.obligation_settlement]).map((item) => <div key={item.id}>
+          <Text size="sm">{s.settlementAmount}: <bdi dir="ltr" className="fin-amount">{formatMoney(item.amount, selectedTransaction.currency_code)}</bdi></Text>
+          <Text size="sm">{s.settlementJournal}: {item.journal_status === 'posted' ? s.journalPosted : item.journal_status === 'draft' ? s.journalDraft : item.journal_status ? t(s.journalOther, { status: item.journal_status }) : s.journalPending}</Text>
+          </div>)}
           <Text size="sm">{selectedTransaction.reconciliation_status === 'reconciled' ? s.reconciliationDone : s.reconciliationOutstanding}</Text>
         </Stack>
       </Alert>}

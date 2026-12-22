@@ -51,13 +51,14 @@ export type SettlementJournalPlan = {
 
 type Row = {
   amount: string; obligation_id: string; source_type: string; invoice_id: string | null; direction: 'receivable' | 'payable'; verification_status: string;
-  is_cancelled: boolean; original_amount: string; bank_account_id: string; bank_amount: string; transaction_date: string; counterparty: string; reference: string | null;
+  is_cancelled: boolean; original_amount: string; bank_account_id: string; bank_amount: string; bank_allocated?: string | null; transaction_date: string; counterparty: string; reference: string | null;
 };
 
 /** Resolves the one journal an eligible settlement may carry, or throws SettlementJournalBlockedError. lock=true share-locks the rows it relies on. */
 export async function planObligationSettlementJournal(client: Pick<PoolClient, 'query'>, companyId: string, settlementId: string, lock: boolean, review?: ControlAllocationInput[], boundJournalId?: string): Promise<SettlementJournalPlan> {
   const row = (await client.query<Row>(
     `SELECT s.amount::text, s.obligation_id, o.source_type, o.invoice_id, o.direction, o.verification_status, o.is_cancelled, o.original_amount::text,
+            (SELECT SUM(x.amount)::text FROM obligation_settlements x WHERE x.bank_transaction_id=t.id AND x.company_id=t.company_id) bank_allocated,
             t.bank_account_id, t.amount::text bank_amount, t.transaction_date::text, c.name counterparty, t.bank_reference reference
        FROM obligation_settlements s
        JOIN obligations o ON o.id=s.obligation_id AND o.company_id=s.company_id
@@ -81,10 +82,10 @@ export async function planObligationSettlementJournal(client: Pick<PoolClient, '
   }
 
   const bankCents = toCents(row.bank_amount);
-  const settleCents = toCents(row.amount);
   const absBank = bankCents < 0n ? -bankCents : bankCents;
   const directionOk = row.direction === 'payable' ? bankCents < 0n : bankCents > 0n;
-  if (!directionOk || absBank !== settleCents) {
+  // One bank transaction may settle several obligations (migration 147); its settlements together must explain it completely.
+  if (!directionOk || absBank !== toCents(row.bank_allocated ?? row.amount)) {
     throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_BANK_MISMATCH', 'The bank transaction direction or amount does not match the settlement');
   }
 

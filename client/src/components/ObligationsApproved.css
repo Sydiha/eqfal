@@ -99,3 +99,6 @@
 }
 
 .counterparty-manager li{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;min-width:0}.counterparty-manager__identity{flex:1 1 12rem;min-width:0;overflow-wrap:anywhere}.counterparty-manager__actions{display:flex;flex:0 1 auto;flex-wrap:wrap;justify-content:flex-end;gap:6px;min-width:0;max-width:100%}.counterparty-manager__actions button{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}.counterparty-form .modal-actions .counterparty-form__save{font-weight:800;box-shadow:0 2px 6px rgba(0,184,148,.2)}@media(max-width:36em){.counterparty-manager li{flex-direction:column;align-items:stretch}.counterparty-manager__actions{justify-content:flex-start}.counterparty-manager__actions button{flex:1 1 8rem}}
+.ob-approved__share{margin:.5rem 0;padding:.75rem;border:1px solid var(--ob-border,#d8dee6);border-radius:8px;font-size:.8125rem}
+.ob-approved__share table{width:100%;border-collapse:collapse;margin-top:.5rem}.ob-approved__share th,.ob-approved__share td{padding:.4rem;text-align:start;vertical-align:middle}
+.ob-approved__share-pick{display:flex!important;flex-direction:row!important;align-items:center;gap:.5rem}.ob-approved__share-pick input{flex:none;width:auto;min-height:0;margin:0}.ob-approved__share td>input{width:9rem}

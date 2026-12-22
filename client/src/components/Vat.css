@@ -93,3 +93,16 @@
 .vat-view .vat-drill:hover,.vat-view .vat-drill.is-active{color:var(--vat-ink);border-bottom-style:solid}
 .vat-view .vat-drill:focus-visible{outline:2px solid var(--vat-ink);outline-offset:2px}
 .vat-view .vat-chip{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--vat-soft);font-size:11px;color:var(--vat-ink)}
+/* VAT return and adjustments */
+.vat-view .vat-return{display:flex;flex-direction:column;gap:10px;padding:12px 16px}
+.vat-view .vat-return__head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.vat-view .vat-return__head h3{margin:0;font-size:15px;font-weight:700}
+.vat-view .vat-return__help{margin:0;font-size:12px;line-height:1.7;color:var(--vat-muted)}
+.vat-return__facts{display:flex;flex-wrap:wrap;gap:8px 32px;margin:0}
+.vat-return__facts dt{font-size:11px;color:var(--vat-muted,#667085)}
+.vat-return__facts dd{margin:0;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.vat-return__confirm{display:flex!important;flex-direction:row!important;align-items:flex-start;gap:8px}
+.vat-return__confirm input{flex:none;width:auto;min-height:0;margin-top:4px}
+.vat-view .vat-adjustments{min-height:0}
+.vat-view .vat-adjustments tbody tr{cursor:default}
+.vat-view .vat-adjustments__reason{display:block;color:var(--vat-muted)}
