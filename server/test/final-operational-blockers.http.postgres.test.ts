@@ -129,7 +129,7 @@ describeDatabase('final operational blockers (PostgreSQL)', () => {
   });
 
   it('#5 an evidence document carried by an approved invoice is resolved once and cannot be recognised again', async () => {
-    const co = await setup('fob-doc');
+    const co = await setup('fob-doc', 'registered');
     const { InvoiceAccountMappingService } = await import('../src/modules/invoices/invoice-account-mapping.service');
     const mappings = new InvoiceAccountMappingService(h.db);
     for (const [key, account] of Object.entries({ receivable: co.a.ar, payable: co.a.ap, sales_revenue: co.a.revenue, purchase_expense: co.a.expense, vat_output: co.a.vatOut, vat_input: co.a.vatIn })) await mappings.set(co.id, co.owner.id, key, account);
@@ -149,6 +149,14 @@ describeDatabase('final operational blockers (PostgreSQL)', () => {
     expect(await h.count('SELECT COUNT(*) n FROM obligations WHERE company_id=$1 AND document_id=$2', [co.id, doc])).toBe(0);
     ok(await req(co, 'POST', `/journals/${approved.journal_id}/post`, {}), 200);
     expect(check(await readiness(co), 'operational_sources')).toBe(0);
+    // The VAT page lists the document as counted through the invoice and refuses a second review of the same VAT.
+    const period = ok(await req(co, 'POST', '/vat-periods', { fiscal_year_id: co.fy, period_start: '2026-01-01', period_end: '2026-03-31' }));
+    const second = await req(co, 'PUT', `/documents/${doc}/vat-review`, { tax_date: '2026-02-10', treatment: 'standard', taxable_amount: '1000.00', vat_amount: '150.00', review_status: 'reviewed', recoverability_status: 'fully_recoverable' });
+    expect(second.status).toBe(409);
+    expect(second.json.code).toBe('VAT_DOCUMENT_CARRIED_BY_INVOICE');
+    const detail = ok(await req(co, 'GET', `/vat-periods/${(period.period ?? period).id}`), 200);
+    expect(detail.documents).toEqual([expect.objectContaining({ id: doc, carried_by_invoice: true, review_status: null })]);
+    expect(detail.reconciliation.invoices).toEqual([expect.objectContaining({ reviewed_vat_amount: '150.00', reconciliation_status: 'reconciled' })]);
   });
 
   it('#6 the estimate changes of an asset can be listed', async () => {
