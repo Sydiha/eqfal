@@ -1,3 +1,4 @@
+import { render as renderBare } from '@testing-library/react';
 import { fireEvent, render, screen, waitFor, within } from './test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import '../i18n';
@@ -11,14 +12,15 @@ import { BankJournalUncertainties } from '../components/BankJournalUncertainties
 import { CustodyPanel } from '../components/CustodyPanel';
 import { Obligations } from '../components/Obligations';
 import { classifyBankTransactions, settlementSharing, settlementSiblings } from '../components/obligationSettlementLogic';
-import { localizeJournalDescription } from '../labels/generatedText';
+import { Accounting } from '../components/Accounting';
+import { localizeJournalDescription, sourceTypeLabel } from '../labels/generatedText';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const sent = (mock: ReturnType<typeof vi.fn>, url: string) => mock.mock.calls.filter((call) => call[0] === url && (call[1] as RequestInit | undefined)?.method && (call[1] as RequestInit).method !== 'GET').map((call) => JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>);
 beforeEach(async () => { await i18n.changeLanguage('en'); vi.restoreAllMocks(); });
 
 describe('VAT return: external filing record', () => {
-  const totals = { output_vat: 150, input_vat: 60, recoverable_input_vat: 45, net_vat: 90, final_net_vat: 105 };
+  const totals = { output_vat: 150, input_vat: 60, recoverable_input_vat: 45, net_vat: 90, final_output_vat: 165, final_recoverable_input_vat: 60, final_net_vat: 105 };
   const base = { id: 'r1', vat_period_id: 'p1', status: 'approved', version: 3, snapshot_json: { totals }, approved_at: '2026-04-02T00:00:00Z', filed_at: null, filing_reference: null, filing_note: null };
   const props = { periodId: 'p1', onUnauthorized: vi.fn(), onChanged: vi.fn() };
 
@@ -32,7 +34,8 @@ describe('VAT return: external filing record', () => {
     render(<VatReturnPanel {...props} canClose />);
     fireEvent.click(await screen.findByRole('button', { name: 'Record external filing' }));
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText('105.00')).toBeInTheDocument();
+    // Adjusted output less adjusted input equals the net shown beside them.
+    for (const figure of ['165.00', '60.00', '105.00']) expect(within(dialog).getByText(figure)).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('Filing reference'), { target: { value: ' ZX-1 ' } });
     const date = within(dialog).getByLabelText('Date filed with the authority');
     fireEvent.change(date, { target: { value: '2026-04-18' } }); fireEvent.blur(date);
@@ -189,7 +192,56 @@ describe('One bank transaction for several obligations', () => {
   });
 });
 
+describe('Bank transaction named on a manual journal line', () => {
+  const journal = { id: '22222222-2222-4222-8222-222222222222', fiscal_year_id: 'fy', accounting_date: '2025-04-20', description: 'VAT payment', reference: null, entry_type: 'standard', status: 'draft', version: 4 };
+  const line = (id: string, account_id: string, debit: string, credit: string, sequence: number) => ({ id, company_id: 'c', journal_entry_id: journal.id, account_id, debit, credit, memo: null, sequence });
+  const open = async (rows: unknown[], over: Record<string, unknown> = {}) => {
+    window.history.replaceState(null, '', '/?page=accounting');
+    const mock = vi.fn(async (url: string) => {
+      if (url === '/api/accounts') return json({ accounts: [{ id: 'vat', code: '2200', name: 'Output VAT', account_type: 'liability', parent_account_id: null, is_active: true }, { id: 'bank', code: '1010', name: 'Bank', account_type: 'asset', parent_account_id: null, is_active: true }] });
+      if (url === '/api/fiscal-years') return json({ fiscalYears: [{ id: 'fy', name: '2025', start_date: '2025-01-01', end_date: '2025-12-31' }] });
+      if (url === '/api/journals') return json({ journals: [{ ...journal, ...over }] });
+      if (url === '/api/accounting/operational-sources') return json({ sources: [] });
+      if (url === '/api/bank-ledger-links') return json([{ bank_account_id: 'b1', account_id: 'bank', valid_from: '2025-01-01', valid_to: null }]);
+      if (url === '/api/bank-classifications?from=2025-04-20&to=2025-04-20') return json({ transactions: rows });
+      if (url === `/api/journals/${journal.id}/lines`) return json({ lines: [] });
+      if (url === `/api/journals/${journal.id}`) return json({ ...journal, ...over, lines: [line('l1', 'vat', '3450.00', '0.00', 1), line('l2', 'bank', '0.00', '3450.00', 2)] });
+      return json({}, 404);
+    });
+    vi.stubGlobal('fetch', mock);
+    renderBare(<Accounting canView canCreateChart={false} canEditChart={false} canCreateJournal canEditJournal canPost onUnauthorized={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Journals' }));
+    fireEvent.click(await screen.findByRole('button', { name: /VAT payment/ }));
+    return mock;
+  };
+  const row = (id: string, amount: string, more = {}) => ({ id, bank_account_id: 'b1', transaction_date: '2025-04-20', amount, description: id, unresolved: true, ...more });
+
+  it('offers only open rows of the same bank account and direction, and saves the link', async () => {
+    const mock = await open([row('pay', '-3450.00'), row('receipt', '3450.00'), row('used', '-3450.00', { unresolved: false }), row('other', '-3450.00', { bank_account_id: 'b2' })]);
+    const select = await screen.findByLabelText('Matching bank transaction');
+    expect(screen.getAllByLabelText('Matching bank transaction')).toHaveLength(1);
+    expect(within(select).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual(['', 'pay']);
+    fireEvent.change(select, { target: { value: 'pay' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent(mock, `/api/journals/${journal.id}/lines`)).toHaveLength(1));
+    expect(sent(mock, `/api/journals/${journal.id}/lines`)[0]!['lines']).toEqual([
+      { account_id: 'vat', debit: '3450.00', credit: '0.00', memo: null },
+      { account_id: 'bank', bank_transaction_id: 'pay', debit: '0.00', credit: '3450.00', memo: null }]);
+  });
+
+  it('is not offered on journals generated from a source', async () => {
+    const mock = await open([row('pay', '-3450.00')], { source_type: 'obligation_settlement' });
+    await screen.findByRole('button', { name: 'Post journal' });
+    expect(screen.queryByLabelText('Matching bank transaction')).not.toBeInTheDocument();
+    expect(mock.mock.calls.some(([url]) => url === '/api/bank-ledger-links')).toBe(false);
+  });
+});
+
 describe('Wording', () => {
+  it('names operational source types in Arabic', () => {
+    expect(sourceTypeLabel('obligation_settlement', 'ar')).toBe('تسوية ذمة');
+    expect(sourceTypeLabel('obligation_settlement', 'en')).toBe('Obligation settlement');
+  });
   it('has the monthly close message and the new error texts in both languages', () => {
     const codes = ['VAT_PERIOD_RETURN_APPROVED', 'VAT_RETURN_PERIOD_NOT_CLOSED', 'VAT_RETURN_EXISTS', 'VAT_RETURN_STATE_CONFLICT', 'VAT_RETURN_VERSION_CONFLICT', 'VAT_ADJUSTMENT_PERIOD_CLOSED', 'VAT_ADJUSTMENT_ORIGINAL_NOT_CLOSED', 'VAT_ADJUSTMENT_VERSION_CONFLICT', 'VAT_ADJUSTMENT_STATE_CONFLICT', 'VAT_ADJUSTMENT_RECOVERABLE_BOUNDS', 'VAT_ADJUSTMENT_REVIEW_REQUIRED', 'VAT_ADJUSTMENT_SALE_RECOVERABLE', 'ACCOUNTING_UNCERTAINTY_INVALID', 'ACCOUNTING_UNCERTAINTY_NOT_OPEN', 'ACCOUNTING_UNCERTAINTY_SELF_REVIEW', 'ACCOUNTING_UNCERTAINTY_CONFLICT', 'OBLIGATION_SETTLEMENT_COUNTERPARTY_MISMATCH'];
     for (const locale of [en, ar] as unknown as Array<{ monthlyClose: Record<string, unknown>; errors: Record<string, unknown> }>) {

@@ -7,7 +7,7 @@ import { DateInput } from './DateInput';
 import { Dialog } from './Dialog';
 import { WorkspaceState } from './SharedUI';
 
-type Totals = { output_vat: number; recoverable_input_vat?: number; input_vat: number; net_vat: number; final_net_vat?: number };
+type Totals = { output_vat: number; recoverable_input_vat?: number; input_vat: number; net_vat: number; final_output_vat?: number; final_recoverable_input_vat?: number; final_net_vat?: number };
 type VatReturn = {
   id: string; vat_period_id: string; status: 'draft' | 'approved' | 'filed'; version: number;
   snapshot_json: { totals?: Totals } | null; approved_at: string | null; filed_at: string | null; filing_reference: string | null; filing_note: string | null;
@@ -72,9 +72,10 @@ export function VatReturnPanel({ periodId, canClose, onUnauthorized, onChanged }
   };
 
   const totals = item?.snapshot_json?.totals;
+  // Final figures include the adjustments reported in this period, so output less input always equals the net.
   const facts = totals && <dl className="vat-return__facts">
-    <div><dt>{t('vat.outputVat')}</dt><dd><bdi dir="ltr">{formatMoney(totals.output_vat)}</bdi></dd></div>
-    <div><dt>{t('vat.return.recoverableInput')}</dt><dd><bdi dir="ltr">{formatMoney(totals.recoverable_input_vat ?? totals.input_vat)}</bdi></dd></div>
+    <div><dt>{t('vat.outputVat')}</dt><dd><bdi dir="ltr">{formatMoney(totals.final_output_vat ?? totals.output_vat)}</bdi></dd></div>
+    <div><dt>{t('vat.return.recoverableInput')}</dt><dd><bdi dir="ltr">{formatMoney(totals.final_recoverable_input_vat ?? totals.recoverable_input_vat ?? totals.input_vat)}</bdi></dd></div>
     <div><dt>{t('vat.return.net')}</dt><dd><bdi dir="ltr">{formatMoney(totals.final_net_vat ?? totals.net_vat)}</bdi></dd></div>
   </dl>;
   const status = item?.status ?? 'none';
