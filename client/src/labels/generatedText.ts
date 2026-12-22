@@ -42,6 +42,13 @@ const RULES: Rule[] = [
   { test: /^Cut-over balances as at (\d{4}-\d{2}-\d{2})$/, ar: (m) => `أرصدة الانتقال كما في ${lri(m[1])}` },
   { test: /^Obligation settlement: (.+)$/s, ar: (m) => `تسوية التزام: ${fsi(m[1])}` },
   { test: /^Obligation: (.+)$/s, ar: (m) => `التزام: ${fsi(m[1])}` },
+  { test: /^Document settlement: (.+)$/s, ar: (m) => `تسوية مستند: ${fsi(m[1])}` },
+  { test: /^Custody allocation: (.+)$/s, ar: (m) => `مستند عهدة: ${fsi(m[1])}` },
+  { test: /^Custody funding: (.+)$/s, ar: (m) => `صرف عهدة: ${fsi(m[1])}` },
+  { test: /^Custody return: (.+)$/s, ar: (m) => `مرتجع عهدة: ${fsi(m[1])}` },
+  { test: /^Asset depreciation: (.+)$/s, ar: (m) => `إهلاك أصل: ${fsi(m[1])}` },
+  { test: /^Asset disposal: (.+)$/s, ar: (m) => `استبعاد أصل: ${fsi(m[1])}` },
+  { test: /^Reversal of journal: (.+)$/s, ar: (m) => `عكس قيد: ${fsi(localizeJournalDescription(m[1]!, 'ar'))}` },
   { test: /^Personal payment reimbursement: (.+)$/s, ar: (m) => `استرداد دفعة شخصية: ${fsi(m[1])}` },
   { test: /^Personal payment: (.+)$/s, ar: (m) => `دفعة شخصية: ${fsi(m[1])}` },
   { test: /^Employee salary advance recovery correction$/, ar: () => 'تصحيح استرداد سلفة راتب موظف' },
@@ -92,4 +99,15 @@ export function localizeLineMemo(memo: string | null | undefined, lang: TextLang
   // A bare snake_case system key in English reads as a label, never as a raw identifier.
   if (SNAKE.test(memo) && (memo in MEMO_AR)) return memo.toLowerCase().replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
   return memo;
+}
+
+const SOURCE_TYPE_AR: Record<string, string> = {
+  obligation: 'ذمة', obligation_settlement: 'تسوية ذمة', document_settlement: 'تسوية مستند', invoice_adjustment: 'إشعار دائن أو مدين',
+  custody_allocation: 'مستند عهدة', custody_funding: 'صرف عهدة', custody_return: 'مرتجع عهدة', employee_advance_funding: 'صرف سلفة موظف',
+  asset_depreciation: 'إهلاك أصل', asset_disposal: 'استبعاد أصل', periodic_adjustment: 'استحقاق أو مقدم', personal_payment: 'دفعة شخصية', personal_payment_reimbursement: 'استرداد دفعة شخصية',
+  partner_transaction: 'معاملة شريك', partner_transaction_reversal: 'عكس معاملة شريك', related_party_transaction: 'معاملة طرف ذي علاقة', related_party_transaction_reversal: 'عكس معاملة طرف ذي علاقة',
+};
+/** Label of an operational source type (Accounting > Operational Sources). */
+export function sourceTypeLabel(type: string, lang: TextLang): string {
+  return (lang === 'ar' ? SOURCE_TYPE_AR[type] : undefined) ?? type.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 }

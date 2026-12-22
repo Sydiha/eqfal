@@ -28,6 +28,26 @@ export function operationalSourceQuery(type:JournalOperationalSourceType){return
   periodic_adjustment:`SELECT 'periodic_adjustment' source_type,s.id source_id,s.recognition_date::text accounting_date,s.amount::text,a.description,a.reference,jsonb_build_object('adjustment_id',a.id,'adjustment_type',a.adjustment_type,'balance_account_id',a.balance_account_id,'pnl_account_id',a.pnl_account_id) context FROM periodic_adjustment_schedule s JOIN periodic_adjustments a ON a.id=s.adjustment_id AND a.company_id=s.company_id WHERE s.id=$1 AND s.company_id=$2 AND s.status='pending' AND a.workflow_status='approved'`
 }[type];}
 
+/**
+ * SQL predicate (alias `o` = obligations). True when an opening-balance obligation is already recognised by the POSTED opening journal of the fiscal year that
+ * starts on its date: demanding (or allowing) a second recognition journal would record the same receivable/payable twice. The year's opening receivable/payable
+ * items must cover every such obligation of the same direction; otherwise the obligation stays an unrecognised source and keeps blocking the close.
+ */
+const OPENING_OBLIGATION_RECOGNISED=`(o.source_type='opening_balance' AND EXISTS(SELECT 1 FROM fiscal_years oy
+  JOIN opening_balance_reviews orv ON orv.company_id=oy.company_id AND orv.fiscal_year_id=oy.id AND orv.status='approved'
+  JOIN journal_entries oj ON oj.id=orv.journal_entry_id AND oj.company_id=orv.company_id AND oj.status='posted'
+  WHERE oy.company_id=o.company_id AND oy.start_date=o.recognized_on
+    AND (SELECT SUM(ox.original_amount) FROM obligations ox WHERE ox.company_id=o.company_id AND ox.source_type='opening_balance' AND ox.direction=o.direction
+          AND ox.recognized_on=o.recognized_on AND ox.verification_status='confirmed' AND NOT ox.is_cancelled
+          AND NOT EXISTS(SELECT 1 FROM journal_entries xj WHERE xj.company_id=ox.company_id AND xj.source_type='obligation' AND xj.source_id=ox.id AND xj.status='posted'))
+      <=(SELECT COALESCE(SUM(CASE WHEN oi.balance_side=CASE o.direction WHEN 'receivable' THEN 'debit' ELSE 'credit' END THEN oi.amount ELSE -oi.amount END),0)
+          FROM opening_balance_items oi WHERE oi.company_id=orv.company_id AND oi.review_id=orv.id AND oi.category=o.direction)))`;
+
+export async function openingObligationRecognised(client:QueryRunner,companyId:string,source:OperationalSource){
+  if(source.source_type!=='obligation'||source.context?.['obligation_source_type']!=='opening_balance')return false;
+  return Boolean((await client.query(`SELECT 1 FROM obligations o WHERE o.id=$1 AND o.company_id=$2 AND ${OPENING_OBLIGATION_RECOGNISED}`,[source.source_id,companyId])).rowCount);
+}
+
 function operationalSourceIdsQuery(type:OperationalSourceType){return type==='invoice_adjustment'?"SELECT id FROM invoice_adjustments WHERE company_id=$1 AND status='approved'":type==='obligation'?"SELECT id FROM obligations WHERE company_id=$1 AND verification_status='confirmed' AND NOT is_cancelled":type==='document_settlement'?'SELECT id FROM document_settlements WHERE company_id=$1':type==='obligation_settlement'?'SELECT id FROM obligation_settlements WHERE company_id=$1':type==='custody_allocation'?'SELECT a.id FROM custody_document_allocations a JOIN documents d ON d.id=a.document_id AND d.company_id=a.company_id WHERE a.company_id=$1 AND d.document_date IS NOT NULL':type==='employee_advance_funding'?"SELECT m.id FROM bank_transaction_matches m JOIN employee_salary_advances a ON a.id=m.employee_salary_advance_id AND a.company_id=m.company_id WHERE m.company_id=$1 AND m.match_type='employee_advance_funding' AND a.status='pending_posting'":type==='asset_depreciation'?"SELECT d.id FROM asset_depreciation_entries d JOIN fixed_assets a ON a.id=d.asset_id AND a.company_id=d.company_id WHERE d.company_id=$1 AND d.status='pending' AND d.period_end<=CURRENT_DATE AND a.status IN ('active','fully_depreciated')":type==='asset_disposal'?"SELECT d.id FROM asset_disposals d JOIN fixed_assets a ON a.id=d.asset_id AND a.company_id=d.company_id WHERE d.company_id=$1 AND a.status='disposed'":`SELECT id FROM bank_transaction_matches WHERE company_id=$1 AND match_type='${type}'`;}
 
-export async function loadOperationalSources(companyId:string,client:QueryRunner,filter?:OperationalSourceType){const sources:OperationalSource[]=[];for(const type of filter?[filter]:OPERATIONAL_SOURCE_TYPES){for(const {id} of (await client.query<{id:string}>(operationalSourceIdsQuery(type),[companyId])).rows){const source=(await client.query<OperationalSource>(operationalSourceQuery(type),[id,companyId])).rows[0];if(source)sources.push(source);}}return sources;}
+export async function loadOperationalSources(companyId:string,client:QueryRunner,filter?:OperationalSourceType){const sources:OperationalSource[]=[];for(const type of filter?[filter]:OPERATIONAL_SOURCE_TYPES){for(const {id} of (await client.query<{id:string}>(operationalSourceIdsQuery(type),[companyId])).rows){const source=(await client.query<OperationalSource>(operationalSourceQuery(type),[id,companyId])).rows[0];if(source&&!await openingObligationRecognised(client,companyId,source))sources.push(source);}}return sources;}

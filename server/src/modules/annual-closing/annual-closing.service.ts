@@ -1,5 +1,6 @@
 import { Pool, PoolClient } from 'pg';
 import { loadOperationalSources } from '../accounting/operational-sources';
+import { DOCUMENT_CARRIED_BY_APPROVED_INVOICE } from '../vat/vat-invoice';
 import { CUTOVER_BOUNDS_SQL } from '../accounting/external-period-guard';
 import { loadCutoverDisclosure } from '../accounting/cutover-disclosure';
 import { AnnualClosingDomain, AnnualClosingResponse, ReadinessState } from './annual-closing.types';
@@ -164,7 +165,7 @@ export class AnnualClosingService {
     ) SELECT
       (SELECT COUNT(*) FROM bank_transactions t WHERE t.company_id=$1 AND t.transaction_date BETWEEN $2 AND $3 AND ${UNRESOLVED_BANK_TRANSACTION_SQL})::text banking,
       (SELECT COUNT(*) FROM documents d WHERE d.company_id=$1 AND d.document_date BETWEEN $2 AND $3 AND (
-        d.status IN ('uploaded','needs_review','incomplete') OR (d.status='approved' AND d.document_type IN ('sale','purchase','expense') AND NOT (
+        d.status IN ('uploaded','needs_review','incomplete') OR (d.status='approved' AND d.document_type IN ('sale','purchase','expense') AND NOT ${DOCUMENT_CARRIED_BY_APPROVED_INVOICE} AND NOT (
           EXISTS (SELECT 1 FROM obligations o JOIN journal_entries j ON j.company_id=o.company_id AND j.source_type='obligation' AND j.source_id=o.id AND j.status='posted' WHERE o.company_id=d.company_id AND o.document_id=d.id AND NOT o.is_cancelled AND o.verification_status='confirmed')
           OR EXISTS (SELECT 1 FROM custody_document_allocations a JOIN journal_entries j ON j.company_id=a.company_id AND j.source_type='custody_allocation' AND j.source_id=a.id AND j.status='posted' WHERE a.company_id=d.company_id AND a.document_id=d.id)
           OR EXISTS (SELECT 1 FROM personal_payments pp JOIN journal_entries j ON j.company_id=pp.company_id AND j.source_type='personal_payment' AND j.source_id=pp.id AND j.status='posted' WHERE pp.company_id=d.company_id AND pp.document_id=d.id AND pp.status='approved')

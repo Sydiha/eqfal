@@ -1,10 +1,12 @@
 import { apiFieldErrors, dateRangeErrors, focusFirstInvalid, type FieldErrors } from "../forms/apiFieldErrors";
 import { FieldError, fieldA11y } from "./FieldError";
-import { localizeJournalDescription } from "../labels/generatedText";
+import { localizeJournalDescription, sourceTypeLabel } from "../labels/generatedText";
 import { formatMoney, sumMoney } from "../money-format";
 import { ApiError, apiErrorMessage, parseApiError, toApiError } from "../api/apiError";
+import { BankJournalUncertainties } from "./BankJournalUncertainties";
 import { DeleteRecordAction } from "./DeleteRecordAction";
 import { ReverseJournalAction } from "./ReverseJournalAction";
+import { JournalLineBankLink, useJournalBankRows } from "./JournalLineBankLink";
 import { FormEvent, Fragment, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ExportButtons } from "./ExportButtons";
@@ -230,6 +232,7 @@ export function Accounting({
   const [selected, setSelected] = useState<Journal | null>(null);
   const journalFocusRef = useRef<string | null>(readQueryParameter("journalId", { pattern: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i }));
   const [lines, setLines] = useState<Line[]>([emptyLine(), emptyLine()]);
+  const journalBank = useJournalBankRows(selected, canEditJournal);
   const [amountErrors, setAmountErrors] = useState<Record<string, boolean>>({});
   const [trial, setTrial] = useState<TrialRow[]>([]);
   const [ledger, setLedger] = useState<LedgerRow[]>([]);
@@ -486,6 +489,7 @@ export function Accounting({
             source.description,
             source.reference,
             source.source_type,
+            sourceTypeLabel(source.source_type, i18n.language.startsWith("ar") ? "ar" : "en"),
             source.source_id,
             source.amount,
           ].some((value) =>
@@ -1254,6 +1258,7 @@ export function Accounting({
       {showAccountImport&&<AccountImportDialog onClose={()=>setShowAccountImport(false)} onUnauthorized={onUnauthorized} onComplete={()=>{mutationSucceeded();void load(true);}}/>}
       {!loading && tab === "sources" && (
         <div className="ac-tabview">
+          <BankJournalUncertainties canClear={canPost} onUnauthorized={onUnauthorized} />
           <div className="ac-tab__card ac-tab__filters">
             <WorkspaceToolbar
               className="ac-tab__toolbar ac-tab__toolbar--sources"
@@ -1285,7 +1290,7 @@ export function Accounting({
                       </option>
                       {sourceTypes.map((type) => (
                         <option key={type} value={type}>
-                          {type}
+                          {sourceTypeLabel(type, i18n.language.startsWith("ar") ? "ar" : "en")}
                         </option>
                       ))}
                     </select>
@@ -1378,7 +1383,7 @@ export function Accounting({
                     {visibleSources.map((source) => (
                       <tr key={`${source.source_type}-${source.source_id}`}>
                         <td className="ac-tab__num">{source.accounting_date}</td>
-                        <td>{source.source_type}</td>
+                        <td>{sourceTypeLabel(source.source_type, i18n.language.startsWith("ar") ? "ar" : "en")}</td>
                         <td className="ac-tab__wide">{localizeJournalDescription(source.description, textLang)}</td>
                         <td className="ac-tab__num">{formatMoney(source.amount)}</td>
                         <td className="ac-tab__num">{source.reference ?? "—"}</td>
@@ -1685,7 +1690,8 @@ export function Accounting({
                         onChange={(e) =>
                           setLines((v) =>
                             v.map((x, n) =>
-                              n === i ? { ...x, account_id: e.target.value } : x,
+                              // A bank link belongs to the bank ledger account it was chosen for.
+                              n === i ? { ...x, account_id: e.target.value, bank_transaction_id: null } : x,
                             ),
                           )
                         }
@@ -1740,6 +1746,12 @@ export function Accounting({
                       />
                       {amountErrors[`${i}-credit`] && <span id={`journal-amount-error-${i}-credit`} role="alert">{t("accounting.invalidAmount")}</span>}
                     </div>
+                    <JournalLineBankLink
+                      line={l}
+                      bank={journalBank}
+                      disabled={saving || !canEditJournal}
+                      onChange={(id) => setLines((v) => v.map((x, n) => (n === i ? { ...x, bank_transaction_id: id } : x)))}
+                    />
                   </div>
                 ))}
                 <div

@@ -46,7 +46,7 @@ const TEXT = {
   en: {
     title: 'Personal payments', intro: 'Expenses paid personally by a manager, employee or partner on behalf of the company.',
     tabs: { payments: 'Payments', payables: 'Amounts owed', payers: 'Payers' }, newPayment: 'New personal payment', edit: 'Edit', save: 'Save draft', cancel: 'Cancel',
-    payer: 'Payer', treatment: 'Treatment', newExpense: 'New expense (document)', existingObligation: 'Existing payable (reclassify)', date: 'Payment date', amount: 'Amount (SAR)', purpose: 'Purpose',
+    payer: 'Payer', treatment: 'Treatment', newExpense: 'New expense (document)', vatHint: 'Only documents without VAT appear here. For a document with VAT, record it first as a purchase invoice so its VAT is kept, then choose “Existing payable”.', existingObligation: 'Existing payable (reclassify)', date: 'Payment date', amount: 'Amount (SAR)', purpose: 'Purpose',
     document: 'Expense document', obligation: 'Payable obligation', expenseAccount: 'Expense account', select: 'Select…', status: 'Status', outstanding: 'Outstanding', reimbursed: 'Reimbursed', actions: 'Actions',
     review: 'Review', closeReview: 'Close', reviewTitle: 'Review before approval', submittedBy: 'Submitted by', createdBy: 'Prepared by', reviewedBy: 'Reviewed by', counterparty: 'Counterparty', supportingDocument: 'Supporting document',
     openDocument: 'Open document', paymentDate: 'Payment date', accountingDate: 'Accounting date', treatmentLabel: 'Treatment', debitAccount: 'Debit account', creditAccount: 'Credit account',
@@ -74,7 +74,7 @@ const TEXT = {
   ar: {
     title: 'المدفوعات الشخصية', intro: 'مصروفات دفعها مدير أو موظف أو شريك من ماله الخاص نيابةً عن الشركة.',
     tabs: { payments: 'المدفوعات', payables: 'المبالغ المستحقة', payers: 'الدافعون' }, newPayment: 'دفعة شخصية جديدة', edit: 'تعديل', save: 'حفظ المسودة', cancel: 'إلغاء',
-    payer: 'الدافع', treatment: 'المعالجة', newExpense: 'مصروف جديد (مستند)', existingObligation: 'ذمة دائنة قائمة (إعادة تصنيف)', date: 'تاريخ الدفع', amount: 'المبلغ (ر.س)', purpose: 'الغرض',
+    payer: 'الدافع', treatment: 'المعالجة', newExpense: 'مصروف جديد (مستند)', vatHint: 'تظهر هنا المستندات التي لا تتضمن ضريبة فقط. المستند الذي يتضمن ضريبة سجّله أولًا كفاتورة مشتريات لتُحفظ ضريبته، ثم اختر «ذمة دائنة قائمة».', existingObligation: 'ذمة دائنة قائمة (إعادة تصنيف)', date: 'تاريخ الدفع', amount: 'المبلغ (ر.س)', purpose: 'الغرض',
     document: 'مستند المصروف', obligation: 'الذمة الدائنة', expenseAccount: 'حساب المصروف', select: 'اختر…', status: 'الحالة', outstanding: 'المتبقي', reimbursed: 'المسترد', actions: 'الإجراءات',
     review: 'مراجعة', closeReview: 'إغلاق', reviewTitle: 'المراجعة قبل الاعتماد', submittedBy: 'أرسلها', createdBy: 'أعدّها', reviewedBy: 'راجعها', counterparty: 'الطرف المقابل', supportingDocument: 'المستند الداعم',
     openDocument: 'فتح المستند', paymentDate: 'تاريخ الدفع', accountingDate: 'التاريخ المحاسبي', treatmentLabel: 'المعالجة', debitAccount: 'الحساب المدين', creditAccount: 'الحساب الدائن',
@@ -221,6 +221,7 @@ export function PersonalPayments({ capabilities, onUnauthorized }: PersonalPayme
           {form.treatment === 'new_expense'
             ? <>
               <label>{L.document}<select required value={form.document_id} onChange={e => { const d = lookups.documents?.find(x => x.id === e.target.value); setForm(f => f && ({ ...f, document_id: e.target.value, amount: d?.total_amount ?? f.amount })); }}><option value="">{L.select}</option>{lookups.documents?.map(d => <option key={d.id} value={d.id}>{d.original_filename} — {money(d.total_amount)} ({d.document_date})</option>)}</select></label>
+              <small>{L.vatHint}</small>
               <label>{L.expenseAccount}<select required value={form.expense_account_id} onChange={e => set('expense_account_id', e.target.value)}><option value="">{L.select}</option>{lookups.expense_accounts?.map(a => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}</select></label>
             </>
             : <label>{L.obligation}<select required value={form.obligation_id} onChange={e => set('obligation_id', e.target.value)}><option value="">{L.select}</option>{lookups.obligations?.map(o => <option key={o.id} value={o.id}>{o.counterparty_name} — {money(o.outstanding)} ({o.recognized_on})</option>)}</select></label>}

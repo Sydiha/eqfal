@@ -13,6 +13,11 @@ export class CashFlowClassificationError extends Error{
   constructor(readonly blockers:CashFlowBlocker[]){super('Cash flow statement is blocked by unmapped or ambiguous cash activity');}
 }
 
+const SETTLEMENT_SOURCES=new Set(['obligation_settlement','document_settlement']);
+/** part * numerator / denominator in halalas, rounded half up (all values positive). */
+const roundedShare=(part:bigint,numerator:bigint,denominator:bigint)=>(2n*part*numerator+denominator)/(2n*denominator);
+
+type InvestingLine={account_id:string;code:string;name:string;name_ar:string|null;name_en:string|null};
 type QueryRunner=Pick<Pool|PoolClient,'query'>;
 type CashFlowLine={
   journal_id:string;accounting_date:string;reference:string|null;entry_type:'standard'|'opening_balance'|'cutover_balance';source_type:string|null;source_id:string|null;
@@ -62,7 +67,8 @@ export class CashFlowStatementService{
       }
       const grouped:Record<Exclude<CashFlowCategory,'unmapped'>,Map<string,CashFlowRow>>={operating:new Map(),investing:new Map(),financing:new Map()};
       const blockers:CashFlowBlocker[]=[];
-      for(const journal of journals.values())this.classify(journal,grouped,blockers);
+      const investingShares=await this.investingShares(client,companyId,[...journals.values()]);
+      for(const journal of journals.values())this.classify(journal,grouped,blockers,investingShares.get(journal[0]!.journal_id));
       if(blockers.length)throw new CashFlowClassificationError(blockers);
       const sections=(Object.keys(grouped) as Array<Exclude<CashFlowCategory,'unmapped'>>).map(category=>{
         const rows=[...grouped[category].values()].sort((a,b)=>a.code.localeCompare(b.code)||a.account_id.localeCompare(b.account_id));
@@ -124,7 +130,54 @@ export class CashFlowStatementService{
     )).rows;
   }
 
-  private classify(journal:CashFlowLine[],grouped:Record<Exclude<CashFlowCategory,'unmapped'>,Map<string,CashFlowRow>>,blockers:CashFlowBlocker[]){
+  /**
+   * A payment that settles a payable raised by buying a long-term asset on credit is an investing cash flow, although its counterpart account (payables) is
+   * operating. The settlement is traced to the POSTED recognition journal of its own obligation; the investing part of the payment is its share of the
+   * recognised amount (the recoverable VAT stays operating, exactly as when the asset is bought for cash). Shares are cumulative, so partial payments add up to
+   * the exact asset cost. Payments that cannot be traced (manual journals, opening obligations) are not re-classified.
+   */
+  private async investingShares(db:QueryRunner,companyId:string,journals:CashFlowLine[][]){
+    const shares=new Map<string,Array<{line:InvestingLine;value:bigint}>>();
+    const settlements=journals.filter(journal=>SETTLEMENT_SOURCES.has(journal[0]!.source_type??'')&&journal[0]!.source_id);
+    if(!settlements.length)return shares;
+    const recognised=(await db.query<InvestingLine&{settlement_journal_id:string;obligation_amount:string;payment:string;paid_before:string;total:string}>(
+      `WITH settled AS (
+         SELECT s.id,'obligation_settlement' source_type,s.obligation_id,s.amount,s.created_at,t.transaction_date FROM obligation_settlements s
+           JOIN bank_transactions t ON t.id=s.bank_transaction_id AND t.company_id=s.company_id WHERE s.company_id=$1
+         UNION ALL
+         SELECT s.id,'document_settlement',o.id,s.amount,s.created_at,t.transaction_date FROM document_settlements s
+           JOIN bank_transactions t ON t.id=s.bank_transaction_id AND t.company_id=s.company_id
+           JOIN obligations o ON o.document_id=s.document_id AND o.company_id=s.company_id AND o.source_type='document' AND NOT o.is_cancelled WHERE s.company_id=$1
+       ), ordered AS (
+         SELECT settled.*,COALESCE(SUM(amount) OVER (PARTITION BY obligation_id ORDER BY transaction_date,created_at,id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) paid_before FROM settled
+       )
+       SELECT j.id settlement_journal_id,s.amount::text payment,s.paid_before::text,o.original_amount::text obligation_amount,
+              a.id account_id,a.code,a.name,a.name_ar,a.name_en,SUM(l.debit-l.credit)::text total
+         FROM journal_entries j
+         JOIN ordered s ON s.id=j.source_id AND s.source_type=j.source_type
+         JOIN obligations o ON o.id=s.obligation_id AND o.company_id=j.company_id AND o.direction='payable'
+         JOIN journal_entries r ON r.company_id=j.company_id AND r.source_type='obligation' AND r.source_id=o.id AND r.status='posted'
+         JOIN journal_lines l ON l.journal_entry_id=r.id AND l.company_id=r.company_id
+         JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id AND a.cash_role='non_cash' AND a.cash_flow_category='investing'
+        WHERE j.company_id=$1 AND j.id=ANY($2::uuid[])
+        GROUP BY j.id,s.amount,s.paid_before,o.original_amount,a.id,a.code,a.name,a.name_ar,a.name_en
+       HAVING SUM(l.debit-l.credit)>0
+        ORDER BY j.id,a.code,a.id`,
+      [companyId,settlements.map(journal=>journal[0]!.journal_id)],
+    )).rows;
+    for(const row of recognised){
+      const total=cents(row.obligation_amount),before=cents(row.paid_before),after=before+cents(row.payment);
+      if(total<=0n||cents(row.total)>total)continue;
+      const value=roundedShare(cents(row.total),after,total)-roundedShare(cents(row.total),before,total);
+      if(!material(value))continue;
+      const list=shares.get(row.settlement_journal_id)??[];
+      list.push({line:{account_id:row.account_id,code:row.code,name:row.name,name_ar:row.name_ar,name_en:row.name_en},value:-value});
+      shares.set(row.settlement_journal_id,list);
+    }
+    return shares;
+  }
+
+  private classify(journal:CashFlowLine[],grouped:Record<Exclude<CashFlowCategory,'unmapped'>,Map<string,CashFlowRow>>,blockers:CashFlowBlocker[],investing:Array<{line:InvestingLine;value:bigint}>=[]){
     const cash=journal.filter(line=>line.cash_role!=='non_cash'),counterparts=journal.filter(line=>line.cash_role==='non_cash');
     if(!cash.length)return;
     const cashNet=cash.reduce((sum,line)=>sum+amount(line),0n);
@@ -138,12 +191,22 @@ export class CashFlowStatementService{
       blockers.push(blocker('unmapped'));return;
     }
     const movements=counterparts.map(line=>({line,value:-amount(line)})).filter(row=>material(row.value));
-    if(!movements.length||movements.some(row=>(row.value>0n)!==(cashNet>0n))||movements.reduce((sum,row)=>sum+row.value,0n)!==cashNet){
+    // Lines of opposite signs are ambiguous only when they could belong to different activities. When every counterpart is operating (output VAT settled net of
+    // input VAT, for example) the whole net payment is operating, whatever the signs.
+    const mixedSigns=movements.some(row=>(row.value>0n)!==(cashNet>0n))&&movements.some(row=>row.line.cash_flow_category!=='operating');
+    if(!movements.length||mixedSigns||movements.reduce((sum,row)=>sum+row.value,0n)!==cashNet){
       blockers.push(blocker('ambiguous'));return;
     }
-    for(const {line,value} of movements){
-      const category=line.cash_flow_category as Exclude<CashFlowCategory,'unmapped'>,existing=grouped[category].get(line.account_id);
+    const add=(category:Exclude<CashFlowCategory,'unmapped'>,line:InvestingLine,value:bigint)=>{
+      if(!material(value))return;
+      const existing=grouped[category].get(line.account_id);
       grouped[category].set(line.account_id,{account_id:line.account_id,code:line.code,name:line.name,name_ar:line.name_ar,name_en:line.name_en,amount:money((existing?cents(existing.amount):0n)+value)});
-    }
+    };
+    // Re-classify only a plain settlement: one operating counterpart (the payable) that absorbs the whole investing share.
+    const control=movements.length===1&&movements[0]!.line.cash_flow_category==='operating'?movements[0]!:null;
+    const moved=control?investing.reduce((sum,row)=>sum+row.value,0n):0n;
+    const traced=control!==null&&moved<0n&&moved>=control.value;
+    if(traced)for(const row of investing)add('investing',row.line,row.value);
+    for(const {line,value} of movements)add(line.cash_flow_category as Exclude<CashFlowCategory,'unmapped'>,line,traced?value-moved:value);
   }
 }

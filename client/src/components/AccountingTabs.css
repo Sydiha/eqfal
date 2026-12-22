@@ -151,3 +151,5 @@
 .ac-tabview .ac-cutover-note__facts dt{font-size:12px;color:#64748b}
 .ac-tabview .ac-cutover-note__facts dd{margin:0;font-weight:600;overflow-wrap:anywhere}
 .ac-tabview .ac-cutover-note__limits{margin:10px 0 0;padding-inline-start:18px}
+.ac-tabview .ac-tab__uncertain{margin:0;padding:14px 12px;border:1px solid var(--ac-border);border-inline-start:4px solid #d97706;border-radius:12px;background:#fff}
+.ac-tabview .ac-tab__uncertain h3{margin:0;font-size:15px}.ac-tabview .ac-tab__uncertain>p{margin:6px 0 10px;font-size:12px;line-height:1.7}

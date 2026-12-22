@@ -21,9 +21,10 @@ const validDate = (value: unknown): value is string =>
  * Eligible: posted, standard, no source (not system-generated), not itself a reversal, not already reversed.
  * The reversal is posted through the canonical posting contract, so the fiscal-year guard, the monthly-period guard,
  * the balance check and the inactive-account check all apply to the reversal date.
+ * `sourceType` is set only by the correction workflow of that source, which owns the operational link and calls this in the same transaction.
  */
 export async function reverseJournalInTransaction(
-  client: PoolClient, companyId: string, actor: string, journalId: string, input: { accountingDate: unknown; reason: unknown },
+  client: PoolClient, companyId: string, actor: string, journalId: string, input: { accountingDate: unknown; reason: unknown }, sourceType: 'custody_return' | null = null,
 ) {
   if (!validDate(input.accountingDate)) throw new JournalPostingValidationError('A valid reversal date is required');
   const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
@@ -37,7 +38,7 @@ export async function reverseJournalInTransaction(
   )).rows[0];
   if (!original) throw new JournalPostingNotFoundError();
   if (original.status !== 'posted') throw new JournalReversalBlockedError('JOURNAL_REVERSAL_NOT_POSTED', 'Only a posted journal can be reversed');
-  if (original.source_type !== null || (await client.query(
+  if (original.source_type !== sourceType || (await client.query(
     "SELECT 1 FROM employee_bonus_balance_entries WHERE company_id=$1 AND journal_id=$2 AND kind='reversal'",
     [companyId,journalId],
   )).rowCount) {

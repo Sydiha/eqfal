@@ -1,6 +1,6 @@
 # EQFAL Project State
 
-**Last updated:** 2026-12-10
+**Last updated:** 2026-12-22
 **Repository:** Sydiha/eqfal
 **Branch:** main
 
@@ -30,7 +30,7 @@ Note: `TODO.md`/`docs/EXECUTION_ROADMAP.md` use a separate 1–15 numbering (las
 - **R3 historical years rebuild:** historical-records foundation exists (mig 096); completeness not assessed.
 - **Mode 3 external accounting (098), extended opening reconciliation, CoA import navigation:** Deferred.
 
-## Migration Inventory (repo: 001–097, 099–143; **098 intentionally absent**, reserved, NOT authorized)
+## Migration Inventory (repo: 001–097, 099–147; **098 intentionally absent**, reserved, NOT authorized)
 Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical report = a past report, not re-verified. Unknown = no evidence.
 | Mig | Feature | Status |
 |-----|---------|--------|
@@ -81,8 +81,8 @@ Merge to main; applying any migration in any environment (incl. 138); Zakat poli
 - Implemented: post-closing correction cases (C1–C3); group aggregation, evidence-backed eliminations, group statements, group comparatives and approved restatement overlays (company scope only with an approved correction case; group scope on an approved run).
 - Unsupported / needs accountant policy: company-level comparative restatement policy, cumulative-effect entries, FX translation, associates/joint arrangements, goodwill/NCI, unrealized intercompany profit, carry-forward of prior-period adjustments. Group statements stay blocked unless complete and exactly reconciled.
 
-## Remediation batch 1 (2026-12-10, PR pending Owner review)
-- AUD-01..05, 07, 08 (partial), 09 addressed: stable validation codes + field errors, display-time AR/EN journal text, period-scope fixes, browser-found UI fixes. No migration, accounting rule or posted record changed. See the PR for the finding-to-fix matrix.
+## Final operational blockers (2026-12-22, PR #662 open, not merged; base b128ccf, migration 147 NOT applied anywhere shared)
+- 13 items from the user guide (chapters 35-37) addressed; full FY2025 completed through the UI (AR+EN) on an isolated DB up to approved package and FY2026 opening balances. Statements match pre-computed figures. See the PR for the matrix and open decisions.
 
 ## Remediation batch 2 (2026-12-10, PR open, not merged; base 953a689)
 - AUD-06: actionable Home alerts (payroll/corrections/monthly-close added; `GET /home-alerts/:key/items` with record, reason, required action; company-isolated, capability-gated).
