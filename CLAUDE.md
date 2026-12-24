@@ -5,7 +5,7 @@
 كل قواعد الحوكمة في `AGENTS.md` (أعلى أولوية) و`docs/WORKFLOW_GOVERNANCE.md`. لا تكرارها هنا. هذا الملف يضيف فقط ما يخص Claude Code.
 
 ## محرك التنفيذ
-اعتمد المالك (2026-12-24) أن يكون Claude Code أو Codex Cloud محرك التنفيذ لمهمة محددة بعد موافقته؛ النص الحاكم في `AGENTS.md` §2. لا تُعاد تفسير كلمة "Codex" هنا؛ ما يخص Codex تحديداً (التوجيه بالنماذج، `@codex`) لا ينطبق على Claude Code.
+اعتمد المالك (2026-12-24) أن يكون Claude Code أو Codex Cloud محرك التنفيذ لمهمة محددة بعد موافقته؛ النص الحاكم في `AGENTS.md` §2. لا تُعِد تفسير كلمة "Codex" هنا؛ ما يخص Codex تحديداً (التوجيه بالنماذج، `@codex`) لا ينطبق على Claude Code.
 
 ## بدء الجلسة
 1. `eqfal-context-sync` (يقرأ `PROJECT_STATE.md` و`SESSION_HANDOFF.md` ويتحقق من HEAD).
