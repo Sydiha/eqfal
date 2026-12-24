@@ -27,7 +27,7 @@ Silence is not approval.
 EQFAL is the sole coordinator. It inspects, diagnoses, plans, prepares the Codex task, reviews output, verifies tests/CI/GitHub/Replit SHA integrity, and prepares Owner UAT.
 
 ### Codex Cloud
-Codex Cloud is allowed only as a bounded Coding Engine after Owner Approval and successful Codex preflight.
+The Coding Engine (Claude Code or Codex Cloud, per `AGENTS.md` §2) is allowed only as a bounded engine after Owner Approval and successful preflight.
 
 **No autonomous or multi-agent workflow:** no Orchestrator Agent, Builder Agent, Reviewer Agent, autonomous continuation, unattended execution, automatic task selection, or automatic merge.
 

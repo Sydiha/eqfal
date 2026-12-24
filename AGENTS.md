@@ -61,7 +61,7 @@ EQFAL does not delegate coordination authority to an autonomous workflow.
 
 ### Codex Cloud
 
-Codex Cloud is allowed and is **not prohibited by the No Agents rule**. It is used only as a bounded **Coding Engine** after the required pre-coding gates pass.
+Owner decision (2026-12-24): the bounded **Coding Engine** may be **Claude Code or Codex Cloud**, chosen per approved task. Either engine is allowed and **not prohibited by the No Agents rule**, and is used only after the required pre-coding gates pass. Every rule in this file that names Codex/Codex Cloud for coding execution (preflight, execution contract, credit management, review, handoff) applies equally to Claude Code when it is the engine for that task; Codex-specific items (model routing policy, `@codex` trigger) apply only when Codex Cloud is used. This changes no gate, approval, Replit, database, or cost rule.
 
 Normal sequence:
 
@@ -82,7 +82,7 @@ The following operating model is prohibited:
 - automatic task selection;
 - automatic merge.
 
-Codex Cloud remains allowed only as the bounded Coding Engine described in this file. EQFAL is the sole coordinator.
+The Coding Engine (Claude Code or Codex Cloud) remains allowed only as the bounded engine described in this file, one approved task at a time, with no unattended multi-agent or autonomous execution. EQFAL is the sole coordinator.
 
 ## 4. Mandatory Workflow Gates
 
