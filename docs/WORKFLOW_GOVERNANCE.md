@@ -37,7 +37,7 @@ EQFAL is the sole workflow coordinator. It performs Read-only inspection, diagno
 
 ### Codex Cloud
 
-Codex Cloud is a bounded Coding Engine used only after Owner Approval and successful Codex preflight. It has no roadmap, approval, review, merge, Production, or cost authority.
+The Coding Engine (Claude Code or Codex Cloud, per `AGENTS.md` §2) is bounded and used only after Owner Approval and successful preflight. It has no roadmap, approval, review, merge, Production, or cost authority.
 
 ## 3. No Agents
 
@@ -52,7 +52,7 @@ Prohibited operating roles or behaviors include:
 - automatic task selection;
 - automatic merge.
 
-This does not prohibit Codex Cloud. Codex Cloud is permitted only as the Coding Engine inside the gated workflow, with EQFAL as the sole coordinator.
+This does not prohibit Claude Code or Codex Cloud. Either is permitted only as the Coding Engine inside the gated workflow, with EQFAL as the sole coordinator.
 
 ## 4. Official Workflow Gates
 
