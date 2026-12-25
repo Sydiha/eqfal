@@ -16,6 +16,7 @@ vi.mock('../src/modules/auth/auth.middleware', () => ({
 import { openingBalancesRouter } from '../src/modules/opening-balances/opening-balances.router';
 import { periodicAdjustmentsRouter } from '../src/modules/periodic-adjustments/periodic-adjustments.router';
 import { accountingRouter } from '../src/modules/accounting/accounting.router';
+import { OPERATIONAL_TODAY_SQL } from '../src/operational-date';
 
 const app = express();
 app.use(express.json());
@@ -85,7 +86,7 @@ describe('closed fiscal year through real route/service flows', () => {
     const log = scriptedClient([
       ['FROM periodic_adjustments WHERE id=$1', () => [{ id: ADJ, workflow_status: 'approved', adjustment_type: 'accrued_expense', description: 'd', reference: null, pnl_account_id: 'p', balance_account_id: 'b' }]],
       ['FROM periodic_adjustment_schedule WHERE id=$1', () => [{ id: SCH, status: 'pending', journal_entry_id: null, recognition_date: '2025-01-01', amount: '10.00' }]],
-      ['CURRENT_DATE', () => [{ today: '2026-10-06' }]],
+      [OPERATIONAL_TODAY_SQL, () => [{ today: '2026-10-06' }]],
       ['FROM fiscal_years WHERE company_id=$1 AND start_date<=$2', () => [{ id: FY }]],
       ['INSERT INTO journal_entries', () => [{ id: JID }]],
       ['FROM journal_entries WHERE id=$1', () => [draftJournal({ source_type: 'periodic_adjustment', source_id: SCH })]],

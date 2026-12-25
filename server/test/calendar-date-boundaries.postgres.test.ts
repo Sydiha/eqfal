@@ -4,9 +4,7 @@ import { startHarness } from './helpers/http-pg';
 
 /**
  * Accounting dates are calendar days: they must not move with the time zone of Node or PostgreSQL. Operational "today" is the Riyadh day.
- * The database part must pass unchanged in both zones. Known product defect (EQFAL-SELF-VERIFICATION-001, awaiting an Owner-approved fix): with
- * Node in a zone east of UTC, "first day of the open year" fails because editing the lines of a draft checks the day BEFORE its accounting date.
- * Do not change the expectation; it passes in UTC, which is what CI and the current runtime use.
+ * The database part must pass unchanged in both zones; CI covers UTC only, so run it in both when date logic changes.
  *   node tools/verify/with-temp-postgres.js --tz UTC -- npm run test -w server -- calendar-date-boundaries
  *   node tools/verify/with-temp-postgres.js --tz Asia/Riyadh -- npm run test -w server -- calendar-date-boundaries
  */

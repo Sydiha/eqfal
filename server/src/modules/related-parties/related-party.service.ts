@@ -6,6 +6,7 @@ import { MembershipRepository } from '../memberships/membership.repository';
 import {
   BALANCE_EFFECT, MIRROR_TYPE, RELATED_PARTY_ACCOUNT_TYPES, RelatedPartyMappingKey, RelatedPartyType, isRelatedPartyMappingKey, loadRelatedPartyPostingAccounts, relatedInflow,
 } from '../accounting/related-party-posting';
+import { operationalDate } from '../../operational-date';
 
 export class RelatedPartyError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
@@ -377,7 +378,7 @@ export class RelatedPartyService {
 
   async link(companyId: string, actor: string, transactionId: string, counterpartCompanyId: string, counterpartTransactionId: string) {
     await this.assertBoth(actor, companyId, counterpartCompanyId);
-    await this.assertSameFunctionalCurrency(companyId, counterpartCompanyId, new Date().toISOString().slice(0, 10));
+    await this.assertSameFunctionalCurrency(companyId, counterpartCompanyId, operationalDate());
     return this.tx(async (c) => {
       // Lock both rows in a stable order so concurrent matches cannot deadlock or double-link.
       const keys = [[companyId, transactionId], [counterpartCompanyId, counterpartTransactionId]].sort((x, y) => x[1]!.localeCompare(y[1]!));

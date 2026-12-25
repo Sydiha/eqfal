@@ -9,6 +9,7 @@ import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import { AccountingPeriodClosedError } from '../monthly-close/accounting-period.guard';
 import { FiscalYearClosedError, JournalPostingValidationError, LedgerSourceAuthorityBlockedError, postJournalInTransaction } from '../accounting/journal-posting';
 import { isDate } from './employee-cost.service';
+import { OPERATIONAL_TODAY_SQL } from '../../operational-date';
 
 export const bonusRouter = Router();
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -67,7 +68,7 @@ bonusRouter.post('/employee-bonuses/:id/recognition',
         }
         const year = await client.query<{ id: string }>(`
           SELECT id FROM fiscal_years WHERE company_id=$1 AND $2::date BETWEEN start_date AND end_date
-            AND $2::date<=CURRENT_DATE ORDER BY id FOR SHARE
+            AND $2::date<=${OPERATIONAL_TODAY_SQL} ORDER BY id FOR SHARE
         `, [company, date]);
         if (year.rows.length !== 1) {
           await client.query('ROLLBACK');
@@ -182,7 +183,7 @@ bonusRouter.post('/employee-bonuses/:id/adjustments',
         }
         const years = await client.query<{ id: string }>(`
           SELECT id FROM fiscal_years WHERE company_id=$1 AND $2::date BETWEEN start_date AND end_date
-            AND $2::date<=CURRENT_DATE ORDER BY id FOR SHARE
+            AND $2::date<=${OPERATIONAL_TODAY_SQL} ORDER BY id FOR SHARE
         `, [company,date]);
         if (years.rows.length !== 1) {
           await client.query('ROLLBACK');
@@ -549,7 +550,7 @@ bonusRouter.post('/employee-bonuses/:id/bank-reversals',
         if (!refund) { await client.query('ROLLBACK'); res.status(409).json({code:'BONUS_REFUND_INELIGIBLE'}); return; }
         const year=(await client.query<{id:string}>(`
           SELECT id FROM fiscal_years WHERE company_id=$1 AND $2::date BETWEEN start_date AND end_date
-            AND status='open' AND $2::date<=CURRENT_DATE FOR SHARE
+            AND status='open' AND $2::date<=${OPERATIONAL_TODAY_SQL} FOR SHARE
         `,[company,refund.transaction_date])).rows;
         if (year.length!==1) { await client.query('ROLLBACK'); res.status(409).json({code:'BONUS_PERIOD_INELIGIBLE'}); return; }
         const verifiedRefund = await client.query(`

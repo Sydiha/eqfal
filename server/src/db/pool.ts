@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import './calendar-dates';
 import config from '../config';
 import logger from '../shared/logger';
 

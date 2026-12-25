@@ -9,6 +9,7 @@ import './FixedAssets.css';
 import { formatMoney, normalizeMoneyInput, sumMoney } from '../money-format';
 import { IndependentScopeNote } from './IndependentScopeNote';
 import { localizedAccountName } from './accounting-contracts';
+import { operationalToday } from '../operational-date';
 
 type Category={id:string;name_ar:string;name_en:string;default_useful_life_months:number|null;asset_account_id:string|null;accumulated_depreciation_account_id:string|null;depreciation_expense_account_id:string|null};
 type Account={id:string;code:string;name:string;name_ar?:string|null;name_en?:string|null;account_type:'asset'|'expense'|string;is_active:boolean};
@@ -20,7 +21,7 @@ const trimMoney=(value:FormDataEntryValue|null,fallback='')=>typeof value==='str
 const datePattern=/^\d{4}-(0[1-9]|1[0-2])-([0-2]\d|3[01])$/;
 const validDate=(value:string|null)=>value&&datePattern.test(value)&&new Date(`${value}T00:00:00Z`).toISOString().slice(0,10)===value?value:'';
 const readClosePeriod=()=>{const from=validDate(readQueryParameter('assetFrom')),to=validDate(readQueryParameter('assetTo'));return from&&to&&from<=to?{from,to}:null};
-const today=()=>new Date().toISOString().slice(0,10);
+const today=()=>operationalToday();
 
 export function FixedAssets({canView,canCreate,canEdit,canCancel,canManagePolicy,canApprove,canDispose,onUnauthorized,view='main',onOpenPolicy,onOpenCategories,onBack}:{canView:boolean;canCreate:boolean;canEdit:boolean;canCancel:boolean;canManagePolicy:boolean;canApprove:boolean;canDispose:boolean;onUnauthorized:()=>void;view?:'main'|'categories';onOpenPolicy?:()=>void;onOpenCategories?:()=>void;onBack?:()=>void}){
  const{t,i18n}=useTranslation();

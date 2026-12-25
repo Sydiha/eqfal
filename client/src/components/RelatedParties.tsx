@@ -5,6 +5,7 @@ import { useCompany } from '../context/CompanyContext';
 import { StatusBadge, WorkspaceState } from './SharedUI';
 import './PartnerTransactions.css';
 import './RelatedParties.css';
+import { operationalToday } from '../operational-date';
 
 type Rel = 'parent' | 'subsidiary' | 'sister' | 'other';
 type Party = { id: string; name: string; relationship_type: Rel; linked_company_id: string | null; is_active: boolean; version: number; is_registered_company: boolean };
@@ -19,7 +20,7 @@ const RELS: Rel[] = ['parent', 'subsidiary', 'sister', 'other'];
 const KEYS = ['loan_receivable', 'loan_payable', 'current_receivable', 'current_payable', 'investment', 'dividend_income', 'distribution'] as const;
 const CLASSES = ['loan_receivable', 'loan_payable', 'current_receivable', 'current_payable', 'investment', 'dividends_received', 'dividends_paid'];
 const KEY_TYPES: Record<string, string[]> = { loan_receivable: ['asset'], current_receivable: ['asset'], investment: ['asset'], dividend_income: ['revenue'], distribution: ['equity'], loan_payable: ['liability'], current_payable: ['liability'] };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => operationalToday();
 
 class ApiError extends Error { constructor(public status: number, public code: string | null) { super(code ?? String(status)); } }
 async function api<T>(url: string, options: RequestInit, onUnauthorized: () => void): Promise<T> {
@@ -172,7 +173,7 @@ function ReverseDialog({ onClose, onConfirm, err }: { onClose: () => void; onCon
 }
 
 function StatementTab({ parties, partyId, setPartyId, onUnauthorized, err }: { parties: Party[]; partyId: string; setPartyId: (v: string) => void; onUnauthorized: () => void; err: (e: unknown) => string }) {
-  const { t } = useTranslation(); const [from, setFrom] = useState(`${new Date().getFullYear()}-01-01`); const [to, setTo] = useState(today()); const [st, setSt] = useState<Statement | null>(null); const [m, setM] = useState<string | null>(null);
+  const { t } = useTranslation(); const [from, setFrom] = useState(`${operationalToday().slice(0, 4)}-01-01`); const [to, setTo] = useState(today()); const [st, setSt] = useState<Statement | null>(null); const [m, setM] = useState<string | null>(null);
   useEffect(() => { setSt(null); if (!partyId) return; api<Statement>(`/api/related-parties/${partyId}/statement?from=${from}&to=${to}`, {}, onUnauthorized).then((s) => { setSt(s); setM(null); }).catch((e) => setM(err(e))); }, [partyId, from, to, onUnauthorized, err]);
   return <div>
     <div className="pt-form rp-inline"><PartyPicker parties={parties} value={partyId} onChange={setPartyId} />

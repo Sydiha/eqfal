@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { operationalToday } from '../operational-date';
 
 type Props = {
   bonusId: string;
@@ -25,7 +26,7 @@ const format = (value: bigint) => {
 
 export function EmployeeBonusAdjustment({ bonusId, recognizedAmount, settled, outstanding, recognitionDate, onSaved, onUnauthorized }: Props) {
   const { t } = useTranslation();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = operationalToday();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [message, setMessage] = useState<{ type: 'error' | 'status'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);

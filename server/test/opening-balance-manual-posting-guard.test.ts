@@ -1,6 +1,7 @@
 import express, { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { OPERATIONAL_TODAY_SQL } from '../src/operational-date';
 
 const J = '22222222-2222-4222-8222-222222222222';
 const FY = '33333333-3333-4333-8333-333333333333';
@@ -44,7 +45,7 @@ function ledger(opts: { entryType?: string; review?: Review; otherPostedOpening?
   const writes: string[] = [];
   const query = async (sql: string) => {
     if (/UPDATE journal_entries SET status='posted'/.test(sql)) { writes.push('post'); return { rows: [{ id: J, status: 'posted', posted_at: new Date() }], rowCount: 1 }; }
-    if (/CURRENT_DATE/.test(sql)) return { rows: [{ today: '2026-12-31' }], rowCount: 1 };
+    if (sql?.includes(OPERATIONAL_TODAY_SQL)) return { rows: [{ today: '2026-12-31' }], rowCount: 1 };
     if (/FROM opening_balance_reviews/.test(sql)) return { rows: opts.review ? [opts.review] : [], rowCount: opts.review ? 1 : 0 };
     if (/entry_type='opening_balance' AND status='posted'/.test(sql)) return { rows: [], rowCount: opts.otherPostedOpening ? 1 : 0 };
     if (/FROM journal_entries WHERE id=\$1/.test(sql)) return { rows: [{ id: J, company_id: 'co-a', fiscal_year_id: FY, accounting_date: '2026-01-01', entry_type: opts.entryType ?? 'opening_balance', status: 'draft', source_type: null, source_id: null }], rowCount: 1 };

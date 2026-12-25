@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
+import { operationalToday } from '../operational-date';
 
 export interface FiscalYear {
   id: string;
@@ -76,7 +77,7 @@ export function buildYearMonths(year: FiscalYear | undefined, realPeriods: Perio
  * current year -> period containing today (else the closest earlier one, else the first);
  * past year -> latest period; future year -> earliest period. Empty list -> null.
  */
-export function pickDefaultPeriodId(year: FiscalYear | undefined, periods: Period[], today: string = isoDay(new Date())): string | null {
+export function pickDefaultPeriodId(year: FiscalYear | undefined, periods: Period[], today: string = operationalToday()): string | null {
   if (periods.length === 0) return null;
   const sorted = [...periods].sort((a, b) => a.period_start.localeCompare(b.period_start));
   const start = year?.start_date?.slice(0, 10);
@@ -197,18 +198,13 @@ export const DateContextProvider: React.FC<DateContextProviderProps> = ({ childr
     }
 
     // Find fiscal year containing today
-    const today = new Date();
-    for (const year of years) {
-      const startDate = new Date(year.start_date);
-      const endDate = new Date(year.end_date);
-      if (startDate <= today && today <= endDate) {
-        return year;
-      }
-    }
+    const today = operationalToday();
+    const current = years.find(y => y.start_date?.slice(0, 10) <= today && today <= y.end_date?.slice(0, 10));
+    if (current) return current;
 
     // Find most recent by start_date
     return years.reduce((latest, current) =>
-      new Date(current.start_date) > new Date(latest.start_date) ? current : latest
+      current.start_date > latest.start_date ? current : latest
     );
   }, [companyId]);
 

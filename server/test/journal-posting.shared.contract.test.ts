@@ -22,7 +22,7 @@ describe('shared journal posting contract',()=>{
   it('blocks future-dated manual standard journals before period checks, posting, or audit',()=>{
     const futureGuard="if (journal.accounting_date > today)";
     expect(shared).toContain("journal.entry_type === 'standard' && !journal.source_type && !journal.source_id");
-    expect(shared).toContain("SELECT CURRENT_DATE::text AS today");
+    expect(shared).toContain('SELECT ${OPERATIONAL_TODAY_SQL}::text AS today');
     expect(shared).toContain(futureGuard);
     expect(shared).toContain("Manual journal accounting date is in the future");
     expect(shared.indexOf(futureGuard)).toBeLessThan(shared.indexOf('assertAccountingDateWritable(companyId, journal.accounting_date, client)'));

@@ -7,6 +7,7 @@ import { ReasonDialog, useGroupError } from './GroupAccounting';
 import { GroupRunExtras } from './GroupRunExtras';
 import { useOptionalDateContext } from '../context/DateContext';
 import { Field, FieldErrors, focusFirstInvalid, hasErrors, isRangeError } from './GroupFields';
+import { operationalToday } from '../operational-date';
 
 type Blocker = { code: string; company_name?: string; account_code?: string; detail?: string; ownership_percentage?: string; missing?: string[] };
 type RunRow = { id: string; period_start: string; period_end: string; run_no: number; status: string; version: number; source_fingerprint: string; draft_adjustments: number };
@@ -31,7 +32,7 @@ export function GroupRuns({ detail, has, onUnauthorized }: { detail: Detail; has
   // Default period = the selected fiscal year of the active company (group runs need a fiscal year with these exact dates). Falls back to last calendar year only when no fiscal year is known.
   const dc = useOptionalDateContext();
   const fy = dc?.availableFiscalYears.find((y) => y.id === dc.selectedFiscalYearId);
-  const fallback = new Date().getFullYear() - 1;
+  const fallback = Number(operationalToday().slice(0, 4)) - 1;
   const [start, setStart] = useState(fy?.start_date ?? `${fallback}-01-01`); const [end, setEnd] = useState(fy?.end_date ?? `${fallback}-12-31`);
   const [edited, setEdited] = useState(false);
   useEffect(() => { setEdited(false); }, [g]);

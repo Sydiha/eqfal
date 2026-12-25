@@ -232,6 +232,27 @@ describe('DateContext', () => {
   });
 });
 
+describe('DateContext default year at the fiscal-year boundary', () => {
+  const years = [
+    { id: 'fy-2026', company_id: 'company-1', name: 'FY 2026', start_date: '2026-01-01', end_date: '2026-12-31', status: 'open' },
+    { id: 'fy-2027', company_id: 'company-1', name: 'FY 2027', start_date: '2027-01-01', end_date: '2027-12-31', status: 'open' },
+  ];
+  afterEach(() => { vi.setSystemTime(new Date('2026-07-15T09:00:00Z')); localStorage.clear(); });
+
+  it.each([
+    ['midday on the last day', '2026-12-31T09:00:00Z', 'fy-2026'],
+    ['one second before midnight in Riyadh', '2026-12-31T20:59:59Z', 'fy-2026'],
+    ['midnight in Riyadh', '2026-12-31T21:00:00Z', 'fy-2027'],
+  ])('%s', async (_label, instant, expected) => {
+    localStorage.clear();
+    vi.setSystemTime(new Date(instant));
+    (global.fetch as any) = vi.fn(async (url: string) => ({ ok: true, json: async () => (url === '/api/fiscal-years' ? years : []) }));
+    const Probe = () => <div data-testid="year">{useDateContext().selectedFiscalYearId}</div>;
+    render(<DateContextProvider companyId="company-1"><Probe /></DateContextProvider>);
+    await waitFor(() => expect(screen.getByTestId('year')).toHaveTextContent(expected));
+  });
+});
+
 describe('DateContext full-year months', () => {
   beforeEach(() => {
     localStorage.clear();

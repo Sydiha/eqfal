@@ -1,5 +1,8 @@
 export const OPERATIONAL_TIME_ZONE='Asia/Riyadh';
 
+/** SQL for the operational calendar day. CURRENT_DATE follows the database session zone and is still yesterday between 00:00 and 03:00 in Riyadh. */
+export const OPERATIONAL_TODAY_SQL=`(NOW() AT TIME ZONE '${OPERATIONAL_TIME_ZONE}')::date`;
+
 export function operationalDate(now=new Date()):string{
   const parts=new Intl.DateTimeFormat('en-CA',{
     timeZone:OPERATIONAL_TIME_ZONE,

@@ -3,6 +3,7 @@ import {useTranslation} from 'react-i18next';
 import {EccDialog} from './EccDialog';
 import {formatMoney} from '../money-format';
 import {AdvanceInstallmentPlans} from './advance-installments/AdvanceInstallmentPlans';
+import { operationalToday } from '../operational-date';
 
 type Employee={id:string;employee_number:string;display_name:string};
 type Account={id:string;code:string;name:string;name_ar:string|null};
@@ -12,7 +13,7 @@ type Data={advances:Advance[];mapping:{account_id:string;code:string}|null;mappi
 export function EmployeeSalaryAdvances({capabilities,onUnauthorized,createOpen=false,onCreateClose=()=>undefined,currentUserId}:{capabilities:string[];onUnauthorized:()=>void;createOpen?:boolean;onCreateClose?:()=>void;currentUserId?:string}){
  const {t,i18n}=useTranslation(),l=(key:string)=>t(`employeeSalaryAdvance.${key}`),can=(key:string)=>capabilities.includes(key);
  const [data,setData]=useState<Data>({advances:[],mapping:null,mapping_configured:false,employees:[],accounts:[],bank_transactions:[]}),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('');
- const [employee,setEmployee]=useState(''),[amount,setAmount]=useState(''),[date,setDate]=useState(new Date().toISOString().slice(0,10)),[description,setDescription]=useState(''),[mapping,setMapping]=useState(''),[selectedBank,setSelectedBank]=useState<Record<string,string>>({}),[cancelReason,setCancelReason]=useState<Record<string,string>>({}),[selectedId,setSelectedId]=useState('');
+ const [employee,setEmployee]=useState(''),[amount,setAmount]=useState(''),[date,setDate]=useState(operationalToday()),[description,setDescription]=useState(''),[mapping,setMapping]=useState(''),[selectedBank,setSelectedBank]=useState<Record<string,string>>({}),[cancelReason,setCancelReason]=useState<Record<string,string>>({}),[selectedId,setSelectedId]=useState('');
  const load=useCallback(async()=>{if(!can('employee_salary_advance.view')){setLoading(false);return;}try{const r=await fetch('/api/employee-salary-advances',{credentials:'same-origin'});if(r.status===401){onUnauthorized();return;}if(!r.ok)throw Error();const x=await r.json() as Data;setData(x);setMapping(x.mapping?.account_id??'');setEmployee(old=>x.employees.some(e=>e.id===old)?old:x.employees[0]?.id??'');}catch{setError(l('loadError'));}finally{setLoading(false);}},[capabilities.join('|'),onUnauthorized]);
  useEffect(()=>{void load();},[load]);
  const request=async(url:string,method:string,body:unknown)=>{const r=await fetch(url,{method,credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(body)});if(r.status===401){onUnauthorized();throw Error('AUTH');}const b=await r.json().catch(()=>({}));if(!r.ok)throw Error(b.code||'EMPLOYEE_SALARY_ADVANCE_INVALID');return b;};

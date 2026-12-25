@@ -13,6 +13,7 @@ import { DeductionPolicies } from './advance-installments/DeductionPolicies';
 import { PayrollInstallmentProposals } from './advance-installments/PayrollInstallmentProposals';
 import './MonthlyPayroll.css';
 import { formatDisplayDateTime } from '../date-format';
+import { operationalToday } from '../operational-date';
 
 type Line={id:string;employee_id:string;employee_number:string;display_name:string;version:number;salary:string;allowances:string;legacy_allowances:string;housing_allowance:string;transportation_allowance:string;other_allowance:string;bonus:string;overtime:string;deductions:string;employer_contributions:string;gross_earnings:string;net_payable:string;recovery_total?:string;recoveries?:Array<{amount:string;status:string;expires_at:string|null}>};
 type RecoveryOption={advance_id:string;original_amount:string;issue_date:string;description:string;recovered_amount:string;reversed_amount:string;recognized_balance:string;reserved_balance:string;available_balance:string;current_recovery_id:string|null;current_amount:string|null;current_status:string|null;reservation_expires_at:string|null};
@@ -25,7 +26,7 @@ type PayrollPreview={totals:{earnings:string;employee_deductions:string;net_paya
 const keys=['salary','housing_allowance','transportation_allowance','other_allowance','bonus','overtime','deductions','employer_contributions'] as const;
 type Values=Record<typeof keys[number],string>;
 const empty:Values={salary:'0.00',housing_allowance:'0.00',transportation_allowance:'0.00',other_allowance:'0.00',bonus:'0.00',overtime:'0.00',deductions:'0.00',employer_contributions:'0.00'};
-const currentMonth=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;};
+const currentMonth=()=>operationalToday().slice(0,7);
 const payrollMonthKey=(companyId:string)=>`eqfal.payroll.selectedMonth.${companyId}`;
 const allModeMonthKey=(companyId:string,fiscalYearId:string)=>`eqfal.payroll.allModeMonth.${companyId}.${fiscalYearId}`;
 function savedAllModeMonth(companyId:string,fiscalYearId:string){try{const saved=sessionStorage.getItem(allModeMonthKey(companyId,fiscalYearId));if(saved&&/^\d{4}-(0[1-9]|1[0-2])$/.test(saved))return saved;}catch{}return '';}

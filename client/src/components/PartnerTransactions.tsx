@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Dialog } from './Dialog';
 import { StatusBadge, WorkspaceState } from './SharedUI';
 import './PartnerTransactions.css';
+import { operationalToday } from '../operational-date';
 
 // In-year partner financial transactions: transactions list, per-partner ledger, and the accountant's account mappings.
 // Presentation only: every accounting rule (mapping validation, balanced journal, closed periods, idempotency) is enforced by the server.
@@ -42,7 +43,7 @@ const MAPPING_KEYS: MappingKey[] = ['capital', 'current', 'loan', 'distribution'
 const NEEDS_REFERENCE: TxType[] = ['capital_reduction', 'dividend_declaration', 'dividend_payment'];
 const INFLOW: TxType[] = ['capital_contribution', 'current_deposit', 'loan_received'];
 const NO_CASH: TxType[] = ['dividend_declaration'];
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => operationalToday();
 
 class ApiError extends Error { constructor(public status: number, public code: string | null) { super(code ?? String(status)); } }
 async function api<T>(url: string, options: RequestInit, onUnauthorized: () => void): Promise<T> {
@@ -312,7 +313,7 @@ function LedgerTab({ partners, initial, onUnauthorized, message, typeLabel, mone
   typeLabel: (t: TxType | null) => string; money: (v: string) => JSX.Element;
 }) {
   const { t } = useTranslation();
-  const year = new Date().getFullYear();
+  const year = operationalToday().slice(0, 4);
   const [partnerId, setPartnerId] = useState(initial ?? partners[0]?.id ?? '');
   const [from, setFrom] = useState(`${year}-01-01`);
   const [to, setTo] = useState(`${year}-12-31`);

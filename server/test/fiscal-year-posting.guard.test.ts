@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { postJournalInTransaction, FiscalYearClosedError, JournalPostingConflictError } from '../src/modules/accounting/journal-posting';
 import { AccountingPeriodClosedError } from '../src/modules/monthly-close/accounting-period.guard';
+import { OPERATIONAL_TODAY_SQL } from '../src/operational-date';
 
 const COMPANY = 'c1', OTHER = 'c2', FY = 'fy1', JID = 'j1';
 
@@ -24,7 +25,7 @@ function fakeClient(w: World) {
         if (params[0] !== FY || params[1] !== COMPANY) return rows([]);
         return rows([{ start_date: '2025-01-01', end_date: '2025-12-31', status: w.fyStatus }]);
       }
-      if (sql.includes('CURRENT_DATE')) return rows([{ today: '2026-10-06' }]);
+      if (sql.includes(OPERATIONAL_TODAY_SQL)) return rows([{ today: '2026-10-06' }]);
       if (sql.includes('monthly_close_periods')) return rows(w.monthClosed ? [{}] : []);
       if (sql.includes('FROM journal_lines l')) return rows([{ count: '2', debit: '10.00', credit: '10.00', active: '2' }]);
       if (sql.startsWith("UPDATE journal_entries SET status='posted'")) { state.status = 'posted'; return rows([{ id: JID, posted_at: new Date() }]); }
