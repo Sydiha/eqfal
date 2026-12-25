@@ -1,6 +1,6 @@
 # Codex Trigger Verification Playbook
 
-This playbook is an active EQFAL operating rule for every Codex Cloud execution request, including bounded correction runs on an existing pull request.
+This playbook applies whenever Codex Cloud is used (optional per `AGENTS.md`) and is subordinate to it. It applies to every Codex Cloud execution request, including bounded correction runs on an existing pull request.
 
 ## Purpose
 
@@ -43,7 +43,7 @@ A missing or malformed trigger is a coordination failure, not a Codex execution 
 
 ## Correction Runs
 
-Every new Codex Cloud execution after the initial run still requires fresh explicit Owner Approval under the active governance rules.
+A correction inside an already authorized scope and risk boundary does not need fresh approval under `AGENTS.md`; sensitive scope or risk changes do.
 
 Once the Owner approves a correction:
 

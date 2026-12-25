@@ -1,16 +1,14 @@
-# EQFAL — Mandatory Post-Merge Replit Sync Gate
+# EQFAL — Post-Merge Replit Sync (Risk-Based)
 
 ## Status
 
 This is an active EQFAL operating rule approved by the Project Owner on 2026-09-16.
 
-It supplements `AGENTS.md` and `docs/WORKFLOW_GOVERNANCE.md` and must be followed whenever a merged change affects the repository state used by Replit.
+It is subordinate to `AGENTS.md` (EQFAL-GOVERNANCE-001). It applies when a merged change is runtime- or migration-relevant, or when the Owner asks for Replit validation; it is not a universal stage for every task. Sync is performed manually by the Owner in Replit Shell.
 
 ## Permanent Rule
 
-Any merged **change, addition, fix, migration, or other repository modification** must be synchronized from `GitHub/main` to Replit **before the current phase/task is declared closed and before work starts on the next Product task**.
-
-A phase/task is not operationally complete merely because its PR was merged or CI passed.
+When a merged change is runtime- or migration-relevant (or the Owner requests it), synchronize `GitHub/main` to Replit and verify before declaring that phase/task operationally closed. Documentation, governance, or test-only changes do not require it. A new task is not blocked by an unsynchronized Replit unless it depends on runtime validation.
 
 The required closeout chain is:
 
@@ -33,8 +31,8 @@ If a migration or runtime-relevant change requires an additional safe validation
 
 If Replit cannot be synchronized to the merged `GitHub/main` SHA, or runtime verification fails:
 
-- **do not close the phase/task**;
-- **do not move to the next Product task**;
+- **do not close the phase/task as runtime-verified**;
+- **do not rely on runtime validation for dependent tasks**;
 - diagnose the synchronization/runtime issue as a bounded tooling/validation problem;
 - do not change Product scope merely to force synchronization;
 - do not use Replit as the Source of Truth or as a substitute for GitHub history.
@@ -45,9 +43,9 @@ If Replit cannot be synchronized to the merged `GitHub/main` SHA, or runtime ver
 - Replit remains Runtime / Practical Validation only.
 - This rule does not authorize Production publishing.
 - This rule does not authorize Replit Agent coding.
-- This rule does not bypass Owner Approval, Codex, review, CI, UAT, or Merge Decision gates.
+- This rule does not bypass Owner approval for sensitive changes, CI, or the Owner's exclusive merge decision.
 - Synchronization should transport the already merged authoritative state only; it must not introduce independent Product changes.
 
 ## Operational Note
 
-The pre-merge Replit same-SHA validation defined in higher-priority governance remains valid where required. This document adds a **mandatory post-merge synchronization and runtime-verification closeout gate** so that Replit is always current before the project advances to the next task.
+Pre-merge Replit same-SHA validation (`AGENTS.md` §5) applies when relevant to risk and acceptance. This document describes the post-merge synchronization and runtime verification to use in those cases.
