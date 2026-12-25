@@ -6,6 +6,9 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { assertDisposableDatabaseUrl } = require('../../verify/disposable-db');
 
+// The round trips create and drop databases on the configured server, so it must be a disposable one.
+if (process.env.DATABASE_URL) assertDisposableDatabaseUrl(process.env.DATABASE_URL);
+
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const mkTmp = (p = 'eqfal-bk-') => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const PASS = 'synthetic-test-passphrase-0001';
@@ -21,7 +24,6 @@ function withDb(url, name) {
 }
 
 async function adminExec(adminUrl, sql) {
-  assertDisposableDatabaseUrl(adminUrl); // creates and drops databases on that server
   const { Client } = require('pg');
   const c = new Client({ connectionString: adminUrl });
   await c.connect();
