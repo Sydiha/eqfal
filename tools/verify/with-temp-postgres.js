@@ -132,11 +132,13 @@ async function main() {
     if (init.status !== 0) throw new Error(`initdb failed: ${init.stderr || init.error}`);
     fs.rmSync(pwFile);
 
+    // Proof of origin for disposable-db.js: fixed at server start, unique to this run.
+    const cluster = `eqfal-temp-${crypto.randomBytes(16).toString('hex')}`;
     const port = await freePort();
     const logFile = path.join(work, 'server.log');
     const log = fs.openSync(logFile, 'w');
     server = spawn(path.join(bin, 'postgres'), ['-D', dataDir, '-p', String(port), '-c', 'listen_addresses=127.0.0.1', '-c', `unix_socket_directories=${work}`,
-      '-c', 'fsync=off', '-c', 'max_connections=200', '-c', `timezone=${options.tz ?? 'UTC'}`], { ...identity, env: { ...env, ...clock }, cwd: work, stdio: ['ignore', log, log] });
+      '-c', `cluster_name=${cluster}`, '-c', 'fsync=off', '-c', 'max_connections=200', '-c', `timezone=${options.tz ?? 'UTC'}`], { ...identity, env: { ...env, ...clock }, cwd: work, stdio: ['ignore', log, log] });
     fs.closeSync(log);
 
     const urlFor = (db) => `postgresql://eqfal:${password}@127.0.0.1:${port}/${db}`;
@@ -156,6 +158,7 @@ async function main() {
     }
 
     const url = urlFor(DB_NAME);
+    env.EQFAL_TEMP_PG_CLUSTER = cluster;
     await assertDisposableConnection(url, env);
     Object.assign(env, {
       DATABASE_URL: url,

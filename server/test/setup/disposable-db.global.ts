@@ -5,7 +5,7 @@ const { assertDisposableConnection } = createRequire(__filename)('../../../tools
 
 /**
  * Runs once before any server suite. The PostgreSQL suites write and delete data, so the whole run is refused unless every configured
- * database is a disposable test database.
+ * database is proven to have been created for this run (see tools/verify/disposable-db.js). A test-like name is not enough.
  *
  * src/config loads the repository's .env, which may name a real database. dotenv never overrides a variable that is already present, so an
  * unset DATABASE_URL is pinned to '' here: only a URL given explicitly in the environment can be used, and that one is checked.

@@ -4,10 +4,12 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { assertDisposableDatabaseUrl } = require('../../verify/disposable-db');
 
 // The round trips create and drop databases on the configured server, so it must be a disposable one.
-if (process.env.DATABASE_URL) assertDisposableDatabaseUrl(process.env.DATABASE_URL);
+if (process.env.DATABASE_URL) {
+  const check = spawnSync(process.execPath, [path.join(__dirname, '../../verify/disposable-db.js')], { encoding: 'utf8' });
+  if (check.status !== 0) throw new Error(check.stderr.trim() || 'Refusing to run database tests: the database check did not complete');
+}
 
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const mkTmp = (p = 'eqfal-bk-') => fs.mkdtempSync(path.join(os.tmpdir(), p));
