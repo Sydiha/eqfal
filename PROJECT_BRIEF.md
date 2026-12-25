@@ -61,11 +61,10 @@ The Autonomous Operating Model (EQFAL Project as Product Owner/Lead PM; Orchestr
 
 Governed by `AGENTS.md`:
 
-- Every Product task starts with Read-only Design Check, then Plan.
-- Owner Approval is required before coding; Codex Cloud is only a bounded Coding Engine after the pre-coding gates pass.
-- Workflow: READ-ONLY → PLAN → OWNER APPROVAL → CODEX PREFLIGHT → CODEX EXECUTION → EQFAL REVIEW → TESTS / CI → GITHUB HANDOFF → REPLIT SAME-SHA VALIDATION → OWNER UAT → OWNER MERGE DECISION.
+- Risk-based model (EQFAL-GOVERNANCE-001): low-risk tasks execute directly and deliver a verified PR; sensitive tasks (accounting, VAT/Zakat/tax, settlement/reconciliation, schema/migrations, authorization/tenant/security, infrastructure/production/costs) need a concise plan and explicit Owner approval before implementation.
+- Claude Code owns implementation, tests, validation, and self-review; Codex is an optional independent reviewer; independent review, Replit validation, and Owner UAT apply by risk, not to every task.
 - Only the Owner makes the final merge decision; no automatic merge, and CI passing alone is not merge approval.
-- The Execution Contract includes baseline SHA, goal, scope, out-of-scope, affected boundaries, schema/migrations if applicable, acceptance criteria, tests, required Owner Approvals, and Definition of Done.
+- A sensitive-task plan includes baseline SHA, goal, scope, out-of-scope, boundaries, tests, risks, and acceptance criteria.
 
 ## Owner Approval Required (formerly 'Human Gates')
 

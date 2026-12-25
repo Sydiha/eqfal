@@ -94,7 +94,7 @@ Source of truth: AGENTS.md
 - Owner-only merge decision authority
 
 ### Workflow (Summary)
-READ-ONLY → PLAN → OWNER APPROVAL → CODEX PREFLIGHT → CODEX EXECUTION → EQFAL REVIEW → TESTS/CI → GITHUB HANDOFF → REPLIT SAME-SHA VALIDATION → OWNER UAT → OWNER MERGE DECISION
+Risk-based model per `AGENTS.md`: low-risk tasks execute directly and deliver a verified PR; sensitive tasks need a concise plan and explicit Owner approval before implementation; independent review, Replit same-SHA validation, and Owner UAT apply by risk; Owner alone merges and deploys.
 
 See AGENTS.md for full governance and role definitions.
 

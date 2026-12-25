@@ -79,7 +79,7 @@ Governance is defined by `AGENTS.md`. The previous two-track (Product / Agent In
 1. Resume Product roadmap from current dependencies/current `main`.
 2. Phase 2, Phase 5, Phase 7, Phase 8, Phase 9, Phase 10, Phase 11, and Phase 12 are complete for their currently approved scopes and must not be recreated as Product gaps unless a new Read-only Design Check identifies a real deficiency.
 3. Phase 14 is IN PROGRESS / PARTIALLY VALIDATED and Phase 15 is PARTIALLY MERGED / IN PROGRESS; see `docs/EXECUTION_ROADMAP.md`.
-4. Every Product task follows the `AGENTS.md` workflow: READ-ONLY → PLAN → OWNER APPROVAL → CODEX PREFLIGHT → CODEX EXECUTION → EQFAL REVIEW → TESTS / CI → GITHUB HANDOFF → REPLIT SAME-SHA VALIDATION → OWNER UAT → OWNER MERGE DECISION.
+4. Every task follows the `AGENTS.md` operating model. Risk-based model per `AGENTS.md`: low-risk tasks execute directly and deliver a verified PR; sensitive tasks need a concise plan and explicit Owner approval before implementation; independent review, Replit same-SHA validation, and Owner UAT apply by risk; Owner alone merges and deploys.
 
 ## Parallel repository hygiene / review backlog
 
@@ -117,9 +117,8 @@ Remain deferred unless justified and Owner Approval is given:
 
 - GitHub/main is the sole merged source of truth.
 - One bounded programming task at a time.
-- Every Product task begins with Read-only Design Check.
-- Owner Approval is required before coding; internal/automatic design approval is not permitted (see `AGENTS.md`).
-- The coding engine (Codex Cloud) cannot self-review or self-merge; only the Owner makes the merge decision. No automatic merge.
+- Classify each task by impact (`AGENTS.md` §3-4); sensitive tasks need explicit Owner approval before implementation.
+- The coding engine cannot self-merge; only the Owner makes the merge decision. No automatic merge.
 - Required exact-SHA CI must pass, but CI alone never authorizes a merge (see `AGENTS.md` §13).
 - Production, new paid cost, destructive real-data actions, material accounting/tax policy changes, secrets/credentials, specified sensitive real-user access changes, material unresolved ambiguity, and exceptional Git recovery require explicit Owner Approval.
 - Replit is runtime/practical validation only and may not write to GitHub.

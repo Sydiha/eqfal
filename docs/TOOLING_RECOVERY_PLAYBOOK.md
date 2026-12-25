@@ -19,9 +19,7 @@ If a material conflict exists: **STOP and report it to the Project Owner. Do not
 
 EQFAL is the sole workflow coordinator and recovery coordinator.
 
-No autonomous or multi-agent workflow is used. There is no Orchestrator Agent, Builder Agent, Reviewer Agent, autonomous continuation, unattended execution, automatic task selection, or automatic merge.
-
-Codex Cloud may be used only as the bounded Coding Engine under the approved workflow gates.
+No autonomous task selection, unattended multi-agent workflow, or automatic merge is used. Claude Code (default) or Codex Cloud (when assigned) works within the risk-based model of `AGENTS.md`; this playbook adds no approval stages.
 
 ## 3. Core Recovery Principle
 
@@ -43,7 +41,7 @@ Examples:
 - tenant isolation or permission enforcement is wrong;
 - application behavior fails acceptance criteria.
 
-A Product/code failure may require a bounded Codex correction. EQFAL may diagnose the failure and prepare a bounded correction plan without new approval. **Before any new Codex Cloud execution, including a correction inside the same approved scope, new explicit Owner Approval is required.** There is no implicit approval and no automatic Codex correction loop.
+A Product/code failure is diagnosed and corrected by the executing engine. A correction inside the already authorized scope and risk boundary needs no new approval; renewed Owner approval is needed only if scope grows or a sensitive boundary (`AGENTS.md` §4) is crossed. No blind retry loops.
 
 ### TOOLING / HANDOFF FAILURE
 
@@ -63,7 +61,7 @@ A tooling/handoff failure is **not** authorization to rerun Coding automatically
 
 ## 5. Repository Access / Execution Preflight Failure
 
-Before Coding, Codex preflight must prove:
+Before Coding, a basic preflight must confirm:
 - repository `Sydiha/eqfal`;
 - correct base/branch;
 - correct approved baseline HEAD SHA;
@@ -96,7 +94,7 @@ Never reimplement correct code merely because delivery failed.
 - EQFAL performs diagnosis before any rerun.
 - No unnecessary Codex exploration.
 - No same-prompt rerun without a diagnosed reason.
-- Every new Codex Cloud execution after the initial run requires new explicit Owner Approval before execution, including bounded corrections inside the same scope.
+- Bounded corrections inside the authorized scope need no new approval; diagnose before any rerun.
 - No Coding rerun for push/PR/handoff-only failure.
 - No unrelated refactor or cleanup during recovery.
 - No automatic Credit purchase or paid-capacity upgrade.
@@ -135,7 +133,7 @@ Do not represent session-local state as durable GitHub evidence.
 1. STOP before Coding.
 2. Read current GitHub state and the Owner-approved baseline.
 3. Determine whether the approved plan is still valid.
-4. If the plan must materially change, return to `PLAN → OWNER APPROVAL`.
+4. If the task must materially change in scope or risk, escalate to the Owner (sensitive tasks need renewed approval).
 
 Never silently continue from a stale or arbitrary baseline.
 
@@ -144,15 +142,15 @@ Never silently continue from a stale or arbitrary baseline.
 2. Determine whether any result is durable on GitHub.
 3. Diagnose whether Product code is defective or the session/tool failed.
 4. Do not blindly resend the same prompt.
-5. If a new Codex run is required, prepare it as a bounded task, then STOP at `OWNER APPROVAL`; explicit Owner Approval is required before the new Codex execution even when it remains inside the same scope.
+5. If a new run is required, prepare it as a bounded task and proceed inside the authorized scope; escalate only if scope or risk changes.
 
 ### PUSH_FAILURE / PR_CREATION_FAILURE / PR_UPDATE_FAILURE
 1. Treat as GitHub handoff failure, not code failure.
 2. Do not rerun Coding.
 3. Reuse any valid commit/branch already durable on GitHub.
 4. Diagnose the exact delivery failure.
-5. Use the lowest-cost compliant handoff path. Manual GitHub handoff does not require new Owner Approval when it only transports the same already-approved implementation without changing code or scope (branch creation, pushing the approved result, PR creation/update, or non-implementation PR metadata).
-6. If handoff requires code/implementation changes, a new Codex run, scope change, dependency addition, or behavior change, return to `OWNER APPROVAL` before Coding.
+5. Use the lowest-cost compliant handoff path. Manual GitHub handoff does not require new Owner Approval when it only transports the same already-authorized implementation without changing code or scope (branch creation, pushing the approved result, PR creation/update, or non-implementation PR metadata).
+6. If handoff requires scope change, dependency addition, or behavior change into a sensitive area, obtain Owner approval first.
 7. If no compliant path remains or other Owner action is needed, STOP and report.
 
 ### CI_INFRA_FAILURE
@@ -166,7 +164,7 @@ Never silently continue from a stale or arbitrary baseline.
 1. Diagnose the failure against the approved plan.
 2. Determine whether a bounded correction can be prepared inside the approved plan.
 3. Prepare a precise correction task rather than a broad rerun.
-4. Return to `OWNER APPROVAL` before any new Codex Cloud execution, even when the correction remains inside the same scope.
+4. Proceed with the correction inside the authorized scope without new approval.
 5. If scope/plan must change or multiple/high-Credit rounds are expected, state that explicitly to the Owner before approval.
 
 ### CODEX_CREDIT_LIMIT / PAID_CAPACITY_REQUIRED
@@ -205,12 +203,12 @@ Do not:
 
 ## 11. Return to Workflow
 
-After recovery, return to the exact gate where the failure occurred. Do not skip later gates.
+After recovery, resume at the step where the failure occurred.
 
-Before Owner UAT, SHA integrity must be proven:
+Whenever Replit runtime validation is performed, SHA integrity must be proven:
 
 `GitHub PR HEAD SHA == Replit validated SHA`
 
 When an identifiable Codex result/commit exists, maintain traceability through the same delivery chain.
 
-Only the Owner performs final UAT and makes the final Merge Decision.
+Only the Owner makes the merge decision (and performs UAT when required).
