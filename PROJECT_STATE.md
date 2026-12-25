@@ -41,7 +41,7 @@ Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical repor
 | 104–137 | Drafts, Zakat, bank/cash, employee cost, payroll, authorization, advances, bonuses | Unknown (files present) |
 | 138 | Employee advance installments (ADVANCE-PLAN-01 PR-A) | Current application status unverified; last historical report says not applied. |
 | 139–143 | Banking/partners/related parties (139–140), corrections (141), group reporting (142), eliminations/restatements (143) | Applied only on disposable local/CI databases; NOT applied on any shared environment. |
-Other environments (Production/Staging): Unknown for all. Server start applies pending migrations, so applying anywhere needs Owner approval. Known: 059/060 failed on an empty DB (historical report).
+Other environments (Production/Staging): Unknown for all. Server start applies pending migrations, so applying anywhere needs Owner approval. The historical 059/060 failure on an empty DB no longer occurs: all 146 files apply to an empty PostgreSQL 16 and re-run as a no-op (2026-12-25, `tools/verify/with-temp-postgres.js`).
 
 ## Release Blockers (pending verification)
 - PostgreSQL integration verification (Replit Shell, dev DB only; commands in project files `audits/wave02-final-acceptance-2026-12-06/`).
