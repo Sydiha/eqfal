@@ -55,7 +55,8 @@ describeDatabase('recurring invoices (PostgreSQL)', () => {
     lines: [{ description: 'Office lease', quantity: '1', unit_price: '2000.00', vat_rate: '15', vat_treatment: 'standard', vat_recoverability: 'fully_recoverable' }], ...over,
   });
   const make = async (body: Record<string, unknown> = salesBody()) => { const r = await clients.manager!.req('POST', '/recurring-invoices', body); expect(r.status).toBe(201); return r.json.template; };
-  const invoicesOf = async (templateId: string) => (await pool.query('SELECT * FROM invoices WHERE recurring_template_id=$1 ORDER BY recurrence_occurrence_date', [templateId])).rows;
+  // Accounting dates are read as text: node-pg turns DATE into local midnight, so toISOString() would shift the day when TZ is east of UTC.
+  const invoicesOf = async (templateId: string) => (await pool.query('SELECT *, recurrence_occurrence_date::text, issue_date::text, tax_point_date::text, due_date::text FROM invoices WHERE recurring_template_id=$1 ORDER BY invoices.recurrence_occurrence_date', [templateId])).rows;
 
   beforeAll(async () => {
     const { default: sharedPool } = await import('../src/db/pool');
@@ -150,10 +151,10 @@ describeDatabase('recurring invoices (PostgreSQL)', () => {
     expect(result.generated).toHaveLength(1);
     const [inv] = await invoicesOf(t.id);
     expect(inv).toMatchObject({ status: 'draft', origin: 'recurring', direction: 'sales', internal_number: null, approved_at: null, fiscal_year_id: null, created_by_user_id: ids.manager });
-    expect(inv.recurrence_occurrence_date.toISOString().slice(0, 10)).toBe('2031-04-30');
-    expect(inv.issue_date.toISOString().slice(0, 10)).toBe('2031-04-30');
-    expect(inv.tax_point_date.toISOString().slice(0, 10)).toBe('2031-04-30');
-    expect(inv.due_date.toISOString().slice(0, 10)).toBe('2031-05-14');
+    expect(inv.recurrence_occurrence_date).toBe('2031-04-30');
+    expect(inv.issue_date).toBe('2031-04-30');
+    expect(inv.tax_point_date).toBe('2031-04-30');
+    expect(inv.due_date).toBe('2031-05-14');
     expect([inv.subtotal_amount, inv.vat_amount, inv.total_amount]).toEqual(['1000.00', '150.00', '1150.00']);
     expect(await count('SELECT COUNT(*)::text n FROM obligations WHERE invoice_id=$1', [inv.id])).toBe(0);
     expect(await count('SELECT COUNT(*)::text n FROM invoice_vat_reviews WHERE invoice_id=$1', [inv.id])).toBe(0);
@@ -179,11 +180,11 @@ describeDatabase('recurring invoices (PostgreSQL)', () => {
   it('month-end: a 31st template yields 28 Feb, then 31 Mar, 30 Apr, and a leap February uses the 29th', async () => {
     const t = await make(salesBody({ start_date: '2031-01-31' }));
     await svc.generateForTemplate(t.id, '2031-05-31');
-    const dates = (await invoicesOf(t.id)).map((i) => i.recurrence_occurrence_date.toISOString().slice(0, 10));
+    const dates = (await invoicesOf(t.id)).map((i) => i.recurrence_occurrence_date);
     expect(dates).toEqual(['2031-01-31', '2031-02-28', '2031-03-31', '2031-04-30', '2031-05-31']);
     const leap = await make(salesBody({ start_date: '2031-12-31' }));
     await svc.generateForTemplate(leap.id, '2032-03-31');
-    expect((await invoicesOf(leap.id)).map((i) => i.recurrence_occurrence_date.toISOString().slice(0, 10))).toEqual(['2031-12-31', '2032-01-31', '2032-02-29', '2032-03-31']);
+    expect((await invoicesOf(leap.id)).map((i) => i.recurrence_occurrence_date)).toEqual(['2031-12-31', '2032-01-31', '2032-02-29', '2032-03-31']);
   });
 
   it('never generates ahead of the as-of date, and an annual template steps one year', async () => {
@@ -208,7 +209,7 @@ describeDatabase('recurring invoices (PostgreSQL)', () => {
     expect(total).toBe(3); // 15 Jan, 15 Feb, 15 Mar, across all runners together
     const rows = await invoicesOf(t.id);
     expect(rows).toHaveLength(3);
-    expect(new Set(rows.map((r) => r.recurrence_occurrence_date.toISOString())).size).toBe(3);
+    expect(new Set(rows.map((r) => r.recurrence_occurrence_date)).size).toBe(3);
     // The whole-system entry point is also safe to race against itself.
     const t2 = await make(salesBody({ start_date: '2035-06-01' }));
     await Promise.all([svc.runAllDue('2035-06-01'), svc.runAllDue('2035-06-01'), svc.runDueForCompany(ids.coA!, '2035-06-01')]);

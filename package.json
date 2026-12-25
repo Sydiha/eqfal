@@ -6,13 +6,14 @@
   "scripts": {
     "dev": "node tools/dev/dev.js",
     "typecheck": "npm run orchestrator:typecheck && npm run typecheck -w server && npm run typecheck -w client",
-    "test": "npm run orchestrator:test && npm run backup:test && npm run test -w server && npm run test -w client",
+    "test": "npm run orchestrator:test && npm run backup:test && npm run verify:test && npm run test -w server && npm run test -w client",
     "build": "npm run orchestrator:build && npm run build -w server && npm run build -w client",
     "orchestrator:typecheck": "tsc --noEmit -p tools/orchestrator/tsconfig.json",
     "orchestrator:test": "npm run orchestrator:build && node --test tools/orchestrator/test/*.test.js",
     "orchestrator:build": "tsc -p tools/orchestrator/tsconfig.json",
     "authorization-policy:impact": "tsx tools/authorization/impact-projection.ts",
     "start": "npm run start -w server",
-    "backup:test": "node --test tools/backup/test/*.test.js"
+    "backup:test": "node --test tools/backup/test/*.test.js",
+    "verify:test": "node --test tools/verify/test/*.test.js"
   }
 }

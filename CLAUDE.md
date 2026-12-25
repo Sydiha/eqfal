@@ -17,7 +17,8 @@ Claude Code يملك قرارات التنفيذ والبرمجة والاختب
 ## أوامر
 - `npm run typecheck` · `npm run test` · `npm run build` (workspaces: `server`, `client`).
 - لا يوجد `node_modules` عند بدء الجلسة: شغّل `npm ci` فقط عند الحاجة.
-- اختبارات PostgreSQL تحتاج `DATABASE_URL`؛ استخدم قاعدة مؤقتة معزولة إن توفّر PostgreSQL محلي، وإلا اذكرها "غير مُتحقق منها" ولا تدّعِ نجاحها.
+- اختبارات PostgreSQL والترحيلات: `node tools/verify/with-temp-postgres.js -- <أمر>` (قاعدة مؤقتة معزولة تُحذف تلقائياً). لا تضبط `DATABASE_URL` يدوياً. إن لم يتوفّر PostgreSQL فاذكرها "غير مُتحقق منها" ولا تدّعِ نجاحها.
+- التواريخ والتحقق البصري: الخطوتان 7 و8 في `eqfal-verify`.
 
 ## ضوابط (`.claude/settings.json`)
 تمنع: قراءة/كتابة `.env*` الحقيقية، `git push --force`، الدفع إلى `main`، `gh pr merge`، `rm -rf`. لا تُضعَّف.
