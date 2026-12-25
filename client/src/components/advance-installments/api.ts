@@ -1,3 +1,4 @@
+import { operationalToday } from '../../operational-date';
 // ADVANCE-PLAN-01 / PR-D: shared client helpers for the deduction policy, installment plan
 // and payroll proposal APIs added in PR-B and PR-C. UI integration only: every write goes to
 // an existing endpoint and the server stays the authority for validation and permissions.
@@ -56,7 +57,7 @@ export const validPct = (v: string) => PCT.test(v.trim()) && Number(v) > 0;
 export const validMonth = (v: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
 export const validUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v.trim());
 export const toMonthDate = (month: string) => `${month}-01`;
-export const currentMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+export const currentMonth = () => operationalToday().slice(0, 7);
 export const addMonths = (month: string, n: number) => {
   const [y, m] = month.split('-').map(Number) as [number, number];
   const d = new Date(Date.UTC(y, m - 1 + n, 1));

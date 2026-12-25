@@ -4,6 +4,7 @@ import {formatDisplayDate} from '../date-format';
 import {StatusBadge,WorkspaceState} from './SharedUI';
 import {localizedAccountName} from './accounting-contracts';
 import './FixedAssets.css';
+import { operationalToday } from '../operational-date';
 
 type Category={id:string;name_ar:string;name_en:string;depreciable:boolean};
 type Account={id:string;code:string;name:string;name_ar?:string|null;name_en?:string|null;account_type:string;is_active:boolean};
@@ -30,7 +31,7 @@ export function AssetPolicyOperations({canView,canManagePolicy,canCreateEstimate
  const currentPolicy=policies.find(p=>p.status==='approved')??null;
  const activeAccounts=(type:string)=>accounts.filter(a=>a.is_active&&a.account_type===type);
  const accountLabel=(a:Account)=>`${a.code} — ${localizedAccountName(a,i18n.language)}`;
- const nextMonthStart=()=>{const d=new Date();d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+1);return d.toISOString().slice(0,10)};
+ const nextMonthStart=()=>{const d=new Date(`${operationalToday().slice(0,7)}-01T00:00:00Z`);d.setUTCMonth(d.getUTCMonth()+1);return d.toISOString().slice(0,10)};
  const reloadPolicies=async()=>{if(!categoryId)return;setPolicies((await(await request(`/api/asset-categories/${categoryId}/policies`)).json()).policies)};
  const reloadChanges=async()=>{if(!assetId)return;setChanges((await(await request(`/api/assets/${assetId}/estimate-changes`)).json()).changes);const a=(await(await request(`/api/assets/${assetId}`)).json()) as Asset;setAssets(list=>list.map(x=>x.id===a.id?{...x,...a}:x))};
  const policyPayload=(d:FormData)=>{const depreciable=selectedCategory?.depreciable!==false;return{effective_from:String(d.get('effectiveFrom')),depreciation_method:depreciable?'straight_line':null,useful_life_mode:depreciable?String(d.get('lifeMode')):'not_applicable',useful_life_months:depreciable&&d.get('lifeMode')==='fixed'?Number(d.get('life')):null,residual_value_policy:depreciable?String(d.get('residualPolicy')):'not_applicable',depreciation_start_basis:depreciable?String(d.get('startBasis')):'not_applicable',asset_account_id:d.get('assetAccount')||null,accumulated_depreciation_account_id:depreciable?(d.get('accumulatedAccount')||null):null,depreciation_expense_account_id:depreciable?(d.get('expenseAccount')||null):null}};

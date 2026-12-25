@@ -42,7 +42,7 @@ describe('Phase 4 periodic adjustments accounting contract',()=>{
  });
  it('blocks future periodic-adjustment schedule posting before journal creation',()=>{
   const futureGuard="if(s.recognition_date>today)throw new Conflict('Periodic adjustment recognition date is in the future')";
-  expect(router).toContain('SELECT CURRENT_DATE::text AS today');
+  expect(router).toContain('SELECT ${OPERATIONAL_TODAY_SQL}::text AS today');
   expect(router).toContain(futureGuard);
   expect(router.indexOf(futureGuard)).toBeLessThan(router.indexOf('INSERT INTO journal_entries'));
   expect(router).toContain("if(s.status!=='pending'||s.journal_entry_id)throw new Conflict('Schedule line is already posted')");

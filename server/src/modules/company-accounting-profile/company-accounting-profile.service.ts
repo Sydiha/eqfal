@@ -4,6 +4,7 @@ import { CompanyAccountingProfileRepository } from './company-accounting-profile
 import { CORRECTABLE_KEYS, CompanyAccountingProfile, CreateProfileInput, FROZEN_KEYS, ProfileConflictError, ProfileForbiddenError, ProfileNotFoundError, ProfileValidationError, ProfileValues, UpdateProfileInput } from './company-accounting-profile.types';
 import { findCorrectionBlocker } from './profile-correction-guards';
 import { lockCompanyProfile, lockCorrectionWindow, lockSourceAuthority } from './profile-locks';
+import { operationalDate } from '../../operational-date';
 
 const snapshot=(p:CompanyAccountingProfile):Record<string,unknown>=>({...p});
 const yesterday=(date:string):string=>{const value=new Date(`${date}T00:00:00Z`);value.setUTCDate(value.getUTCDate()-1);return value.toISOString().slice(0,10);};
@@ -30,7 +31,7 @@ export class CompanyAccountingProfileService {
   private values(p:CompanyAccountingProfile):ProfileValues{const {accounting_framework,accounting_framework_notes,functional_currency,reporting_currency,first_live_accounting_date,vat_status,vat_registration_number,vat_registered_from,vat_deregistered_from,vat_filing_frequency,tax_treatment,ownership_context,tax_effective_from,tax_notes,wht_profile,has_non_resident_dealings,effective_from,effective_to,change_reason}=p;return{accounting_framework,accounting_framework_notes,functional_currency,reporting_currency,first_live_accounting_date,vat_status,vat_registration_number,vat_registered_from,vat_deregistered_from,vat_filing_frequency,tax_treatment,ownership_context,tax_effective_from,tax_notes,wht_profile,has_non_resident_dealings,effective_from,effective_to,change_reason};}
   private async auditEvent(client:PoolClient,company:string,actor:string,action:string,profile:CompanyAccountingProfile,before:CompanyAccountingProfile|null,reason?:string|null){await this.audit.logEvent({company_id:company,actor_user_id:actor,action,entity_type:'company_accounting_profile',entity_id:profile.id,before_data:before?snapshot(before):null,after_data:snapshot(profile),reason:reason??profile.change_reason},client);}
 
-  current(company:string,date=new Date().toISOString().slice(0,10)){return this.repo.current(company,date);}
+  current(company:string,date=operationalDate()){return this.repo.current(company,date);}
   history(company:string){return this.repo.history(company);}
   async get(company:string,id:string){const value=await this.repo.byId(company,id);if(!value)throw new ProfileNotFoundError();return value;}
 

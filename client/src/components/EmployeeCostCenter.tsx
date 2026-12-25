@@ -10,6 +10,7 @@ import { EmployeeSalaryAdvances } from './EmployeeSalaryAdvances';
 import { EmployeeBonusBalances } from './EmployeeBonusBalances';
 import { EccDialog } from './EccDialog';
 import './EmployeeCostCenter.css';
+import { operationalToday } from '../operational-date';
 
 type Employee={id:string;employee_number:string;display_name:string;employment_start:string|null;employment_end:string|null;is_active:boolean;version:number};
 type Allocation={id:string;fiscal_year_id:string;allocation_month:string;amount:string};
@@ -25,9 +26,9 @@ const nature=(category:string):Cost['nature']=>category==='employee_deduction'?'
 class ApiError extends Error{constructor(public code:string|null){super(code??'request failed')}}
 async function api<T>(url:string,options:RequestInit,onUnauthorized:()=>void):Promise<T>{const r=await fetch(url,{credentials:'same-origin',...options});if(r.status===401)onUnauthorized();const body=await r.json().catch(()=>null);if(!r.ok)throw new ApiError(typeof body?.code==='string'?body.code:null);return body as T;}
 const send=(method:string,body:unknown):RequestInit=>({method,headers:{'content-type':'application/json'},body:JSON.stringify(body)});
-const currentMonth=()=>`${new Date().toISOString().slice(0,7)}-01`;
+const currentMonth=()=>`${operationalToday().slice(0,7)}-01`;
 const blankAllocation=(fy:string):AllocationForm=>({fiscal_year_id:fy,allocation_month:currentMonth(),amount:''});
-const blankForm=(employeeId='',fy=''):CostForm=>({employee_id:employeeId,category:'salary',nature:'earning',currency_code:'SAR',total_amount:'',service_period_start:currentMonth(),service_period_end:new Date().toISOString().slice(0,10),description:'',allocations:[blankAllocation(fy)]});
+const blankForm=(employeeId='',fy=''):CostForm=>({employee_id:employeeId,category:'salary',nature:'earning',currency_code:'SAR',total_amount:'',service_period_start:currentMonth(),service_period_end:operationalToday(),description:'',allocations:[blankAllocation(fy)]});
 const addMoney=(values:string[])=>{try{const total=values.reduce((s,v)=>{if(!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(v))throw new Error();const [w,f='']=v.split('.');return s+BigInt(w!)*100n+BigInt(f.padEnd(2,'0'));},0n);return `${total/100n}.${String(total%100n).padStart(2,'0')}`;}catch{return '0.00';}};
 
 export function EmployeeCostCenter({capabilities,onUnauthorized,currentUserId}:Props){

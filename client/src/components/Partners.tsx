@@ -8,10 +8,11 @@ import { PageHeader, StatusBadge, WorkspaceState } from './SharedUI';
 import { PartnerTransactions } from './PartnerTransactions';
 import './Partners.css';
 import { IndependentScopeNote } from './IndependentScopeNote';
+import { operationalToday } from '../operational-date';
 type Partner={id:string;name:string;is_active:boolean;version:number;current_ownership_percentage:string|null;current_effective_from:string|null;has_unconfirmed_ownership:boolean};
 type Ownership={id:string;ownership_percentage:string|null;effective_from:string|null;effective_to:string|null;verification_status:'unconfirmed'|'confirmed';source_document_id:string|null;note:string|null;version:number};
 type Props={canView:boolean;canCreatePartner:boolean;canEditPartner:boolean;canDisablePartner:boolean;canDeletePartner?:boolean;canCreateOwnership:boolean;canEditOwnership:boolean;canConfirmOwnership:boolean;onUnauthorized:()=>void;companyName?:string;capabilities?:string[]};
-const todayIso=()=>new Date().toISOString().slice(0,10);
+const todayIso=()=>operationalToday();
 // Display-only: mirrors the server's "in effect today" window for confirmed periods; never used for accounting.
 const periodState=(o:Ownership,today:string):'current'|'ended'|'upcoming'|null=>o.verification_status!=='confirmed'||!o.effective_from?null:o.effective_from>today?'upcoming':o.effective_to&&o.effective_to<today?'ended':'current';
 async function api(url:string,options:RequestInit,onUnauthorized:()=>void){const r=await fetch(url,{credentials:'same-origin',...options});if(r.status===401)onUnauthorized();if(!r.ok)throw await parseApiError(r);return r.json();}

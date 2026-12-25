@@ -7,6 +7,7 @@ import { FiscalYearClosedError } from './fiscal-year-posting.guard';
 import { JournalPostingConflictError, JournalPostingValidationError } from './journal-posting-errors';
 import { postJournalInTransaction } from './journal-posting';
 import { AUTHORITY_ERROR_CODES, AuthorityRange, LedgerSourceAuthorityError, LedgerSourceAuthorityNotFoundError } from './ledger-source-authority';
+import { OPERATIONAL_TODAY_SQL } from '../../operational-date';
 
 /**
  * C1B-3b: cut-over trial balance validation, preview and ATOMIC activation.
@@ -240,7 +241,7 @@ export class LedgerCutoverService {
       }
       if (range.status !== 'draft') throw new CutoverValidationError('AUTHORITY_NOT_DRAFT');
       const when = (await client.query<{ today: string; month_end: boolean }>(
-        `SELECT CURRENT_DATE::text today, ($1::date + 1) = date_trunc('month', $1::date + 1)::date AS month_end`, [range.to_date])).rows[0]!;
+        `SELECT ${OPERATIONAL_TODAY_SQL}::text today, ($1::date + 1) = date_trunc('month', $1::date + 1)::date AS month_end`, [range.to_date])).rows[0]!;
       if (!when.month_end) throw new CutoverValidationError('CUTOVER_DATE_NOT_MONTH_END');
       if (range.to_date > when.today) throw new CutoverValidationError('CUTOVER_DATE_IN_FUTURE');
 

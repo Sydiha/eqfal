@@ -1,4 +1,6 @@
 import { PoolClient } from 'pg';
+// The guard decides on calendar days, so DATE values must arrive as days even when a caller brings its own pool.
+import '../../db/calendar-dates';
 
 export class AccountingPeriodClosedError extends Error {
   readonly code: string = 'ACCOUNTING_PERIOD_CLOSED';

@@ -5,6 +5,7 @@ import './PersonalPayments.css';
 import { formatMoney, normalizeMoneyInput } from '../money-format';
 import { DateInput } from './DateInput';
 import { readQueryParameter, writeQueryParameters } from '../navigation/queryState';
+import { operationalToday } from '../operational-date';
 
 // Personal expense payments made on behalf of the company: draft -> submit -> approve/reject -> reimbursement.
 // Presentation only: payer mapping, balanced journals, closed periods, duplicate prevention and permissions are all enforced by the server.
@@ -143,7 +144,7 @@ export function PersonalPayments({ capabilities, onUnauthorized }: PersonalPayme
     try {
       const [list, pay, py] = await Promise.all([
         api<{ payments: Payment[] }>('/api/personal-payments', {}, onUnauthorized),
-        api<Payables>(`/api/personal-payments/payables?as_of=${new Date().toISOString().slice(0, 10)}`, {}, onUnauthorized),
+        api<Payables>(`/api/personal-payments/payables?as_of=${operationalToday()}`, {}, onUnauthorized),
         api<{ payers: Payer[] } & PayerExtras>('/api/personal-payments/payers', {}, onUnauthorized),
       ]);
       setPayments(list.payments); setPayables(pay); setPayers(py);

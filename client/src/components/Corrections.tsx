@@ -7,6 +7,7 @@ import './PartnerTransactions.css';
 import './RelatedParties.css';
 import './Corrections.css';
 import { ComparativeTab, RestatementsTab } from './CorrectionRestatements';
+import { operationalToday } from '../operational-date';
 
 type Case = { id: string; title: string; description: string; affected_fiscal_year_id: string; origin_kind: 'journal' | 'omitted'; origin_journal_id: string | null; omitted_reference: string | null; tax_scope: string;
   classification: string | null; materiality: string | null; assessment_basis: string | null; treatment: string | null; planned_posting_date: string | null; status: string; version: number; created_at: string };
@@ -24,7 +25,7 @@ type Addendum = { id: string; addendum_no: number; content_hash: string; issued_
 const CLASSES = ['estimate_change', 'prior_period_error', 'current_period_error', 'reclassification'];
 const TREATMENTS = ['current_period_adjustment', 'restatement_deferred'];
 const TAX = ['none', 'vat', 'income_tax', 'zakat', 'withholding'];
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => operationalToday();
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
 class ApiError extends Error { constructor(public status: number, public code: string | null) { super(code ?? String(status)); } }

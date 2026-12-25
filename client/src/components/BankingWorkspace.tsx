@@ -12,6 +12,7 @@ import './banking-workspace.css';
 import './BankingApproved.css';
 import { readQueryParameter, writeQueryParameters } from '../navigation/queryState';
 import { canOpenDestination, destinationsFor, type DeepDestination } from '../navigation/pageDestinations';
+import { OPERATIONAL_TIME_ZONE } from '../operational-date';
 
 type Props = {
   capabilities?: readonly string[];
@@ -120,7 +121,7 @@ export function BankingWorkspace(props: Props) {
     writeQueryParameters({ section: value });
   };
 
-  const today = new Date().toLocaleDateString(s.locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const today = new Date().toLocaleDateString(s.locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: OPERATIONAL_TIME_ZONE });
 
   return <Stack gap="md" className="banking-workspace banking-approved">
     <Tabs value={section} onChange={changeSection} variant="unstyled" className="banking-workspace__tabs banking-approved__tabs">

@@ -61,7 +61,7 @@ export class RecordDeletionService {
       const journal = await this.lock(client, 'journal_entries', id, companyId);
       if (journal.status !== 'draft') throw new DeleteBlockedError('posted');
       if (journal.source_type !== null || journal.entry_type !== 'standard') throw new DeleteBlockedError('system_generated');
-      await assertAccountingDateWritable(companyId, String(journal.accounting_date instanceof Date ? journal.accounting_date.toISOString().slice(0, 10) : journal.accounting_date), client);
+      await assertAccountingDateWritable(companyId, String(journal.accounting_date), client);
       await this.assertUnreferenced(client, 'journal_entries', id, companyId, ['journal_lines']);
       const lines = (await client.query<Row>('SELECT account_id, debit::text, credit::text, memo, sequence FROM journal_lines WHERE journal_entry_id = $1 AND company_id = $2 ORDER BY sequence', [id, companyId])).rows;
       await client.query('DELETE FROM journal_entries WHERE id = $1 AND company_id = $2', [id, companyId]);

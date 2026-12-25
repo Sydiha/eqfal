@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { OPERATIONAL_TODAY_SQL } from '../../operational-date';
 
 export async function bonusRecognitionIsExact(
   client: PoolClient, company: string, journal: string, entitlement: string,
@@ -12,7 +13,7 @@ export async function bonusRecognitionIsExact(
       JOIN accounts expense ON expense.id=r.expense_account_id AND expense.company_id=r.company_id
       JOIN accounts liability ON liability.id=r.liability_account_id AND liability.company_id=r.company_id
       WHERE r.company_id=$1 AND j.id=$2 AND e.id=$3 AND e.approved_at IS NOT NULL AND e.amount>0
-        AND j.accounting_date=r.accounting_date AND r.accounting_date<=CURRENT_DATE
+        AND j.accounting_date=r.accounting_date AND r.accounting_date<=${OPERATIONAL_TODAY_SQL}
         AND expense.account_type='expense' AND liability.account_type='liability'
         AND (SELECT count(*) FROM journal_lines l WHERE l.company_id=$1 AND l.journal_entry_id=$2)=2
         AND EXISTS (SELECT 1 FROM journal_lines l WHERE l.company_id=$1 AND l.journal_entry_id=$2
@@ -34,7 +35,7 @@ export async function bonusAdjustmentIsExact(
       JOIN journal_entries j ON j.id=b.journal_id AND j.company_id=b.company_id
       WHERE b.company_id=$1 AND j.id=$2 AND b.id=$3
         AND b.kind IN ('increase','decrease') AND b.adjustment_reason IS NOT NULL
-        AND j.accounting_date BETWEEN r.accounting_date AND CURRENT_DATE
+        AND j.accounting_date BETWEEN r.accounting_date AND ${OPERATIONAL_TODAY_SQL}
         AND (SELECT count(*) FROM journal_lines l WHERE l.company_id=$1 AND l.journal_entry_id=$2)=2
         AND EXISTS (SELECT 1 FROM journal_lines l WHERE l.company_id=$1 AND l.journal_entry_id=$2
           AND l.account_id=CASE WHEN b.kind='increase' THEN r.expense_account_id ELSE r.liability_account_id END

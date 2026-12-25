@@ -19,6 +19,7 @@ import { assertFiscalYearOpen, FiscalYearClosedError } from './fiscal-year-posti
 import { partnerJournalIsExact, partnerReversalJournalIsExact } from './partner-transaction-posting';
 import { relatedPartyJournalIsExact, relatedPartyReversalJournalIsExact } from './related-party-posting';
 import { isPersonalPaymentSourceType, personalPaymentJournalIsExact, personalReimbursementJournalIsExact, resolveBankLedgerAccount } from './personal-payment-posting';
+import { OPERATIONAL_TODAY_SQL } from '../../operational-date';
 
 export { JournalPostingValidationError, JournalPostingNotFoundError, JournalPostingConflictError, OpeningBalanceJournalBlockedError, LedgerSourceAuthorityBlockedError };
 export { FiscalYearClosedError };
@@ -157,7 +158,7 @@ export async function postJournalInTransaction(
 
   if (journal.entry_type === 'standard' && !journal.source_type && !journal.source_id) {
     const today = (
-      await client.query<{ today: string }>('SELECT CURRENT_DATE::text AS today')
+      await client.query<{ today: string }>(`SELECT ${OPERATIONAL_TODAY_SQL}::text AS today`)
     ).rows[0]!.today;
     if (journal.accounting_date > today) {
       throw new JournalPostingValidationError('Manual journal accounting date is in the future');

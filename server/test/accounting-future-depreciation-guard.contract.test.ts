@@ -8,13 +8,13 @@ const posting = readFileSync(new URL('../src/modules/accounting/journal-posting.
 describe('future asset depreciation posting guard', () => {
   it('hides future depreciation from operational-source discovery', () => {
     expect(sources).toContain(
-      "d.status='pending' AND d.period_end<=CURRENT_DATE AND a.status IN ('active','fully_depreciated')",
+      "d.status='pending' AND d.period_end<=${OPERATIONAL_TODAY_SQL} AND a.status IN ('active','fully_depreciated')",
     );
   });
 
   it('applies the same due-date guard when an asset-depreciation source is loaded directly', () => {
     expect(sources).toContain(
-      "WHERE d.id=$1 AND d.company_id=$2 AND d.status='pending' AND d.period_end<=CURRENT_DATE",
+      "WHERE d.id=$1 AND d.company_id=$2 AND d.status='pending' AND d.period_end<=${OPERATIONAL_TODAY_SQL}",
     );
   });
 

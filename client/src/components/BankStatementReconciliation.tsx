@@ -6,6 +6,7 @@ import { readQueryParameter } from '../navigation/queryState';
 import { formatMoney, parseMoneyInput } from '../money-format';
 import { formatDisplayDateLtr } from '../date-format';
 import './BankStatementReconciliation.css';
+import { operationalToday } from '../operational-date';
 
 type Mode = 'off' | 'warn' | 'enforce';
 type Settings = { mode: Mode; enforce_from: string | null; version: number };
@@ -112,7 +113,7 @@ class ApiFailure extends Error { constructor(readonly code: string) { super(code
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 type Pending = { kind: 'confirm'; st: Statement } | { kind: 'delete'; st: Statement } | { kind: 'endLink'; link: Link };
 const json = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-const monthEnd = () => { const d = new Date(); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), 0)).toISOString().slice(0, 10); };
+const monthEnd = () => { const d = new Date(`${operationalToday().slice(0, 7)}-01T00:00:00Z`); d.setUTCDate(0); return d.toISOString().slice(0, 10); };
 
 export function BankStatementReconciliation({ canView, canManageStatements, canConfirmStatements, canManageSettings, canManageLinks, onUnauthorized }: Props) {
   const { i18n } = useTranslation();

@@ -14,6 +14,7 @@ import { formatMinorUnits, formatMoney, moneyToMinorUnits, normalizeMoneyInput }
 import {formatDisplayDateLtr} from '../date-format';
 import {LtrValue} from './LtrValue';
 import { DateInput } from './DateInput';
+import { OPERATIONAL_TIME_ZONE, operationalToday } from '../operational-date';
 
 type Counterparty={labor_relationship?:string|null;id:string;name:string;type:string;is_active:boolean;version:number};
 type Settlement={id:string;bank_transaction_id:string;amount:string;note:string|null;payment_reference?:string|null;period_from?:string|null;period_to?:string|null;transaction_date:string;description:string|null};
@@ -55,8 +56,8 @@ export function Obligations({canView,canCreateObligation=false,canEditObligation
  const money=(value:string)=>`${fmt(value)} ${currency}`;
  const ltr=(value:string)=><LtrValue>{value}</LtrValue>;
  const fmtDate=(value:string)=><LtrValue>{formatDisplayDateLtr(value,i18n.language)}</LtrValue>;
- const now=new Date();const pad=(n:number)=>String(n).padStart(2,'0');const todayIso=`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;
- const todayLabel=now.toLocaleDateString(locale,{day:'numeric',month:'long',year:'numeric'});const todayShort=now.toLocaleDateString(locale,{day:'numeric',month:'long'});
+ const now=new Date();const todayIso=operationalToday(now);
+ const todayLabel=now.toLocaleDateString(locale,{day:'numeric',month:'long',year:'numeric',timeZone:OPERATIONAL_TIME_ZONE});const todayShort=now.toLocaleDateString(locale,{day:'numeric',month:'long',timeZone:OPERATIONAL_TIME_ZONE});
  const loadedLabel=loadedAt?`${loadedAt.toLocaleDateString(locale,{day:'numeric',month:'long',year:'numeric'})}${isAr?'،':','} ${loadedAt.toLocaleTimeString(locale,{hour:'2-digit',minute:'2-digit',hour12:false})}`:'';
  const daysBetween=(from:string,to:string)=>Math.round((Date.UTC(+to.slice(0,4),+to.slice(5,7)-1,+to.slice(8,10))-Date.UTC(+from.slice(0,4),+from.slice(5,7)-1,+from.slice(8,10)))/86400000);
  const daysLabel=(n:number)=>isAr?`${n} ${n===1?'يوم':n===2?'يومان':n<=10?'أيام':'يوماً'}`:`${n} day${n===1?'':'s'}`;

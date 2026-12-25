@@ -1,5 +1,6 @@
 import { Pool, PoolClient } from 'pg';
 import { GROUP_CAPABILITIES, GroupAccess, GroupCapability, gErr, tx } from './group.access';
+import { OPERATIONAL_TODAY_SQL } from '../../operational-date';
 
 const CLASSIFICATIONS = ['subsidiary', 'associate', 'joint_arrangement', 'excluded'] as const;
 export type Classification = (typeof CLASSIFICATIONS)[number];
@@ -128,7 +129,7 @@ export class GroupService {
       if (!row) throw gErr(404, 'GROUP_COMPANY_NOT_FOUND', 'Company not found in this group');
       await this.access.requireCompanies(user, [row.company_id], c);
       if (row.is_parent) throw gErr(409, 'GROUP_PARENT_REQUIRED', 'The parent company cannot be removed');
-      const live = await c.query('SELECT 1 FROM group_investments WHERE group_id=$1 AND (investor_group_company_id=$2 OR investee_group_company_id=$2) AND (effective_to IS NULL OR effective_to >= CURRENT_DATE) LIMIT 1', [groupId, groupCompanyId]);
+      const live = await c.query(`SELECT 1 FROM group_investments WHERE group_id=$1 AND (investor_group_company_id=$2 OR investee_group_company_id=$2) AND (effective_to IS NULL OR effective_to >= ${OPERATIONAL_TODAY_SQL}) LIMIT 1`, [groupId, groupCompanyId]);
       if (live.rowCount) throw gErr(409, 'GROUP_COMPANY_HAS_OWNERSHIP', 'End its ownership records first');
       await c.query('UPDATE group_companies SET is_active=FALSE WHERE id=$1', [groupCompanyId]);
       await this.access.audit(c, groupId, user, 'group.company.removed', 'group_company', groupCompanyId, { is_active: true }, { is_active: false });

@@ -4,6 +4,7 @@ import {useTranslation} from 'react-i18next';
 import {formatMoney} from '../money-format';
 import type {FinancialScope} from '../context/financialScope';
 import {payrollMonthLabel} from './payroll-month';
+import { operationalToday } from '../operational-date';
 
 type Allocation={id:string;fiscal_year_id:string;allocation_month:string;amount:string};
 type Cost={id:string;employee_id:string;employee_number:string;display_name:string;category:string;nature:'earning'|'employer_cost'|'employee_deduction';currency_code:string;total_amount:string;status:'draft'|'approved';supersedes_id:string|null;allocations:Allocation[]};
@@ -16,7 +17,7 @@ type Props={records:Cost[];years:Year[];capabilities:string[];onUnauthorized:()=
 class ApiError extends Error{constructor(public code:string|null){super(code??'request failed')}}
 async function api<T>(url:string,options:RequestInit,onUnauthorized:()=>void):Promise<T>{const r=await fetch(url,{credentials:'same-origin',...options});if(r.status===401)onUnauthorized();const body=await r.json().catch(()=>null);if(!r.ok)throw new ApiError(typeof body?.code==='string'?body.code:null);return body as T;}
 const send=(method:string,body:unknown):RequestInit=>({method,headers:{'content-type':'application/json'},body:JSON.stringify(body)});
-const monthNow=()=>`${new Date().toISOString().slice(0,7)}-01`;
+const monthNow=()=>`${operationalToday().slice(0,7)}-01`;
 const esc=(x:string)=>encodeURIComponent(x);
 
 export function EmployeeCostPayments({records,years,capabilities,onUnauthorized,scope=null}:Props){

@@ -11,6 +11,7 @@ import { formatMinorUnits, formatMoney, moneyToMinorUnits, sumMoney } from "../m
 import type { NavigationPage } from "./navigationVisibility";
 import { HomeShortcuts } from "./HomeShortcuts";
 import { describeAlertItem, fetchAlertItems, isActionable, useHomeAlerts, visibleHomeAlerts, type HomeAlert, type HomeAlertItem } from "./homeAlerts";
+import { OPERATIONAL_TIME_ZONE, operationalToday } from '../operational-date';
 
 // Figma Home KPI and status icons (presentation only).
 const svgProps = { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
@@ -556,11 +557,11 @@ export function Home({
         : today;
   // The header date is today's date; the selected period is shown separately in the subtitle so the two are never confused.
   const dayName = isArabic
-    ? new Intl.DateTimeFormat("ar-u-ca-gregory", { weekday: "long" }).format(today)
-    : new Intl.DateTimeFormat("en-US", { weekday: "long" }).format(today);
+    ? new Intl.DateTimeFormat("ar-u-ca-gregory", { weekday: "long", timeZone: OPERATIONAL_TIME_ZONE }).format(today)
+    : new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: OPERATIONAL_TIME_ZONE }).format(today);
   const fullDate = isArabic
-    ? `${dayName}، ${new Intl.DateTimeFormat("ar-u-ca-gregory", { day: "numeric", month: "long", year: "numeric" }).format(today)}`
-    : `${dayName}, ${new Intl.DateTimeFormat("en-US", { day: "numeric", month: "long", year: "numeric" }).format(today)}`;
+    ? `${dayName}، ${new Intl.DateTimeFormat("ar-u-ca-gregory", { day: "numeric", month: "long", year: "numeric", timeZone: OPERATIONAL_TIME_ZONE }).format(today)}`
+    : `${dayName}, ${new Intl.DateTimeFormat("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: OPERATIONAL_TIME_ZONE }).format(today)}`;
 
   const monthYear = allYearPeriod || periodMode === "all"
     ? isArabic
@@ -1038,8 +1039,8 @@ export function Home({
       <footer className="home__footer">
         <span>
           {isArabic
-            ? `آخر تحديث: ${stripDirectionalMarks(formatDisplayDate(today.toISOString().split('T')[0], i18n.language))}`
-            : `Last updated: ${stripDirectionalMarks(formatDisplayDate(today.toISOString().split('T')[0], i18n.language))}`}
+            ? `آخر تحديث: ${stripDirectionalMarks(formatDisplayDate(operationalToday(today), i18n.language))}`
+            : `Last updated: ${stripDirectionalMarks(formatDisplayDate(operationalToday(today), i18n.language))}`}
         </span>
       </footer>
     </section>
