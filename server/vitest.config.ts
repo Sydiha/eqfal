@@ -4,5 +4,6 @@ export default defineConfig({
   test: {
     environment: 'node',
     globals: false,
+    globalSetup: ['./test/setup/disposable-db.global.ts'],
   },
 });

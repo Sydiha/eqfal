@@ -52,9 +52,9 @@ Claude Code selects checks proportional to risk and reports what was and was not
 Rules:
 
 - Use existing CI (`.github/workflows/ci.yml`: typecheck, migrations, tests, build) and the `eqfal-verify` skill. Do not weaken, skip, or disable a test to get green.
-- Use isolated temporary databases when a database is needed. Never point validation at shared, Staging, or Production data.
+- Use isolated temporary databases when a database is needed (`tools/verify/with-temp-postgres.js`; the server suites refuse any database that is not disposable). Never point validation at shared, Staging, or Production data.
 - After a failure, rerun only what failed; rerun the full suite only if more than a fifth fails or it is required.
-- Report unavailable checks honestly (for example PostgreSQL tests without `DATABASE_URL` are "not verified here").
+- Report unavailable checks honestly (for example PostgreSQL tests where no temporary PostgreSQL can be started are "not verified here").
 - Self-review the actual diff for scope, security, tenant isolation, permissions, audit behavior, and accounting integrity before delivery.
 
 ## 5. Independent Review, Replit, and UAT

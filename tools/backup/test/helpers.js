@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { assertDisposableDatabaseUrl } = require('../../verify/disposable-db');
 
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const mkTmp = (p = 'eqfal-bk-') => fs.mkdtempSync(path.join(os.tmpdir(), p));
@@ -20,6 +21,7 @@ function withDb(url, name) {
 }
 
 async function adminExec(adminUrl, sql) {
+  assertDisposableDatabaseUrl(adminUrl); // creates and drops databases on that server
   const { Client } = require('pg');
   const c = new Client({ connectionString: adminUrl });
   await c.connect();
