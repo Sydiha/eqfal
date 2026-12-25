@@ -28,4 +28,10 @@ describe('EQFAL-UI-001 financial display and responsive UI', () => {
     expect(formatMoney('-98765.43')).toContain('98,765.43');
     expect(formatMoney('0.05')).toContain('0.05');
   });
+
+  it('EQFAL-UI-002: the Receivable / Payable filter is wide enough for its full label', () => {
+    const c = css('ObligationsApproved.css');
+    expect(c).toContain('.ob-approved .ob-approved__toolbar .ob-approved__select--direction{min-width:min(164px,100%);width:auto}');
+    expect(c).not.toContain('select--direction{min-width:132px;width:auto}');
+  });
 });

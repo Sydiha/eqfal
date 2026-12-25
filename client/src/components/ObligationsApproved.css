@@ -66,7 +66,7 @@
 .ob-approved .ob-approved__toolbar .ob-approved__select--state{width:144px;min-width:0;max-width:none}.ob-approved .ob-approved__toolbar .ob-approved__select--party{width:112px;min-width:0;max-width:none}.ob-approved .ob-approved__toolbar .ob-approved__select--direction,.ob-approved .ob-approved__toolbar .ob-approved__select--due{width:132px;min-width:0;max-width:none}
 @media(max-width:64em){.ob-approved .ob-approved__toolbar .ob-approved__select--state,.ob-approved .ob-approved__toolbar .ob-approved__select--party,.ob-approved .ob-approved__toolbar .ob-approved__select--direction,.ob-approved .ob-approved__toolbar .ob-approved__select--due{width:auto;min-width:120px}}
 .ob-approved .ob-approved__select--prefixed{width:150px}
-.ob-approved__months{flex:1}.ob-approved__month{flex:none}.ob-approved .ob-approved__toolbar .ob-approved__select--direction{min-width:132px;width:auto}
+.ob-approved__months{flex:1}.ob-approved__month{flex:none}.ob-approved .ob-approved__toolbar .ob-approved__select--direction{min-width:min(164px,100%);width:auto}
 .ob-approved__primary-actions .primary:disabled{opacity:.55;cursor:not-allowed}
 .ob-approved__date{position:relative}.ob-approved__date input{color:var(--ob-ink)}.ob-approved__date input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer}
 .ob-approved__date.is-empty::before{content:attr(data-placeholder);position:absolute;inset-inline-start:10px;top:50%;transform:translateY(-50%);color:#94a3b8;font-size:11px;pointer-events:none}.ob-approved__date.is-empty:not(:focus-within) input::-webkit-datetime-edit{opacity:0}
