@@ -206,6 +206,20 @@
 .home__tx-type.is-out { background: var(--home-danger-soft); color: var(--home-danger); }
 .home__tx-type.is-in { background: var(--home-teal-soft); color: #00876c; }
 
+.home__transactions { min-width: 0; }
+.home__tx-table .home__num { overflow-wrap: normal; }
+/* Narrow screens: one stacked block per transaction so the amount is never cut off. */
+@media (max-width: 560px) {
+  .home__tx-table, .home__tx-table tbody { display: block; }
+  .home__tx-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .home__tx-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "date amount" "desc type"; align-items: center; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--home-line); }
+  .home__tx-table td { display: block; padding: 0; border-bottom: 0; min-width: 0; }
+  .home__tx-table td:nth-child(1) { grid-area: date; color: var(--home-muted); }
+  .home__tx-table td:nth-child(2) { grid-area: desc; overflow-wrap: anywhere; }
+  .home__tx-table td:nth-child(3) { grid-area: type; justify-self: end; }
+  .home__tx-table td:nth-child(4) { grid-area: amount; justify-self: end; font-weight: 700; text-align: end; }
+}
+
 /* Balances summary */
 .home__balances-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .home__balances-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; border-radius: 12px; font-weight: 600; }
