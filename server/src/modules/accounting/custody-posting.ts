@@ -11,11 +11,13 @@ import type { OperationalSource } from './operational-sources';
  *   custody_funding    : Dr custody account / Cr company bank ledger account   (exactly two lines, the bank amount)
  *   custody_allocation : Dr the expense side (any other debit lines, VAT included) / Cr custody account only, for exactly the allocation amount
  *   custody_return     : Dr company bank ledger account / Cr custody account   (exactly two lines)
+ *   custody_payment    : Dr the payable control account the posted recognition journal of the document obligation credited / Cr custody account
+ *                        (exactly two lines, the payment amount; expense and VAT were recognised in full by the obligation journal and are never touched here)
  * Enforced only when a journal is POSTED; journals already posted are never re-checked or modified.
  */
 type Runner = Pick<PoolClient, 'query'>;
 
-export const CUSTODY_SOURCE_TYPES = ['custody_funding', 'custody_allocation', 'custody_return'] as const;
+export const CUSTODY_SOURCE_TYPES = ['custody_funding', 'custody_allocation', 'custody_payment', 'custody_return'] as const;
 export const isCustodySourceType = (v: unknown): v is (typeof CUSTODY_SOURCE_TYPES)[number] =>
   typeof v === 'string' && (CUSTODY_SOURCE_TYPES as readonly string[]).includes(v);
 
@@ -40,6 +42,22 @@ export async function assertCustodyJournalControls(client: Runner, companyId: st
   const zero = (v: string) => toCents(v) === 0n;
   const is = (v: string, n: bigint) => toCents(v) === n;
   const custody = lines.find((l) => l.account_id === custodyAccount);
+  if (source.source_type === 'custody_payment') {
+    const obligationId = source.context?.['obligation_id'];
+    const payable = lines.find((l) => l.account_id !== custodyAccount);
+    if (typeof obligationId !== 'string' || lines.length !== 2 || !custody || custody.n !== '1' || !zero(custody.debit) || !is(custody.credit, amount)
+      || !payable || payable.n !== '1' || !zero(payable.credit) || !is(payable.debit, amount)) {
+      throw fail('Custody payment journal must debit one payable control account and credit the custody ledger account, each by exactly the payment amount');
+    }
+    const recognised = (await client.query(
+      `SELECT 1 FROM journal_entries r
+         JOIN journal_lines l ON l.journal_entry_id=r.id AND l.company_id=r.company_id
+         JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id
+        WHERE r.company_id=$1 AND r.source_type='obligation' AND r.source_id=$2 AND r.status='posted'
+          AND l.account_id=$3 AND l.credit>0 AND a.account_type='liability' LIMIT 1`, [companyId, obligationId, payable.account_id])).rows.length > 0;
+    if (!recognised) throw fail('Custody payment journal must debit the payable account credited by the posted recognition journal of the document obligation');
+    return;
+  }
   if (source.source_type === 'custody_allocation') {
     if (!custody || !zero(custody.debit) || !is(custody.credit, amount)) {
       throw fail('Custody allocation journal must credit the custody ledger account by exactly the allocation amount');

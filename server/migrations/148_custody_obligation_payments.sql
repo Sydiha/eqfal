@@ -1,0 +1,181 @@
+-- Migration 148: EQFAL-CUSTODY-002 - custody payments of expense obligations (accrual model B) with reversal.
+--
+-- Accounting model (Owner decision 2026-12-26):
+--   * The expense and its input VAT are recognised in full, once, by the existing obligation recognition journal of the document (Dr expense / Dr VAT_INPUT / Cr payable).
+--   * A custody payment only settles that payable: Dr payable control account / Cr custody ledger account, for the payment amount and on the payment date.
+--   * Reversing a payment is a compensating journal of the payment only (Dr custody / Cr payable). Expense and VAT are never touched; cancelling the invoice stays a separate path.
+--   * Legacy custody_document_allocations (expense + VAT + custody in one journal) are not modified and never coexist with obligation payments for one document.
+-- Database-enforced caps (shared with bank settlements):
+--   * per document: bank document settlements + ACTIVE custody payments <= document total and <= obligation amount;
+--   * per custody: funded - legacy allocations - returns - ACTIVE custody payments >= 0 and the custody is open.
+-- Existing rows are not modified; no data is moved. New triggers on document_settlements and custody_document_allocations apply to rows written from now on.
+-- Rollback (only while custody_obligation_payments is empty): DROP TRIGGER document_settlement_shared_cap_guard ON document_settlements;
+--   DROP TRIGGER custody_allocation_exclusivity_guard ON custody_document_allocations; DROP TRIGGER obligation_custody_payment_guard ON obligations;
+--   DROP TABLE custody_obligation_payments; DROP FUNCTION custody_payment_guard(), document_settlement_shared_cap_guard(), custody_allocation_exclusivity_guard(), obligation_custody_payment_guard();
+--   then restore journal_reversal_guard() from migration 147.
+
+CREATE TABLE custody_obligation_payments (
+  id                  UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id          UUID          NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  custody_id          UUID          NOT NULL,
+  document_id         UUID          NOT NULL,
+  obligation_id       UUID          NOT NULL,
+  amount              NUMERIC(18,2) NOT NULL CHECK (amount > 0),
+  payment_date        DATE          NOT NULL,
+  note                TEXT          CHECK (note IS NULL OR char_length(note) <= 500),
+  created_by_user_id  UUID          NOT NULL REFERENCES users(id),
+  created_at          TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+  reversed_at         TIMESTAMPTZ,
+  reversed_by_user_id UUID          REFERENCES users(id),
+  reversal_date       DATE,
+  reversal_reason     TEXT,
+  reversal_journal_id UUID,
+  UNIQUE (id, company_id),
+  UNIQUE (reversal_journal_id),
+  FOREIGN KEY (custody_id, company_id) REFERENCES custody_advances(id, company_id) ON DELETE RESTRICT,
+  FOREIGN KEY (document_id, company_id) REFERENCES documents(id, company_id) ON DELETE RESTRICT,
+  FOREIGN KEY (obligation_id, company_id) REFERENCES obligations(id, company_id) ON DELETE RESTRICT,
+  FOREIGN KEY (reversal_journal_id, company_id) REFERENCES journal_entries(id, company_id) ON DELETE RESTRICT,
+  CHECK (
+    (reversed_at IS NULL AND reversed_by_user_id IS NULL AND reversal_date IS NULL AND reversal_reason IS NULL AND reversal_journal_id IS NULL)
+    OR
+    (reversed_at IS NOT NULL AND reversed_by_user_id IS NOT NULL AND reversal_date IS NOT NULL AND reversal_date >= payment_date
+     AND reversal_reason IS NOT NULL AND char_length(reversal_reason) BETWEEN 1 AND 500 AND reversal_journal_id IS NOT NULL)
+  )
+);
+CREATE INDEX custody_obligation_payments_document_idx ON custody_obligation_payments (company_id, document_id) WHERE reversed_at IS NULL;
+CREATE INDEX custody_obligation_payments_custody_idx ON custody_obligation_payments (company_id, custody_id, created_at DESC);
+CREATE INDEX custody_obligation_payments_obligation_idx ON custody_obligation_payments (company_id, obligation_id);
+
+-- Lock order everywhere: custody -> document (matches the custody service); bank settlements lock bank transaction -> document.
+CREATE FUNCTION custody_payment_guard() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE
+  doc RECORD; ob RECORD; cust RECORD;
+  funded NUMERIC; funding_date DATE; legacy NUMERIC; returned NUMERIC; active_paid NUMERIC; bank_paid NUMERIC; doc_paid NUMERIC;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.reversed_at IS NOT NULL OR EXISTS (SELECT 1 FROM journal_entries j WHERE j.company_id=OLD.company_id AND j.source_type='custody_payment' AND j.source_id=OLD.id) THEN
+      RAISE EXCEPTION 'custody payment with a journal or a reversal cannot be deleted' USING ERRCODE='23514';
+    END IF;
+    RETURN OLD;
+  END IF;
+
+  IF TG_OP = 'UPDATE' THEN
+    -- Only the one-time reversal may change a row; every business column is frozen and a reversed row is final.
+    IF OLD.reversed_at IS NOT NULL THEN RAISE EXCEPTION 'reversed custody payment is immutable' USING ERRCODE='23514'; END IF;
+    IF (OLD.company_id, OLD.custody_id, OLD.document_id, OLD.obligation_id, OLD.amount, OLD.payment_date, OLD.note, OLD.created_by_user_id, OLD.created_at)
+       IS DISTINCT FROM (NEW.company_id, NEW.custody_id, NEW.document_id, NEW.obligation_id, NEW.amount, NEW.payment_date, NEW.note, NEW.created_by_user_id, NEW.created_at) THEN
+      RAISE EXCEPTION 'custody payment cannot be changed; reverse it instead' USING ERRCODE='23514';
+    END IF;
+    IF NEW.reversed_at IS NULL THEN RETURN NEW; END IF;
+    PERFORM 1 FROM custody_advances WHERE id=NEW.custody_id AND company_id=NEW.company_id FOR UPDATE;
+    PERFORM 1 FROM documents WHERE id=NEW.document_id AND company_id=NEW.company_id FOR UPDATE;
+    IF NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.id=NEW.reversal_journal_id AND j.company_id=NEW.company_id AND j.status='posted'
+                    AND j.reversal_of_journal_id IN (SELECT o.id FROM journal_entries o WHERE o.company_id=NEW.company_id AND o.source_type='custody_payment' AND o.source_id=NEW.id AND o.status='posted')) THEN
+      RAISE EXCEPTION 'custody payment reversal needs the posted reversal of its posted payment journal' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  -- INSERT
+  SELECT * INTO cust FROM custody_advances WHERE id=NEW.custody_id AND company_id=NEW.company_id FOR UPDATE;
+  IF NOT FOUND OR cust.status <> 'open' THEN RAISE EXCEPTION 'custody must exist and be open' USING ERRCODE='23514'; END IF;
+  SELECT * INTO doc FROM documents WHERE id=NEW.document_id AND company_id=NEW.company_id FOR UPDATE;
+  IF NOT FOUND OR doc.status <> 'approved' OR doc.document_type <> 'expense' OR doc.total_amount IS NULL THEN
+    RAISE EXCEPTION 'custody payment needs an approved expense document with a total' USING ERRCODE='23514';
+  END IF;
+  SELECT * INTO ob FROM obligations WHERE id=NEW.obligation_id AND company_id=NEW.company_id FOR SHARE;
+  IF NOT FOUND OR ob.source_type <> 'document' OR ob.document_id IS DISTINCT FROM NEW.document_id OR ob.direction <> 'payable'
+     OR ob.verification_status <> 'confirmed' OR ob.is_cancelled THEN
+    RAISE EXCEPTION 'custody payment needs the confirmed payable obligation of the document' USING ERRCODE='23514';
+  END IF;
+  IF NEW.payment_date < ob.recognized_on THEN RAISE EXCEPTION 'custody payment cannot precede the obligation recognition date' USING ERRCODE='23514'; END IF;
+  IF EXISTS (SELECT 1 FROM custody_document_allocations a WHERE a.document_id=NEW.document_id AND a.company_id=NEW.company_id) THEN
+    RAISE EXCEPTION 'document already has a legacy custody allocation' USING ERRCODE='23505';
+  END IF;
+
+  SELECT COALESCE(SUM(s.amount),0) INTO bank_paid FROM document_settlements s WHERE s.document_id=NEW.document_id AND s.company_id=NEW.company_id;
+  SELECT COALESCE(SUM(p.amount),0) INTO doc_paid FROM custody_obligation_payments p WHERE p.document_id=NEW.document_id AND p.company_id=NEW.company_id AND p.reversed_at IS NULL;
+  IF bank_paid + doc_paid + NEW.amount > LEAST(doc.total_amount, ob.original_amount) THEN
+    RAISE EXCEPTION 'custody payment exceeds the document remaining amount' USING ERRCODE='23514';
+  END IF;
+
+  SELECT -t.amount, t.transaction_date INTO funded, funding_date FROM bank_transaction_matches m
+    JOIN bank_transactions t ON t.id=m.bank_transaction_id AND t.company_id=m.company_id
+   WHERE m.custody_id=NEW.custody_id AND m.company_id=NEW.company_id AND m.match_type='custody_funding';
+  IF funded IS NULL THEN RAISE EXCEPTION 'custody funding is missing' USING ERRCODE='23514'; END IF;
+  IF NEW.payment_date < funding_date THEN RAISE EXCEPTION 'custody payment cannot precede the custody funding date' USING ERRCODE='23514'; END IF;
+  SELECT COALESCE(SUM(a.amount),0) INTO legacy FROM custody_document_allocations a WHERE a.custody_id=NEW.custody_id AND a.company_id=NEW.company_id;
+  SELECT COALESCE(SUM(t.amount),0) INTO returned FROM bank_transaction_matches m
+    JOIN bank_transactions t ON t.id=m.bank_transaction_id AND t.company_id=m.company_id
+   WHERE m.custody_id=NEW.custody_id AND m.company_id=NEW.company_id AND m.match_type='custody_return';
+  SELECT COALESCE(SUM(p.amount),0) INTO active_paid FROM custody_obligation_payments p WHERE p.custody_id=NEW.custody_id AND p.company_id=NEW.company_id AND p.reversed_at IS NULL;
+  IF funded - legacy - returned - active_paid - NEW.amount < 0 THEN
+    RAISE EXCEPTION 'custody payment exceeds the custody remaining amount' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END; $$;
+CREATE TRIGGER custody_obligation_payment_guard BEFORE INSERT OR UPDATE OR DELETE ON custody_obligation_payments
+  FOR EACH ROW EXECUTE FUNCTION custody_payment_guard();
+
+-- Shared cap: a bank document settlement can no longer over-settle a document that custody payments already cover (and vice versa above).
+CREATE FUNCTION document_settlement_shared_cap_guard() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE doc RECORD; others NUMERIC; custody_paid NUMERIC;
+BEGIN
+  SELECT d.total_amount INTO doc FROM documents d WHERE d.id=NEW.document_id AND d.company_id=NEW.company_id FOR UPDATE;
+  IF NOT FOUND OR doc.total_amount IS NULL THEN RETURN NEW; END IF;
+  SELECT COALESCE(SUM(s.amount),0) INTO others FROM document_settlements s
+   WHERE s.document_id=NEW.document_id AND s.company_id=NEW.company_id AND (TG_OP='INSERT' OR s.id<>NEW.id);
+  SELECT COALESCE(SUM(p.amount),0) INTO custody_paid FROM custody_obligation_payments p
+   WHERE p.document_id=NEW.document_id AND p.company_id=NEW.company_id AND p.reversed_at IS NULL;
+  IF others + custody_paid + NEW.amount > doc.total_amount THEN
+    RAISE EXCEPTION 'settlements and custody payments exceed the document total' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END; $$;
+CREATE TRIGGER document_settlement_shared_cap_guard BEFORE INSERT OR UPDATE OF amount, document_id ON document_settlements
+  FOR EACH ROW EXECUTE FUNCTION document_settlement_shared_cap_guard();
+
+-- Never record the same expense through both paths: a legacy allocation needs a document without obligation payments and without a live document obligation.
+CREATE FUNCTION custody_allocation_exclusivity_guard() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM custody_obligation_payments p WHERE p.document_id=NEW.document_id AND p.company_id=NEW.company_id) THEN
+    RAISE EXCEPTION 'document already has custody obligation payments' USING ERRCODE='23505';
+  END IF;
+  IF EXISTS (SELECT 1 FROM obligations o WHERE o.document_id=NEW.document_id AND o.company_id=NEW.company_id AND o.source_type='document'
+              AND o.verification_status='confirmed' AND NOT o.is_cancelled) THEN
+    RAISE EXCEPTION 'document already has an obligation recognition path' USING ERRCODE='23505';
+  END IF;
+  RETURN NEW;
+END; $$;
+CREATE TRIGGER custody_allocation_exclusivity_guard BEFORE INSERT ON custody_document_allocations
+  FOR EACH ROW EXECUTE FUNCTION custody_allocation_exclusivity_guard();
+
+-- An obligation with active custody payments cannot be cancelled or unconfirmed: reverse the payments first.
+CREATE FUNCTION obligation_custody_payment_guard() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  IF ((NEW.is_cancelled AND NOT OLD.is_cancelled) OR (OLD.verification_status='confirmed' AND NEW.verification_status<>'confirmed'))
+     AND EXISTS (SELECT 1 FROM custody_obligation_payments p WHERE p.obligation_id=OLD.id AND p.company_id=OLD.company_id AND p.reversed_at IS NULL) THEN
+    RAISE EXCEPTION 'obligation has active custody payments' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END; $$;
+CREATE TRIGGER obligation_custody_payment_guard BEFORE UPDATE OF is_cancelled, verification_status ON obligations
+  FOR EACH ROW EXECUTE FUNCTION obligation_custody_payment_guard();
+
+-- Unchanged from migration 147 except that a custody payment journal may be reversed (the service allows it only from the custody payment reversal).
+CREATE OR REPLACE FUNCTION journal_reversal_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE o journal_entries%ROWTYPE;
+BEGIN
+  IF NEW.reversal_of_journal_id IS NULL THEN RETURN NEW; END IF;
+  SELECT * INTO o FROM journal_entries WHERE id = NEW.reversal_of_journal_id AND company_id = NEW.company_id;
+  IF NOT FOUND OR o.status <> 'posted' THEN RAISE EXCEPTION 'only a posted journal can be reversed' USING ERRCODE = '23514'; END IF;
+  IF (o.source_type IS NOT NULL AND o.source_type NOT IN ('custody_return','custody_payment')) OR o.entry_type <> 'standard' THEN
+    RAISE EXCEPTION 'only a posted manual journal can be reversed' USING ERRCODE = '23514';
+  END IF;
+  IF o.reversal_of_journal_id IS NOT NULL THEN RAISE EXCEPTION 'a reversal journal cannot be reversed' USING ERRCODE = '23514'; END IF;
+  IF NEW.accounting_date < o.accounting_date THEN
+    RAISE EXCEPTION 'reversal date cannot precede the original journal date' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;

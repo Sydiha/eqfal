@@ -177,7 +177,9 @@ async function assemble(db: Pool, company: string, fiscalYearId: string) {
   await add('custody_advances', 'custody', async () => {
     const o = (await db.query<{ open: string; closed: string }>("SELECT COUNT(*) FILTER (WHERE status='open')::text open,COUNT(*) FILTER (WHERE status='closed')::text closed FROM custody_advances WHERE company_id=$1", [company])).rows[0]!;
     const a = (await db.query<{ n: string; total: string }>('SELECT COUNT(*)::text n,COALESCE(SUM(amount),0)::text total FROM custody_document_allocations WHERE company_id=$1 AND created_at::date BETWEEN $2 AND $3', [company, fy.start_date, fy.end_date])).rows[0]!;
-    return { data: { custody_open: Number(o.open), custody_closed: Number(o.closed), allocations_in_year: Number(a.n), allocations_total_in_year: a.total, scope_note: 'custody counts are company-wide; holder identities are not disclosed' }, detail: 'summary' };
+    const p = (await db.query<{ n: string; total: string; rn: string; rtotal: string }>(`SELECT COUNT(*) FILTER (WHERE payment_date BETWEEN $2 AND $3)::text n,COALESCE(SUM(amount) FILTER (WHERE payment_date BETWEEN $2 AND $3),0)::text total,
+      COUNT(*) FILTER (WHERE reversal_date BETWEEN $2 AND $3)::text rn,COALESCE(SUM(amount) FILTER (WHERE reversal_date BETWEEN $2 AND $3),0)::text rtotal FROM custody_obligation_payments WHERE company_id=$1`, [company, fy.start_date, fy.end_date])).rows[0]!;
+    return { data: { custody_open: Number(o.open), custody_closed: Number(o.closed), allocations_in_year: Number(a.n), allocations_total_in_year: a.total, obligation_payments_in_year: Number(p.n), obligation_payments_total_in_year: p.total, obligation_payment_reversals_in_year: Number(p.rn), obligation_payment_reversals_total_in_year: p.rtotal, scope_note: 'custody counts are company-wide; holder identities are not disclosed' }, detail: 'summary' };
   });
 
   // Evidence: supporting documents dated in the year or behind a recognized obligation of the year, plus explicit exceptions.
@@ -224,6 +226,7 @@ async function assemble(db: Pool, company: string, fiscalYearId: string) {
 /** Documents that count as evidence for a fiscal year; also the authorization rule for auditor file downloads. */
 export const EVIDENCE_SQL = `SELECT d.id,d.original_filename,d.mime_type,d.size_bytes,d.sha256,d.status,d.document_type,d.document_date::text FROM documents d
   WHERE d.company_id=$1 AND (d.document_date BETWEEN $2 AND $3 OR EXISTS(SELECT 1 FROM obligations o WHERE o.company_id=d.company_id AND o.document_id=d.id AND o.recognized_on BETWEEN $2 AND $3)
-    OR EXISTS(SELECT 1 FROM custody_document_allocations a WHERE a.company_id=d.company_id AND a.document_id=d.id AND a.created_at::date BETWEEN $2 AND $3))`;
+    OR EXISTS(SELECT 1 FROM custody_document_allocations a WHERE a.company_id=d.company_id AND a.document_id=d.id AND a.created_at::date BETWEEN $2 AND $3)
+    OR EXISTS(SELECT 1 FROM custody_obligation_payments p WHERE p.company_id=d.company_id AND p.document_id=d.id AND (p.payment_date BETWEEN $2 AND $3 OR p.reversal_date BETWEEN $2 AND $3)))`;
 
 const MANUAL_NO_DOC_SQL = `SELECT COUNT(*)::text n FROM obligations WHERE company_id=$1 AND document_id IS NULL AND is_cancelled=FALSE AND recognized_on BETWEEN $2 AND $3 AND source_type='manual'`;

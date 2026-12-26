@@ -35,10 +35,13 @@ export class PurchasesService {
       t.transaction_date::text,t.description,t.bank_reference
       FROM document_settlements s JOIN bank_transactions t ON t.id=s.bank_transaction_id AND t.company_id=s.company_id
       WHERE s.company_id=$1 ORDER BY s.created_at DESC`,[companyId]);
+    const {rows:custodyPayments}=await this.db.query(`SELECT p.id,p.document_id,p.custody_id,p.amount::text,p.payment_date::text,p.note
+      FROM custody_obligation_payments p WHERE p.company_id=$1 AND p.reversed_at IS NULL ORDER BY p.payment_date DESC,p.created_at DESC`,[companyId]);
     const today=operationalDate();
     return {purchases:rows.map(row=>{
       const history=settlements.filter(item=>item.document_id===row.id);
-      const paid=history.reduce((sum,item)=>sum+cents(String(item.amount)),0n);
+      const custodyHistory=custodyPayments.filter(item=>item.document_id===row.id);
+      const paid=history.reduce((sum,item)=>sum+cents(String(item.amount)),0n)+custodyHistory.reduce((sum,item)=>sum+cents(String(item.amount)),0n);
       const original=cents(row.payable_original_amount??row.total_amount);
       const remaining=original>paid?original-paid:0n;
       let financialState:'open'|'partial'|'paid'|'overdue'|null=null;
@@ -48,7 +51,7 @@ export class PurchasesService {
       return {...row,paid_amount:money(paid),remaining_amount:row.payable_id&&!row.is_cancelled?money(remaining):null,
         vat_review_status:row.vat_review_status??'missing',
         financial_state:financialState,payable_cancelled:row.is_cancelled===true,
-        payable_relationship:row.payable_id?(row.is_cancelled?'linked_cancelled':'linked_active'):'not_created',settlement_history:history};
+        payable_relationship:row.payable_id?(row.is_cancelled?'linked_cancelled':'linked_active'):'not_created',settlement_history:history,custody_payment_history:custodyHistory};
     })};
   }
 }

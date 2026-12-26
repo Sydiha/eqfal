@@ -42,6 +42,9 @@ export class ObligationAgingService {
               CASE WHEN o.source_type='document'
                 THEN COALESCE((SELECT SUM(s.amount) FROM document_settlements s JOIN bank_transactions t ON t.id=s.bank_transaction_id AND t.company_id=s.company_id
                                WHERE s.document_id=o.document_id AND s.company_id=o.company_id AND t.transaction_date<=$2::date),0)
+                   -- custody payments count from their payment date until their effective reversal date (no retroactive change of earlier as-of dates)
+                   +COALESCE((SELECT SUM(p.amount) FROM custody_obligation_payments p WHERE p.document_id=o.document_id AND p.company_id=o.company_id
+                               AND p.payment_date<=$2::date AND (p.reversed_at IS NULL OR p.reversal_date>$2::date)),0)
                 ELSE COALESCE((SELECT SUM(s.amount) FROM obligation_settlements s JOIN bank_transactions t ON t.id=s.bank_transaction_id AND t.company_id=s.company_id
                                WHERE s.obligation_id=o.id AND s.company_id=o.company_id AND t.transaction_date<=$2::date),0)
               END::text settled_amount

@@ -220,7 +220,9 @@ export class DocumentSettlementService {
       this.repo.list(documentId, companyId),
     ]);
     const total = document.total_amount === null ? null : moneyToCents(document.total_amount);
-    const settled = moneyToCents(settledAmount);
+    const custodyPaid = moneyToCents((await this.db.query<{ total: string }>(
+      'SELECT COALESCE(SUM(amount),0)::text total FROM custody_obligation_payments WHERE document_id=$1 AND company_id=$2 AND reversed_at IS NULL', [documentId, companyId])).rows[0]!.total);
+    const settled = moneyToCents(settledAmount) + custodyPaid;
     const remaining = total === null ? null : total > settled ? total - settled : 0n;
     const paymentStatus = total === null || settled === 0n ? 'unpaid' : settled < total ? 'partially_paid' : 'paid';
     return {
@@ -256,7 +258,9 @@ export class DocumentSettlementService {
       const match = await this.repo.match(transactionId, documentId, companyId, client);
       if (!match) throw new DocumentSettlementConflictError('Bank transaction must be matched to this document first');
 
-      const before = moneyToCents(await this.repo.settledTotal(documentId, companyId, client));
+      const custodyPaid = moneyToCents((await client.query<{ total: string }>(
+        'SELECT COALESCE(SUM(amount),0)::text total FROM custody_obligation_payments WHERE document_id=$1 AND company_id=$2 AND reversed_at IS NULL', [documentId, companyId])).rows[0]!.total);
+      const before = moneyToCents(await this.repo.settledTotal(documentId, companyId, client)) + custodyPaid;
       const requested = moneyToCents(amount);
       const bankAmount = moneyToCents(transaction.amount.replace(/^-/, ''));
       const allocated = moneyToCents(await this.repo.transactionAllocatedTotal(transactionId, companyId, client));
