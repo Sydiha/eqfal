@@ -2,6 +2,9 @@ import { Pool, PoolClient } from 'pg';
 import { operationalDate } from '../../operational-date';
 import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import { assertAccountingDateWritable } from '../monthly-close/accounting-period.guard';
+import { findReferencingTable } from '../../shared/delete-guard';
+import { custodyPaymentCashFlowIssue } from '../accounting/custody-payment-cash-flow';
+import { resolveCustodyLedgerAccount } from '../accounting/custody-posting';
 import { reverseJournalInTransaction } from '../accounting/journal-reversal';
 import { JournalPostingValidationError, JournalReversalBlockedError } from '../accounting/journal-posting-errors';
 
@@ -12,7 +15,7 @@ import { JournalPostingValidationError, JournalReversalBlockedError } from '../a
  * errors and again by the database (migration 148) for concurrent or direct writes.
  */
 export class CustodyPaymentError extends Error {
-  constructor(readonly status: 400 | 404 | 409, message: string, readonly code: string) { super(message); }
+  constructor(readonly status: 400 | 403 | 404 | 409, message: string, readonly code: string) { super(message); }
 }
 const AMOUNT_RE = /^\d{1,16}(?:\.\d{1,2})?$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -92,6 +95,8 @@ export class CustodyPaymentService {
       if ((await c.query('SELECT 1 FROM custody_document_allocations WHERE document_id=$1 AND company_id=$2', [input.documentId, companyId])).rows.length) {
         throw new CustodyPaymentError(409, 'Document already has a legacy custody allocation', 'CUSTODY_PAYMENT_LEGACY_ALLOCATION_EXISTS');
       }
+      const cashFlow = await custodyPaymentCashFlowIssue(c, companyId, ob.id, await resolveCustodyLedgerAccount(c, companyId, false));
+      if (cashFlow) throw new CustodyPaymentError(409, cashFlow.message, cashFlow.code);
       if (input.paymentDate < ob.recognized_on) throw new CustodyPaymentError(409, 'Payment date cannot precede the obligation recognition date', 'CUSTODY_PAYMENT_DATE_BEFORE_OBLIGATION');
       if (input.paymentDate < funding.transaction_date) throw new CustodyPaymentError(409, 'Payment date cannot precede the custody funding date', 'CUSTODY_PAYMENT_DATE_BEFORE_FUNDING');
       await assertAccountingDateWritable(companyId, input.paymentDate, c);
@@ -141,7 +146,7 @@ export class CustodyPaymentService {
       const journal = (await c.query<{ id: string; status: string; accounting_date: string }>(
         "SELECT id,status,accounting_date::text FROM journal_entries WHERE company_id=$1 AND source_type='custody_payment' AND source_id=$2 FOR UPDATE", [companyId, paymentId])).rows[0];
       if (!journal || journal.status !== 'posted') {
-        throw new CustodyPaymentError(409, 'Only a payment with a posted journal can be reversed; remove a payment without a journal, or post its draft journal first', 'CUSTODY_PAYMENT_JOURNAL_NOT_POSTED');
+        throw new CustodyPaymentError(409, 'Only a payment with a posted journal can be reversed; cancel an unposted payment instead', 'CUSTODY_PAYMENT_JOURNAL_NOT_POSTED');
       }
       if (input.reversalDate < payment.payment_date) throw new CustodyPaymentError(400, 'Reversal date cannot precede the payment date', 'CUSTODY_PAYMENT_REVERSAL_DATE_BEFORE_PAYMENT');
       await assertAccountingDateWritable(companyId, input.reversalDate, c);
@@ -165,8 +170,12 @@ export class CustodyPaymentService {
     });
   }
 
-  /** An unposted payment (no journal of any status) can be removed; once a journal exists the payment is corrected only by reversal. */
-  async remove(custodyId: string, paymentId: string, companyId: string, actor: string, reasonValue: string): Promise<void> {
+  /**
+   * Cancels an unposted payment. Its draft journal, if any, is deleted in the same transaction, which releases the document, the custody balance and the
+   * obligation together. A posted journal is never deleted: the payment is then corrected only by reversal. Locks: custody -> document -> payment -> journal,
+   * so a concurrent posting either finishes first (this is refused) or finds the journal gone.
+   */
+  async remove(custodyId: string, paymentId: string, companyId: string, actor: string, reasonValue: string, canDeleteJournal: boolean): Promise<void> {
     const reason = reasonValue.trim();
     if (!reason || reason.length > 500) throw new CustodyPaymentError(400, 'A reason of 1-500 characters is required', 'CUSTODY_PAYMENT_REASON_INVALID');
     await this.run(async (c) => {
@@ -178,14 +187,27 @@ export class CustodyPaymentService {
         'SELECT id,custody_id,document_id,obligation_id,amount::text,payment_date::text,note,created_by_user_id,created_at,reversed_at,reversal_date::text,reversal_reason,reversal_journal_id FROM custody_obligation_payments WHERE id=$1 AND custody_id=$2 AND company_id=$3 FOR UPDATE',
         [paymentId, custodyId, companyId])).rows[0]!;
       if (payment.reversed_at) throw new CustodyPaymentError(409, 'Custody payment is already reversed', 'CUSTODY_PAYMENT_ALREADY_REVERSED');
-      if ((await c.query("SELECT 1 FROM journal_entries WHERE company_id=$1 AND source_type='custody_payment' AND source_id=$2", [companyId, paymentId])).rows.length) {
-        throw new CustodyPaymentError(409, 'The payment has a journal; post it if it is still a draft, then reverse the payment', 'CUSTODY_PAYMENT_HAS_JOURNAL');
-      }
+      const journal = (await c.query<{ id: string; status: string; accounting_date: string; description: string; reference: string | null }>(
+        "SELECT id,status,accounting_date::text,description,reference FROM journal_entries WHERE company_id=$1 AND source_type='custody_payment' AND source_id=$2 FOR UPDATE", [companyId, paymentId])).rows[0];
+      if (journal && journal.status !== 'draft') throw new CustodyPaymentError(409, 'The payment journal is posted; reverse the payment instead', 'CUSTODY_PAYMENT_HAS_JOURNAL');
+      if (journal && !canDeleteJournal) throw new CustodyPaymentError(403, 'Cancelling a payment with a draft journal also requires the journal deletion permission', 'CUSTODY_PAYMENT_JOURNAL_DELETE_FORBIDDEN');
       await assertAccountingDateWritable(companyId, payment.payment_date, c);
+      if (journal) {
+        if (journal.accounting_date !== payment.payment_date) await assertAccountingDateWritable(companyId, journal.accounting_date, c);
+        const reference = await findReferencingTable(c, 'journal_entries', journal.id, companyId, ['journal_lines']);
+        if (reference) throw new CustodyPaymentError(409, 'The draft journal is used by another record', 'CUSTODY_PAYMENT_JOURNAL_REFERENCED');
+        const lines = (await c.query<{ account_id: string; debit: string; credit: string; memo: string | null; sequence: number }>(
+          'SELECT account_id,debit::text,credit::text,memo,sequence FROM journal_lines WHERE journal_entry_id=$1 AND company_id=$2 ORDER BY sequence', [journal.id, companyId])).rows;
+        await c.query("DELETE FROM journal_entries WHERE id=$1 AND company_id=$2 AND status='draft'", [journal.id, companyId]);
+        await this.audit.logEvent({
+          company_id: companyId, actor_user_id: actor, action: 'journal.delete', entity_type: 'journal_entry', entity_id: journal.id,
+          before_data: { ...journal, source_type: 'custody_payment', source_id: paymentId, lines }, after_data: null, reason,
+        }, c);
+      }
       await c.query('DELETE FROM custody_obligation_payments WHERE id=$1 AND custody_id=$2 AND company_id=$3', [paymentId, custodyId, companyId]);
       await this.audit.logEvent({
         company_id: companyId, actor_user_id: actor, action: 'custody.payment.remove', entity_type: 'custody', entity_id: custodyId,
-        before_data: { payment_id: paymentId, document_id: payment.document_id, amount: payment.amount, payment_date: payment.payment_date }, after_data: { reason },
+        before_data: { payment_id: paymentId, document_id: payment.document_id, amount: payment.amount, payment_date: payment.payment_date, draft_journal_id: journal?.id ?? null }, after_data: { reason },
       }, c);
     });
   }

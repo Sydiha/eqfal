@@ -3,6 +3,7 @@ import { resolveBankLedgerAccount } from './personal-payment-posting';
 import { toCents } from '../banking/bank-reconciliation-core';
 import { JournalPostingValidationError } from './journal-posting-errors';
 import type { OperationalSource } from './operational-sources';
+import { custodyPaymentCashFlowIssue } from './custody-payment-cash-flow';
 
 /**
  * Accounting contract of employee custody advances (D4/Q5, Owner policy 2026-10-27). The custody ledger account is a CURRENT ASSET configured explicitly
@@ -56,6 +57,8 @@ export async function assertCustodyJournalControls(client: Runner, companyId: st
         WHERE r.company_id=$1 AND r.source_type='obligation' AND r.source_id=$2 AND r.status='posted'
           AND l.account_id=$3 AND l.credit>0 AND a.account_type='liability' LIMIT 1`, [companyId, obligationId, payable.account_id])).rows.length > 0;
     if (!recognised) throw fail('Custody payment journal must debit the payable account credited by the posted recognition journal of the document obligation');
+    const cashFlow = await custodyPaymentCashFlowIssue(client, companyId, obligationId, custodyAccount);
+    if (cashFlow) throw fail(`${cashFlow.message} [${cashFlow.code}]`);
     return;
   }
   if (source.source_type === 'custody_allocation') {

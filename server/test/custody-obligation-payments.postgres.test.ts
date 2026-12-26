@@ -95,14 +95,14 @@ describeDatabase('custody obligation payments and reversal (PostgreSQL)', () => 
       [co.id, co.owner.id, `d-${randomUUID()}`, 'e'.repeat(64), date, total, co.supplier]))[0]!.id;
   }
   /** Document + confirmed payable obligation + posted recognition journal: expense and input VAT recognised in full, once. */
-  async function recognised(co: Co, net: string, vat: string, date: string) {
+  async function recognised(co: Co, net: string, vat: string, date: string, debitAccount = co.a.expense) {
     const total = (num(net) + num(vat)).toFixed(2);
     const doc = await vatExpenseDoc(co, total, date);
     if (num(vat) > 0) {
       ok(await req(co, 'PUT', `/documents/${doc}/vat-review`, { tax_date: date, treatment: 'standard', taxable_amount: net, vat_amount: vat, review_status: 'reviewed', recoverability_status: 'fully_recoverable', recoverable_vat_amount: vat }), 200);
     }
     const ob = ok(await req(co, 'POST', '/obligations', { direction: 'payable', counterparty_id: co.supplier, document_id: doc, original_amount: total, recognized_on: date, verification_status: 'confirmed', source_type: 'document' })).id as string;
-    const lines: Array<[string, string, string] | [string, string, string, string]> = [[co.a.expense, net, '0']];
+    const lines: Array<[string, string, string] | [string, string, string, string]> = [[debitAccount, net, '0']];
     if (num(vat) > 0) lines.push([co.a.vatIn, vat, '0', 'VAT_INPUT']);
     lines.push([co.a.ap, '0', total]);
     const recognition = await journal(co, date, lines, { source_type: 'obligation', source_id: ob });
@@ -465,5 +465,145 @@ describeDatabase('custody obligation payments and reversal (PostgreSQL)', () => 
     const inClosedYear = await pay(co, c, inv.doc, '10.00', '2025-12-21');
     expect(inClosedYear.status, JSON.stringify(inClosedYear.json)).toBe(409);
     expect((await pay(co, c, inv.doc, '10.00', '2026-01-06')).status).toBe(201);
+  });
+
+  /** Draft journal of a payment (not posted). */
+  async function draftFor(co: Co, payment: string, amount: string, date: string) {
+    const j = ok(await req(co, 'POST', '/journals', { fiscal_year_id: co.fy, accounting_date: date, description: 'draft', source_type: 'custody_payment', source_id: payment }));
+    ok(await req(co, 'PUT', `/journals/${j.id}/lines`, { lines: [{ account_id: co.a.ap, debit: amount, credit: '0', memo: null }, { account_id: co.a.custody, debit: '0', credit: amount, memo: null }] }, { 'if-match': String(j.version ?? 1) }), 200);
+    return j.id as string;
+  }
+  const paymentRows = (co: Co, id: string) => h.count('SELECT COUNT(*) n FROM custody_obligation_payments WHERE company_id=$1 AND id=$2', [co.id, id]);
+  const journalRows = (co: Co, payment: string) => h.count("SELECT COUNT(*) n FROM journal_entries WHERE company_id=$1 AND source_type='custody_payment' AND source_id=$2", [co.id, payment]);
+
+  it('cancelling an unposted payment removes its draft journal and releases document and custody together; a posted one is only reversed', async () => {
+    const co = await setup('cancel');
+    await journal(co, '2026-01-01', [[co.a.bank, String(CAPITAL), '0'], [co.a.capital, '0', String(CAPITAL)]]);
+    const inv = await recognised(co, '1000.00', '150.00', '2026-01-10');
+    const c = await fundCustody(co, '2026-01-12', '1150.00');
+    const before = await tb(co);
+    const created = ok(await pay(co, c, inv.doc, '1150.00', '2026-01-20'));
+    const id = created.payment.id as string;
+    const draft = await draftFor(co, id, '1150.00', '2026-01-20');
+    expect((await pay(co, c, inv.doc, '0.01', '2026-01-21')).status).toBe(409); // fully reserved
+
+    // deleting a journal stays a separate permission: refused as a whole, nothing is half removed
+    const manager = await h.user('cancel-manager'); await h.member(co.id, manager.id, ['custody.view', 'custody.manage']); await manager.client.login();
+    const denied = await manager.client.req('DELETE', `/custodies/${c}/payments/${id}`, { reason: 'x' });
+    expect([denied.status, denied.json.code]).toEqual([403, 'CUSTODY_PAYMENT_JOURNAL_DELETE_FORBIDDEN']);
+    expect([await paymentRows(co, id), await journalRows(co, id)]).toEqual([1, 1]);
+
+    const cancelled = ok(await req(co, 'DELETE', `/custodies/${c}/payments/${id}`, { reason: 'wrong amount' }), 200);
+    expect(cancelled).toMatchObject({ remaining_amount: '1150.00', paid_amount: '0.00' });
+    expect([await paymentRows(co, id), await journalRows(co, id)]).toEqual([0, 0]);
+    expect(await h.count('SELECT COUNT(*) n FROM journal_lines WHERE journal_entry_id=$1', [draft])).toBe(0);
+    expect(ok(await req(co, 'GET', `/documents/${inv.doc}/settlements`), 200).remaining_amount).toBe('1150.00');
+    expect(await aging(co, '2026-01-31')).toBe(TOTAL);
+    expect(await tb(co)).toEqual(before); // no ledger effect
+    const audit = await h.q<{ action: string; reason: string | null; before_data: any }>("SELECT action,reason,before_data FROM audit_log WHERE company_id=$1 AND action IN ('journal.delete','custody.payment.remove')", [co.id]);
+    expect(audit.map((x) => x.action).sort()).toEqual(['custody.payment.remove', 'journal.delete']);
+    expect(audit.find((x) => x.action === 'journal.delete')!.before_data.lines).toHaveLength(2);
+
+    // the whole amount is available again; once posted, cancellation is refused and nothing changes
+    const paid = await payPosted(co, c, inv.doc, '1150.00', '2026-01-22');
+    const refused = await req(co, 'DELETE', `/custodies/${c}/payments/${paid.paymentId}`, { reason: 'x' });
+    expect([refused.status, refused.json.code]).toEqual([409, 'CUSTODY_PAYMENT_HAS_JOURNAL']);
+    expect([await paymentRows(co, paid.paymentId), await journalRows(co, paid.paymentId)]).toEqual([1, 1]);
+  });
+
+  it('cancellation races: against posting and against creating the draft journal, a journal never outlives its payment', async () => {
+    const co = await setup('cancel-race');
+    await journal(co, '2026-01-01', [[co.a.bank, String(CAPITAL), '0'], [co.a.capital, '0', String(CAPITAL)]]);
+    const inv = await recognised(co, '1000.00', '150.00', '2026-01-10');
+    const c = await fundCustody(co, '2026-01-12', '1150.00');
+    for (let i = 0; i < 10; i++) {
+      const id = ok(await pay(co, c, inv.doc, '10.00', '2026-01-20')).payment.id as string;
+      const draft = await draftFor(co, id, '10.00', '2026-01-20');
+      const [post, cancel] = await Promise.all([req(co, 'POST', `/journals/${draft}/post`, {}), req(co, 'DELETE', `/custodies/${c}/payments/${id}`, { reason: 'race' })]);
+      expect([post.status === 200, cancel.status === 200].filter(Boolean).length, JSON.stringify([post.json, cancel.json])).toBe(1);
+      const left = post.status === 200 ? 1 : 0;
+      expect([await paymentRows(co, id), await journalRows(co, id)]).toEqual([left, left]);
+
+      const other = ok(await pay(co, c, inv.doc, '10.00', '2026-01-20')).payment.id as string;
+      const [, removed] = await Promise.all([
+        req(co, 'POST', '/journals', { fiscal_year_id: co.fy, accounting_date: '2026-01-20', description: 'r', source_type: 'custody_payment', source_id: other }),
+        req(co, 'DELETE', `/custodies/${c}/payments/${other}`, { reason: 'race' }),
+      ]);
+      expect(removed.status, JSON.stringify(removed.json)).toBe(200);
+      expect([await paymentRows(co, other), await journalRows(co, other)]).toEqual([0, 0]);
+    }
+    await expect(h.q("INSERT INTO journal_entries(company_id,fiscal_year_id,accounting_date,description,source_type,source_id,created_by) VALUES($1,$2,'2026-01-20','orphan','custody_payment',$3,$4)", [co.id, co.fy, randomUUID(), co.owner.id])).rejects.toThrow(/active custody payment/);
+  });
+
+  const asset = async (co: Co, category = 'investing') => {
+    const id = await h.account(co.id, 'EQUIP', 'asset', 'non_current_asset');
+    await h.q('UPDATE accounts SET cash_flow_category=$2 WHERE id=$1', [id, category]);
+    return id;
+  };
+  const cf = async (co: Co, from: string, to: string) => {
+    const s = ok(await req(co, 'GET', `/financial-statements/cash-flow?fiscal_year_id=${co.fy}&start_date=${from}&end_date=${to}`), 200);
+    expect(s.reconciliation.balanced).toBe(true);
+    return [s.operating_cash_flow, s.investing_cash_flow, s.financing_cash_flow];
+  };
+
+  it('asset bought on credit and paid from a cash custody and the bank: investing is exactly the asset cost, once, through reversal and repayment', async () => {
+    const co = await setup('asset-cash');
+    await h.q("UPDATE accounts SET cash_role='cash' WHERE id=$1", [co.a.custody]);
+    const equip = await asset(co);
+    await journal(co, '2026-01-01', [[co.a.bank, String(CAPITAL), '0'], [co.a.capital, '0', String(CAPITAL)]]);
+    const inv = await recognised(co, '1000.00', '150.00', '2026-01-10', equip);
+    const c = await fundCustody(co, '2026-01-12', '800.00');
+    expect(await cf(co, '2026-01-02', '2026-01-12')).toEqual(['0.00', '0.00', '0.00']); // purchase on credit and funding are not cash flows
+    // bank 400 on Jan 15: asset share 1,000 x 400/1,150 = 347.83, VAT share 52.17
+    const tx = await bankTx(co, '2026-01-15', '-400.00');
+    ok(await req(co, 'POST', `/bank-transactions/${tx}/allocations`, { allocations: [{ document_id: inv.doc, amount: '400.00' }] }));
+    const settlement = (await h.q<{ id: string }>('SELECT id FROM document_settlements WHERE bank_transaction_id=$1', [tx]))[0]!.id;
+    await journal(co, '2026-01-15', [[co.a.ap, '400.00', '0'], [co.a.bank, '0', '400.00']], { source_type: 'document_settlement', source_id: settlement });
+    // custody 500 on Jan 20: cumulative 900 -> 782.61, so this payment is 434.78 investing and 65.22 operating
+    const p = await payPosted(co, c, inv.doc, '500.00', '2026-01-20');
+    expect(await cf(co, '2026-01-15', '2026-01-19')).toEqual(['-52.17', '-347.83', '0.00']);
+    expect(await cf(co, '2026-01-20', '2026-01-31')).toEqual(['-65.22', '-434.78', '0.00']);
+    // the February reversal is a February inflow of the same split; January is not restated
+    ok(await reverse(co, c, p.paymentId, '2026-02-10'), 200);
+    expect(await cf(co, '2026-02-01', '2026-02-28')).toEqual(['65.22', '434.78', '0.00']);
+    expect(await cf(co, '2026-01-20', '2026-01-31')).toEqual(['-65.22', '-434.78', '0.00']);
+    // repayment of the remaining 750 on March 5: 1,000 - 347.83 = 652.17
+    await payPosted(co, c, inv.doc, '750.00', '2026-03-05');
+    expect(await cf(co, '2026-03-01', '2026-03-31')).toEqual(['-97.83', '-652.17', '0.00']);
+    expect(await cf(co, '2026-01-01', '2026-12-31')).toEqual(['-150.00', '-1000.00', `${CAPITAL}.00`]);
+    // expense invoices paid from the same custody stay operating
+    const exp = await recognised(co, '40.00', '0.00', '2026-04-01');
+    await payPosted(co, c, exp.doc, '40.00', '2026-04-02');
+    expect(await cf(co, '2026-04-01', '2026-04-30')).toEqual(['-40.00', '0.00', '0.00']);
+  });
+
+  it('asset purchase from a custody that is not cash is refused at creation and posting, and the statement never hides it after a re-classification', async () => {
+    const co = await setup('asset-noncash');
+    const equip = await asset(co, 'unmapped');
+    await journal(co, '2026-01-01', [[co.a.bank, String(CAPITAL), '0'], [co.a.capital, '0', String(CAPITAL)]]);
+    const inv = await recognised(co, '1000.00', '150.00', '2026-01-10', equip);
+    const c = await fundCustody(co, '2026-01-12', '2000.00');
+    const code = async () => { const r = await pay(co, c, inv.doc, '500.00', '2026-01-20'); return [r.status, r.json.code]; };
+    expect(await code()).toEqual([409, 'CUSTODY_PAYMENT_ASSET_UNCLASSIFIED']);
+    await h.q("UPDATE accounts SET cash_flow_category='investing' WHERE id=$1", [equip]);
+    expect(await code()).toEqual([409, 'CUSTODY_PAYMENT_ASSET_UNSUPPORTED']);
+    expect(await h.count('SELECT COUNT(*) n FROM custody_obligation_payments WHERE company_id=$1', [co.id])).toBe(0);
+    // an ordinary expense is still payable from the same custody
+    const exp = await recognised(co, '40.00', '0.00', '2026-01-15');
+    await payPosted(co, c, exp.doc, '40.00', '2026-01-20');
+
+    const role = (value: string) => h.q('UPDATE accounts SET cash_role=$2 WHERE id=$1', [co.a.custody, value]);
+    await role('cash');
+    const id = ok(await pay(co, c, inv.doc, '500.00', '2026-01-20')).payment.id as string;
+    const draft = await draftFor(co, id, '500.00', '2026-01-20');
+    await role('non_cash');
+    const post = await req(co, 'POST', `/journals/${draft}/post`, {});
+    expect([post.status, String(post.json.error)]).toEqual([400, expect.stringContaining('CUSTODY_PAYMENT_ASSET_UNSUPPORTED')]);
+    await role('cash');
+    ok(await req(co, 'POST', `/journals/${draft}/post`, {}), 200);
+    await role('non_cash');
+    const blocked = await cashFlow(co);
+    expect(blocked.status, JSON.stringify(blocked.json)).toBe(409);
+    expect(blocked.json.code).toBe('CASH_FLOW_CLASSIFICATION_BLOCKED');
   });
 });

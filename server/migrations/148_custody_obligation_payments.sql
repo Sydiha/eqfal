@@ -11,7 +11,8 @@
 -- Existing rows are not modified; no data is moved. New triggers on document_settlements and custody_document_allocations apply to rows written from now on.
 -- Rollback (only while custody_obligation_payments is empty): DROP TRIGGER document_settlement_shared_cap_guard ON document_settlements;
 --   DROP TRIGGER custody_allocation_exclusivity_guard ON custody_document_allocations; DROP TRIGGER obligation_custody_payment_guard ON obligations;
---   DROP TABLE custody_obligation_payments; DROP FUNCTION custody_payment_guard(), document_settlement_shared_cap_guard(), custody_allocation_exclusivity_guard(), obligation_custody_payment_guard();
+--   DROP TRIGGER custody_payment_journal_source_guard ON journal_entries;
+--   DROP TABLE custody_obligation_payments; DROP FUNCTION custody_payment_journal_source_guard(), custody_payment_guard(), document_settlement_shared_cap_guard(), custody_allocation_exclusivity_guard(), obligation_custody_payment_guard();
 --   then restore journal_reversal_guard() from migration 147.
 
 CREATE TABLE custody_obligation_payments (
@@ -179,3 +180,13 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
+
+-- A payment journal needs a live payment. The row lock orders it with a concurrent cancellation, so cancelling never leaves an orphan draft journal.
+CREATE FUNCTION custody_payment_journal_source_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM 1 FROM custody_obligation_payments p WHERE p.id=NEW.source_id AND p.company_id=NEW.company_id AND p.reversed_at IS NULL FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'custody payment journal needs an active custody payment' USING ERRCODE='23505'; END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER custody_payment_journal_source_guard BEFORE INSERT ON journal_entries
+  FOR EACH ROW WHEN (NEW.source_type='custody_payment') EXECUTE FUNCTION custody_payment_journal_source_guard();

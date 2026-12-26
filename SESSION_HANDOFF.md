@@ -8,16 +8,15 @@ Custody payments of expense obligations and their reversal (accrual model B), ap
 
 ## Completed This Session
 - Migration 148: `custody_obligation_payments`, shared document cap (bank + custody), custody cap, exclusivity with legacy allocations, obligation cancellation guard, reversal guard.
-- API: `POST /custodies/:id/payments`, `POST /custodies/:id/payments/:paymentId/reverse`, `DELETE /custodies/:id/payments/:paymentId` (only without a journal). Journal source `custody_payment`: Dr payable / Cr custody.
+- API: `POST /custodies/:id/payments`, `POST /custodies/:id/payments/:paymentId/reverse`, `DELETE /custodies/:id/payments/:paymentId` (unposted only; deletes the draft journal in the same transaction, which also needs `accounting.journal.delete`). Journal source `custody_payment`: Dr payable / Cr custody.
 - As-of readers (aging, annual closing) count a payment from its date until its reversal date.
 
 ## Current Decisions
 Expense and input VAT are recognised once, in full, by the obligation journal; payments and reversals never touch them. Legacy allocations are unchanged. No generic or automatic suppliers.
 
 ## Open Item (not fixed)
-1. A long-term asset bought on credit and paid from custody is not reclassified to investing in the cash flow statement.
-2. A payment whose journal is still a draft cannot be removed: post the draft, then reverse the payment.
-3. Older: Home "recent transactions" amount cut off on mobile; Obligations English filters arrow; `opening-balance-exceptions.migration.postgres.test.ts` race under load; `created_at::date` in the audit package and home alerts follows the database zone.
+1. An asset purchase can be paid from custody only when the custody ledger account is classified as cash; otherwise it is refused (`CUSTODY_PAYMENT_ASSET_UNSUPPORTED`). Legacy custody allocations of assets are unchanged and are not covered by this rule.
+2. Older: Home "recent transactions" amount cut off on mobile; Obligations English filters arrow; `opening-balance-exceptions.migration.postgres.test.ts` race under load; `created_at::date` in the audit package and home alerts follows the database zone.
 
 ## Next Exact Step
 Owner review and merge decision on the EQFAL-CUSTODY-002 PR. Then the UI task for custody payments. Migration 148 needs Owner approval before any shared environment (server start applies pending migrations).
