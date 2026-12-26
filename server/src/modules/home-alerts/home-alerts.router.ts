@@ -52,7 +52,7 @@ export class HomeAlertsService {
         FROM obligations o
         LEFT JOIN (SELECT company_id,obligation_id,SUM(amount) settled FROM obligation_settlements GROUP BY company_id,obligation_id) os
           ON os.company_id=o.company_id AND os.obligation_id=o.id
-        LEFT JOIN (SELECT company_id,document_id,SUM(amount) settled FROM document_settlements GROUP BY company_id,document_id) ds
+        LEFT JOIN (SELECT company_id,document_id,SUM(amount) settled FROM (SELECT company_id,document_id,amount FROM document_settlements UNION ALL SELECT company_id,document_id,amount FROM custody_obligation_payments WHERE reversed_at IS NULL) x GROUP BY company_id,document_id) ds
           ON ds.company_id=o.company_id AND ds.document_id=o.document_id
         WHERE o.company_id=$1
       ) SELECT
@@ -143,7 +143,7 @@ export class HomeAlertsService {
           o.original_amount+obligation_adjustment_net(o.id,o.company_id)-COALESCE(CASE WHEN o.source_type='document' THEN ds.settled ELSE os.settled END,0) remaining
         FROM obligations o
         LEFT JOIN (SELECT company_id,obligation_id,SUM(amount) settled FROM obligation_settlements GROUP BY company_id,obligation_id) os ON os.company_id=o.company_id AND os.obligation_id=o.id
-        LEFT JOIN (SELECT company_id,document_id,SUM(amount) settled FROM document_settlements GROUP BY company_id,document_id) ds ON ds.company_id=o.company_id AND ds.document_id=o.document_id
+        LEFT JOIN (SELECT company_id,document_id,SUM(amount) settled FROM (SELECT company_id,document_id,amount FROM document_settlements UNION ALL SELECT company_id,document_id,amount FROM custody_obligation_payments WHERE reversed_at IS NULL) x GROUP BY company_id,document_id) ds ON ds.company_id=o.company_id AND ds.document_id=o.document_id
         WHERE o.company_id=$1
       ) SELECT r.id,c.name,r.due_on::text,r.remaining::text,r.direction,($2::date-r.due_on) days
         FROM remaining r JOIN counterparties c ON c.id=r.counterparty_id AND c.company_id=$1

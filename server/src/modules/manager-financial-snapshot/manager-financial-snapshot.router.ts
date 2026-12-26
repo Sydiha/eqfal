@@ -90,7 +90,7 @@ export class ManagerFinancialSnapshotService {
           FROM obligations o
           LEFT JOIN (SELECT company_id,obligation_id,SUM(amount) settled FROM obligation_settlements GROUP BY company_id,obligation_id) os
             ON os.company_id=o.company_id AND os.obligation_id=o.id
-          LEFT JOIN (SELECT company_id,document_id,SUM(amount) settled FROM document_settlements GROUP BY company_id,document_id) ds
+          LEFT JOIN (SELECT company_id,document_id,SUM(amount) settled FROM (SELECT company_id,document_id,amount FROM document_settlements UNION ALL SELECT company_id,document_id,amount FROM custody_obligation_payments WHERE reversed_at IS NULL) x GROUP BY company_id,document_id) ds
             ON ds.company_id=o.company_id AND ds.document_id=o.document_id
           WHERE o.company_id=$1 AND NOT o.is_cancelled AND o.verification_status='confirmed'
         )
