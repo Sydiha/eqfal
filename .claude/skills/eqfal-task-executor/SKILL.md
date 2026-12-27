@@ -27,7 +27,7 @@ Require:
 8. Run typecheck when relevant.
 9. Run build or full test suite only when required by the task, affected surface, or CI.
 10. Functional validation proportional to risk (isolated temporary database if needed); for visual changes check desktop and mobile, Arabic RTL and English LTR where applicable.
-11. Self-review the actual diff (scope, security, tenant isolation, permissions, audit, accounting integrity). Report unavailable checks honestly.
+11. For sensitive/financial diffs, `eqfal-verify` step 1 applies (`risk-triage.js` + `financial-invariants.md`): trace direct dependents only, run the applicable adversarial checks, and add regression coverage. Low-risk tasks skip this. Self-review the actual diff (scope, security, tenant isolation, permissions, audit, accounting integrity). Report unavailable checks honestly.
 12. If validation fails because of this task and the fix remains inside scope and risk boundary, diagnose, fix, and retest automatically without asking again.
 13. If the fix exceeds scope or crosses into a sensitive area, stop and report.
 14. Update `PROJECT_STATE.md` only when project/task state changed.

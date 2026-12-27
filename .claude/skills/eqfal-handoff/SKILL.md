@@ -36,7 +36,7 @@ Baseline:
 Branch:
 Commit SHA:
 Files changed:
-Tests:
+Tests: (executed/passed/failed/skipped/not verified, each separately)
 CI:
 Risks:
 Owner action:
