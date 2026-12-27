@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { fundCustodyFixture } from './helpers/custody-fixture';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -456,6 +457,7 @@ describeDatabase('invoice VAT V1 sales integration (PostgreSQL)', () => {
     const holder = creator;
     await q('INSERT INTO memberships (user_id, company_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [holder, co.id]);
     const custody = (await q(`INSERT INTO custody_advances (company_id, holder_user_id, created_by_user_id) VALUES ($1,$2,$2) RETURNING id`, [co.id, holder]))[0].id;
+    await fundCustodyFixture(q, co.id, custody, holder, '2026-01-01', '1000.00');
     const allocate = (docId: string) => q(`INSERT INTO custody_document_allocations (company_id, custody_id, document_id, amount, created_by_user_id) VALUES ($1,$2,$3,10,$4)`, [co.id, custody, docId, creator]);
     // (a) submitted invoice: blocked; approved invoice: blocked
     const d1 = await legacyDocument(co, { recognized: false, docDate: '2026-03-05' });

@@ -1,28 +1,24 @@
 # EQFAL Session Handoff
 
 **Date:** 2026-12-27
-**Session:** EQFAL-CUSTODY-002 (branch `claude/project-thread-eiuxf7`, base `5c0bedc`)
+**Session:** EQFAL-CUSTODY-003 (branch `claude/project-thread-7oo6u2`, base `98c453f`)
 
 ## Current Objective
-Custody payments of expense obligations and their reversal (accrual model B), approved by the Owner on 2026-12-26. Server and migration 148 only; UI is a separate task.
+Custody balance must be sufficient on every accounting date, not only today (defect found in PR #670). Owner approved D1, D2, D3 and migration 149 on 2026-12-27.
 
 ## Completed This Session
-- Migration 148: `custody_obligation_payments`, shared document cap (bank + custody), custody cap, exclusivity with legacy allocations, obligation cancellation guard, reversal guard.
-- API: `POST /custodies/:id/payments`, `POST /custodies/:id/payments/:paymentId/reverse`, `DELETE /custodies/:id/payments/:paymentId` (unposted only; deletes the draft journal in the same transaction, which also needs `accounting.journal.delete`). Journal source `custody_payment`: Dr payable / Cr custody.
-- Review blocker B1 fixed: bank settlements, active custody payments and approved personal payments share one outstanding balance (service and database, obligation row locked); bank candidates, settlement summary, purchases and personal payment lookups show it.
-- Database hardening in 148: a personal payment inserted already approved obeys the cap; `obligation_settlements` rows on document obligations are refused; the cap holds on every date, so a payment dated before the reversal of the payment it replaces is refused.
-- As-of readers (aging, annual closing) count a payment from its date until its reversal date.
+- Migration 149 (148 untouched): `custody_balance_events`, `custody_min_balance_from`, `custody_first_negative_date` (read-only diagnostic) and triggers on payments, returns, legacy allocations, document date, bank transaction date/amount, funding delete, custody journal dates. Reversal, unlinking and removals are never blocked. NOTICE reports custodies already negative; no row is changed.
+- Services: `custody-history.ts` check in payment create, `addReturn` and `allocate`; allocate needs a dated document; deadlock retry in custody service.
+- Tests: `custody-historical-balance.postgres.test.ts` (10 scenarios, independent ledger from posted journals); three older fixtures updated (`helpers/custody-fixture.ts`).
 
 ## Current Decisions
-Expense and input VAT are recognised once, in full, by the obligation journal; payments and reversals never touch them. Legacy allocations are unchanged. No generic or automatic suppliers.
+Same-day movements net at end of day. Undated legacy rows count from the start. Older invoices stay payable through the obligation path with a later payment date.
 
-## Open Item (not fixed)
-1. An asset purchase can be paid from custody only when the custody ledger account is classified as cash; otherwise it is refused (`CUSTODY_PAYMENT_ASSET_UNSUPPORTED`). Legacy custody allocations of assets are unchanged and are not covered by this rule.
-2. The custody balance cap uses today's balance: after a reversal, the same custody can pay another invoice with a date before the reversal, so the custody account can be in credit between the two dates.
-3. Older: Home "recent transactions" amount cut off on mobile; Obligations English filters arrow; `opening-balance-exceptions.migration.postgres.test.ts` race under load; `created_at::date` in the audit package and home alerts follows the database zone.
+## Open Item
+Raw document-date or bank-date updates can deadlock with the service (service retries; raw side aborts). Existing negative histories are reported only, not repaired. A real bank transaction dated before a reversal still cannot settle the same invoice (unchanged).
 
 ## Next Exact Step
-Owner review and merge decision on the EQFAL-CUSTODY-002 PR. Then the UI task for custody payments. Migration 148 needs Owner approval before any shared environment (server start applies pending migrations).
+Owner review and merge decision on the CUSTODY-003 PR. Migration 149 needs Owner approval before any shared environment (server start applies pending migrations).
 
 ## Do Not Repeat
-Do not re-plan the accounting model. Migration 147 is merged (PR #662).
+Do not re-plan the rule or modify migration 148.
