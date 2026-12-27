@@ -29,3 +29,30 @@ test('migrations require the Owner-approval warning', () => {
   const r = classify(['server/migrations/150_x.sql'], tests);
   assert.ok(r.warnings.some((w) => /Owner approval/.test(w)));
 });
+
+test('unknown backend module is NOT low risk', () => {
+  const r = classify(['server/src/modules/newthing/helper.ts'], tests, { 'server/src/modules/newthing/helper.ts': '+const x = 1;' });
+  assert.equal(r.risk, 'unclassified');
+  assert.ok(r.warnings.some((w) => /NOT low risk/.test(w)));
+});
+
+test('shared utility with financial terms is sensitive even on an unfamiliar path', () => {
+  const f = 'server/src/shared/money.ts';
+  const r = classify([f], tests, { [f]: '+export const round2 = (amount) => Math.round(amount*100)/100; // rounding of balance' });
+  assert.equal(r.risk, 'sensitive');
+  assert.deepEqual(r.semantic, [f]);
+});
+
+test('client code with financial terms is sensitive; without them stays low', () => {
+  const f = 'client/src/lib/format.ts';
+  assert.equal(classify([f], tests, { [f]: '+// rename label' }).risk, 'low');
+  assert.equal(classify([f], tests, { [f]: '+const total = outstanding - settled' }).risk, 'sensitive');
+});
+
+test('cosmetic CSS and docs stay low even when text mentions money', () => {
+  assert.equal(classify(['client/src/a.css', 'docs/VAT.md'], tests, { 'client/src/a.css': '+.amount{color:red}' }).risk, 'low');
+});
+
+test('unknown sql/config files are unclassified, not low', () => {
+  assert.equal(classify(['scripts/fix.sql'], tests, { 'scripts/fix.sql': '+select 1' }).risk, 'unclassified');
+});
