@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Pool } from 'pg';
 import { startHarness } from './helpers/http-pg';
 import { FiscalYearService } from '../src/modules/fiscal-years/fiscal-year.service';
 import { FiscalYearCloseBlockedError, getFiscalYearCloseReadiness } from '../src/modules/fiscal-years/fiscal-year-close-readiness';
@@ -130,48 +131,126 @@ describeDatabase('optional monthly closing policy (PostgreSQL)', () => {
     expect(await h.count("SELECT COUNT(*) n FROM audit_log WHERE company_id=$1 AND action LIKE 'monthly_close.%'", [w.company])).toBe(0);
   });
 
-  it('serializes monthly period creation behind annual close and rejects it after the close commits', async () => {
-    const w = await world(12, 'optional');
-    await h.q("DELETE FROM monthly_close_periods WHERE fiscal_year_id=$1 AND period_start='2026-12-01'", [w.fy]);
+  // Deterministic synchronisation: each concurrent operation runs on its own single-connection pool, so its backend pid is known.
+  // "Is waiting" is read for THAT pid only. A text match over pg_stat_activity is not safe: other test files run in parallel against
+  // the same database and can run a statement with the same text, which would be taken for this operation's wait.
+  type Isolated = { pid: number; pool: Pool; periods: { create: (...a: any[]) => Promise<unknown> }; years: FiscalYearService };
+  const isolated = async (): Promise<Isolated> => {
+    const pool = new Pool({ connectionString: process.env['DATABASE_URL'], max: 1 });
+    const c = await pool.connect();
+    const pid = Number((await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
+    c.release(); // the only connection stays in the pool, so every later query of this operation runs on `pid`
     const { MonthlyCloseService } = await import('../src/modules/monthly-close/monthly-close.router');
-    const periods = new MonthlyCloseService(h.db);
+    return { pid, pool, periods: new MonthlyCloseService(pool), years: new FiscalYearService(pool) };
+  };
+  const lockWaiting = async (pid: number, queryPart: string) =>
+    (await h.count("SELECT COUNT(*) n FROM pg_stat_activity WHERE pid=$1 AND datname=current_database() AND wait_event_type='Lock' AND query LIKE '%' || $2 || '%'", [pid, queryPart])) === 1;
+  const untilLockWaiting = async (pid: number, queryPart: string) => {
+    for (let i = 0; i < 200; i++) { if (await lockWaiting(pid, queryPart)) return; await new Promise((r) => setTimeout(r, 25)); }
+    throw new Error(`pid ${pid} never started waiting for a lock (${queryPart})`);
+  };
+  const settle = <T,>(p: Promise<T>) => p.then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
+  const CLOSE_QUERY = 'FROM fiscal_years WHERE id = $1 AND company_id = $2 FOR UPDATE';
+  const CREATE_QUERY = 'monthly-close-parent-lock';
+  const december = (w: World) => h.count("SELECT COUNT(*) n FROM monthly_close_periods WHERE fiscal_year_id=$1 AND period_start='2026-12-01'", [w.fy]);
+
+  // Unrelated activity with the same statement text on another year must never count as this operation's wait.
+  const withDecoyWaiter = async <T,>(fn: (decoyPid: number) => Promise<T>): Promise<T> => {
+    const other = await world(12, 'optional');
+    const holder = await h.db.connect(); const waiter = await h.db.connect();
+    try {
+      await holder.query('BEGIN'); await holder.query('SELECT id FROM fiscal_years WHERE id=$1 FOR UPDATE', [other.fy]);
+      await waiter.query('BEGIN');
+      const decoyPid = Number((await waiter.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
+      const pending = waiter.query('SELECT * FROM fiscal_years WHERE id = $1 AND company_id = $2 FOR UPDATE', [other.fy, other.company]);
+      await untilLockWaiting(decoyPid, CLOSE_QUERY);
+      return await fn(decoyPid);
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined);
+      await waiter.query('ROLLBACK').catch(() => undefined);
+      holder.release(); waiter.release();
+    }
+  };
+
+  it.each(['optional', 'required'] as const)('serializes monthly period creation behind annual close and rejects it after the close commits (%s policy)', async (policy) => {
+    // optional: December is missing and the close is still allowed. required: all twelve months exist, so the close is allowed and the creation overlaps nothing.
+    const w = await world(12, policy);
+    if (policy === 'optional') await h.q("DELETE FROM monthly_close_periods WHERE fiscal_year_id=$1 AND period_start='2026-12-01'", [w.fy]);
+    const before = await december(w);
+    const closer = await isolated(); const creator = await isolated();
     const holder = await h.db.connect();
     try {
-      await holder.query('BEGIN');
-      await holder.query('SELECT id FROM fiscal_years WHERE id=$1 FOR UPDATE', [w.fy]);
-      // Observe each concurrent promise the moment it is created so a rejection that lands
-      // before the awaits below can never surface as an unhandled rejection.
-      const settle = <T,>(p: Promise<T>) => p.then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
-      const close = settle(service.closeFiscalYear(w.fy, w.company, owner.id));
-      let closeWaiting = false;
-      for (let i = 0; i < 100; i++) {
-        closeWaiting = (await h.count("SELECT COUNT(*) n FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%SELECT * FROM fiscal_years WHERE id = $1 AND company_id = $2 FOR UPDATE%'")) > 0;
-        if (closeWaiting) break;
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-      expect(closeWaiting).toBe(true);
+      await withDecoyWaiter(async () => {
+        await holder.query('BEGIN');
+        await holder.query('SELECT id FROM fiscal_years WHERE id=$1 FOR UPDATE', [w.fy]);
+        // Observe each concurrent promise the moment it is created so an early rejection can never surface as unhandled.
+        const close = settle(closer.years.closeFiscalYear(w.fy, w.company, owner.id));
+        await untilLockWaiting(closer.pid, CLOSE_QUERY);
+        const create = settle(creator.periods.create(w.company, owner.id, w.fy, '2026-12-01', '2026-12-31'));
+        await untilLockWaiting(creator.pid, CREATE_QUERY);
+        await holder.query('COMMIT');
 
-      const create = settle(periods.create(w.company, owner.id, w.fy, '2026-12-01', '2026-12-31'));
-      let createWaiting = false;
-      for (let i = 0; i < 100; i++) {
-        createWaiting = (await h.count("SELECT COUNT(*) n FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%monthly-close-parent-lock%'")) > 0;
-        if (createWaiting) break;
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-      expect(createWaiting).toBe(true);
-      await holder.query('COMMIT');
-
-      const closeResult = await close;
-      expect(closeResult).toMatchObject({ ok: true, value: { status: 'closed' } });
-      const createResult = await create;
-      expect(createResult.ok).toBe(false);
-      expect(createResult).toMatchObject({ error: { code: 'MONTHLY_CLOSE_FISCAL_YEAR_CLOSED' } });
+        expect(await close).toMatchObject({ ok: true, value: { status: 'closed' } });
+        const createResult = await create;
+        expect(createResult.ok).toBe(false);
+        expect(createResult).toMatchObject({ error: { code: 'MONTHLY_CLOSE_FISCAL_YEAR_CLOSED' } });
+      });
       expect((await status(w)).status).toBe('closed');
-      expect(await h.count("SELECT COUNT(*) n FROM monthly_close_periods WHERE fiscal_year_id=$1 AND period_start='2026-12-01'", [w.fy])).toBe(0);
+      expect(await december(w)).toBe(before);
+      if (policy === 'optional') expect(before).toBe(0);
     } finally {
       await holder.query('ROLLBACK').catch(() => undefined);
       holder.release();
+      await closer.pool.end(); await creator.pool.end();
     }
+  });
+
+  it.each(['optional', 'required'] as const)('opposite order: a creation that commits first is seen by the waiting annual close (%s policy)', async (policy) => {
+    const w = await world(11, policy);
+    await h.q("DELETE FROM monthly_close_periods WHERE fiscal_year_id=$1 AND period_start='2026-12-01'", [w.fy]);
+    const closer = await isolated(); const creator = await isolated();
+    const holder = await h.db.connect();
+    try {
+      await withDecoyWaiter(async () => {
+        await holder.query('BEGIN');
+        await holder.query('SELECT id FROM fiscal_years WHERE id=$1 FOR UPDATE', [w.fy]);
+        const create = settle(creator.periods.create(w.company, owner.id, w.fy, '2026-12-01', '2026-12-31'));
+        await untilLockWaiting(creator.pid, CREATE_QUERY);
+        const close = settle(closer.years.closeFiscalYear(w.fy, w.company, owner.id));
+        await untilLockWaiting(closer.pid, CLOSE_QUERY);
+        await holder.query('COMMIT');
+
+        expect(await create).toMatchObject({ ok: true });
+        const closeResult = await close;
+        if (policy === 'required') {
+          // The close re-reads readiness after it gets the lock, so it sees the new open month and refuses.
+          expect(closeResult.ok).toBe(false);
+          expect((closeResult as { error: FiscalYearCloseBlockedError }).error).toBeInstanceOf(FiscalYearCloseBlockedError);
+          expect((closeResult as { error: FiscalYearCloseBlockedError }).error.blockers.map((b) => b.code)).toContain('monthly_period_open');
+        } else {
+          // Approved policy: open months are a warning under 'optional'; the year closes and the new month is left open, never auto-closed.
+          expect(closeResult).toMatchObject({ ok: true, value: { status: 'closed' } });
+        }
+      });
+      expect((await status(w)).status).toBe(policy === 'required' ? 'open' : 'closed');
+      expect(await december(w)).toBe(1);
+      expect((await monthly(w)).filter((m) => m === 'open')).toHaveLength(1);
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined);
+      holder.release();
+      await closer.pool.end(); await creator.pool.end();
+    }
+  });
+
+  it('lock-wait detection is bound to one backend pid: an identical statement waiting elsewhere is not a signal', async () => {
+    const idle = await isolated();
+    try {
+      await withDecoyWaiter(async (decoyPid) => {
+        expect(await lockWaiting(decoyPid, CLOSE_QUERY)).toBe(true); // the decoy really waits with the same text
+        expect(await lockWaiting(idle.pid, CLOSE_QUERY)).toBe(false); // but it says nothing about another connection
+        expect(await lockWaiting(idle.pid, CREATE_QUERY)).toBe(false);
+      });
+    } finally { await idle.pool.end(); }
   });
 
   it('records the policy and blocker/warning codes and counts used by annual close', async () => {
