@@ -152,6 +152,11 @@ class DocumentSettlementRepository {
     return rows[0]?.total ?? '0';
   }
 
+  async peakSettled(obligationId: string, companyId: string, from: string, client: PoolClient): Promise<string> {
+    const { rows } = await client.query<{ peak: string }>('SELECT document_obligation_peak_settled($1,$2,$3::date)::text AS peak', [obligationId, companyId, from]);
+    return rows[0]?.peak ?? '0';
+  }
+
   async transactionAllocatedTotal(transactionId: string, companyId: string, client: PoolClient): Promise<string> {
     const { rows } = await client.query<{ total: string }>(
       'SELECT COALESCE(SUM(amount),0)::text AS total FROM document_settlements WHERE bank_transaction_id=$1 AND company_id=$2',
@@ -281,6 +286,11 @@ export class DocumentSettlementService {
       if (before + requested > total) throw new DocumentSettlementConflictError('Settlement amount exceeds document remaining amount');
       if (obligation && requested > moneyToCents(obligation.original_amount) - before) {
         throw new DocumentSettlementConflictError('Settlement amount exceeds linked obligation remaining amount');
+      }
+      // A reversed custody payment stays effective until its reversal date, so the amount must also have been open on the bank date and every date after it.
+      const peak = obligation ? await this.repo.peakSettled(obligation.id, companyId, transaction.transaction_date, client) : null;
+      if (obligation && peak !== null && moneyToCents(peak) + requested > moneyToCents(obligation.original_amount)) {
+        throw new DocumentSettlementConflictError('Obligation was already settled on that date by a payment reversed later');
       }
 
       const settlement = await this.repo.create({ companyId, documentId, transactionId, amount, actor, note }, client);

@@ -477,6 +477,7 @@ const en = {
     SETTLEMENT_EXCEEDS_BANK_UNALLOCATED: 'The amount is more than the unallocated part of the bank transaction. Enter a smaller amount.',
     SETTLEMENT_EXCEEDS_DOCUMENT_REMAINING: 'The amount is more than what remains on the document. Enter a smaller amount.',
     SETTLEMENT_EXCEEDS_OBLIGATION_REMAINING: 'The amount is more than what remains on the linked obligation. Enter a smaller amount.',
+    SETTLEMENT_OVERLAPS_REVERSED_PAYMENT: 'The obligation was already settled on that date by a payment that was reversed later. Use a movement dated on or after the reversal date.',
     OB_ITEMS_NOT_EDITABLE: 'Opening balance items can be changed only while the review is a draft. Return the review to draft first.',
     OB_REVIEW_NOT_DRAFT: 'Only a draft opening balance review can be submitted. Reload to see its current status.',
     OB_REVIEW_NOT_IN_REVIEW: 'This action needs the opening balance review to be in review. Submit it for review first, or reload to see its status.',

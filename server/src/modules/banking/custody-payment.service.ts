@@ -111,6 +111,11 @@ export class CustodyPaymentService {
       const cap = cents(doc.total_amount) < payable ? cents(doc.total_amount) : payable;
       const docRemaining = cap - bank - docCustody;
       if (requested > docRemaining) throw new CustodyPaymentError(409, 'Payment exceeds the document remaining amount', 'CUSTODY_PAYMENT_EXCEEDS_DOCUMENT');
+      // A reversed payment stays effective until its reversal date, so the amount must also have been open on the payment date and every date after it.
+      const peak = cents((await c.query<{ t: string }>('SELECT document_obligation_peak_settled($1,$2,$3::date)::text t', [ob.id, companyId, input.paymentDate])).rows[0]!.t);
+      if (peak + requested > cents(ob.original_amount)) {
+        throw new CustodyPaymentError(409, 'The obligation was already settled on that date by a payment reversed later; date this payment on or after the reversal date', 'CUSTODY_PAYMENT_OVERLAPS_REVERSED_PAYMENT');
+      }
       const legacy = cents((await c.query<{ t: string }>('SELECT COALESCE(SUM(amount),0)::text t FROM custody_document_allocations WHERE custody_id=$1 AND company_id=$2', [custodyId, companyId])).rows[0]!.t);
       const returned = cents((await c.query<{ t: string }>(
         `SELECT COALESCE(SUM(t.amount),0)::text t FROM bank_transaction_matches m JOIN bank_transactions t ON t.id=m.bank_transaction_id AND t.company_id=m.company_id

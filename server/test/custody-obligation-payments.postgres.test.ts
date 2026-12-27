@@ -766,4 +766,97 @@ describeDatabase('custody obligation payments and reversal (PostgreSQL)', () => 
       expect(await settledTotal(inv)).toBe(60);
     }
   }, 30_000); // PostgreSQL waits deadlock_timeout (1 s) before it resolves a lock cycle
+
+  // ---- database-level integrity of the shared balance, and its value on every historical date
+
+  const insertBank = async (co: Co, doc: string, amount: string, date: string) =>
+    h.q('INSERT INTO document_settlements(company_id,document_id,bank_transaction_id,amount,created_by_user_id) VALUES($1,$2,$3,$4,$5)', [co.id, doc, await bankTx(co, date, `-${amount}`), amount, co.owner.id]);
+  /** Direct SQL copies of an approved payment, already approved, in one statement: the workflow is bypassed. */
+  const insertApproved = (template: string, amounts: string[], date = '2026-01-22') => h.q(
+    `INSERT INTO personal_payments(company_id,payer_id,treatment,payment_date,accounting_date,amount,currency_code,purpose,obligation_id,status,submitted_by,submitted_at,reviewed_by,reviewed_at,journal_entry_id,debit_account_id,credit_account_id,created_by)
+     SELECT p.company_id,p.payer_id,p.treatment,$3::date,$3::date,a.amount,p.currency_code,'direct',p.obligation_id,'approved',p.submitted_by,p.submitted_at,p.reviewed_by,p.reviewed_at,
+            (SELECT j.id FROM journal_entries j WHERE j.company_id=p.company_id AND NOT EXISTS (SELECT 1 FROM personal_payments x WHERE x.journal_entry_id=j.id) ORDER BY j.id OFFSET a.n-1 LIMIT 1),p.debit_account_id,p.credit_account_id,p.created_by
+       FROM personal_payments p, unnest($2::numeric[]) WITH ORDINALITY a(amount,n) WHERE p.id=$1`, [template, amounts, date]);
+  /** Supplier payable in the ledger on a date (credit positive), from posted journals only. */
+  const ledgerPayable = async (co: Co, date: string) => num((await h.q<{ n: string }>(
+    "SELECT COALESCE(SUM(l.credit-l.debit),0)::text n FROM journal_lines l JOIN journal_entries j ON j.id=l.journal_entry_id WHERE l.account_id=$1 AND j.status='posted' AND j.accounting_date<=$2", [co.a.ap, date]))[0]!.n);
+
+  it('direct SQL: a personal payment inserted as already approved obeys the shared cap, row by row', async () => {
+    const co = await setup('sql-pers');
+    const payer = await personalPayer(co);
+    const inv = await recognised(co, '1000.00', '0.00', '2026-01-10');
+    const c = await fundCustody(co, '2026-01-12', '2000.00');
+    await payPosted(co, c, inv.doc, '500.00', '2026-01-20');
+    const template = await submittedPersonal(co, payer.id, inv.ob, '300.00', '2026-01-21');
+    ok(await approvePersonal(co, template), 200);
+    // 1,000 - custody 500 - personal 300 = 200 left
+    await expect(insertApproved(template, ['200.01'])).rejects.toThrow(/exceeds the outstanding obligation/);
+    await expect(insertApproved(template, ['1000.00'])).rejects.toThrow(/exceeds the outstanding obligation/);
+    await expect(insertApproved(template, ['150.00', '50.01'])).rejects.toThrow(/exceeds the outstanding obligation/); // the rows of one statement count each other
+    expect(await settledTotal(inv)).toBe(800);
+    await insertApproved(template, ['150.00', '50.00']); // the exact remainder is a consistent state
+    expect(await settledTotal(inv)).toBe(1000);
+    await expect(insertApproved(template, ['0.01'])).rejects.toThrow(/exceeds the outstanding obligation/);
+    await expect(insertCustody(co, c, inv, '0.01', '2026-01-23')).rejects.toThrow(/exceeds the document remaining/);
+  });
+
+  it('direct SQL: a document obligation cannot be settled through obligation_settlements, by insert or by re-pointing a row', async () => {
+    const co = await setup('sql-obl');
+    const inv = await recognised(co, '1000.00', '0.00', '2026-01-10');
+    const c = await fundCustody(co, '2026-01-12', '2000.00');
+    await payPosted(co, c, inv.doc, '1000.00', '2026-01-20');
+    const settle = async (ob: string, amount: string) => (await h.q<{ id: string }>(
+      'INSERT INTO obligation_settlements(company_id,obligation_id,bank_transaction_id,amount,created_by_user_id) VALUES($1,$2,$3,$4,$5) RETURNING id', [co.id, ob, await bankTx(co, '2026-01-22', `-${amount}`), amount, co.owner.id]))[0]!.id;
+    for (const amount of ['1000.00', '0.01']) await expect(settle(inv.ob, amount)).rejects.toThrow(/settled through its document/);
+    // an obligation without a document keeps this path, and its row cannot be moved onto a document obligation
+    const manual = ok(await req(co, 'POST', '/obligations', { direction: 'payable', counterparty_id: co.supplier, original_amount: '80.00', recognized_on: '2026-01-10', verification_status: 'confirmed', source_type: 'manual', source_note: 'rent' })).id as string;
+    const row80 = await settle(manual, '80.00');
+    await expect(h.q('UPDATE obligation_settlements SET obligation_id=$2 WHERE id=$1', [row80, inv.ob])).rejects.toThrow(/settled through its document/);
+    expect(await h.count('SELECT COUNT(*) n FROM obligation_settlements WHERE obligation_id=$1', [inv.ob])).toBe(0);
+  });
+
+  it('a replacement dated while the reversed payment was still effective is refused on every path; ledger and aging agree on every date', async () => {
+    const co = await setup('window');
+    const payer = await personalPayer(co);
+    const inv = await recognised(co, '1000.00', '0.00', '2026-01-10');
+    const c = await fundCustody(co, '2026-01-12', '5000.00');
+    const first = await payPosted(co, c, inv.doc, '1000.00', '2026-01-20');
+    ok(await reverse(co, c, first.paymentId, '2026-02-10'), 200);
+    // The first payment settles the whole payable from Jan 20 to Feb 9. A second one in that window (or before it) would leave the supplier 1,000 in debit on Jan 31.
+    for (const date of ['2026-01-15', '2026-01-25', '2026-02-09']) {
+      const viaCustody = await pay(co, c, inv.doc, '1000.00', date);
+      expect([viaCustody.status, viaCustody.json.code], date).toEqual([409, 'CUSTODY_PAYMENT_OVERLAPS_REVERSED_PAYMENT']);
+      const viaPersonal = await draftPersonal(co, payer.id, inv.ob, '1000.00', date);
+      expect([viaPersonal.status, viaPersonal.json.code], date).toEqual([409, 'PERSONAL_PAYMENT_OVERLAPS_REVERSED_PAYMENT']);
+      const viaBank = await bankPay(co, inv.doc, '1000.00', date);
+      expect([viaBank.status, viaBank.json.code], date).toEqual([409, 'SETTLEMENT_OVERLAPS_REVERSED_PAYMENT']);
+      await expect(insertCustody(co, c, inv, '0.01', date)).rejects.toThrow(/already settled on that date/);
+      await expect(insertBank(co, inv.doc, '0.01', date)).rejects.toThrow(/already settled on that date/);
+    }
+    // from the reversal date on, the amount is free again for a mix of all three
+    await payPosted(co, c, inv.doc, '400.00', '2026-02-10');
+    const personal = await submittedPersonal(co, payer.id, inv.ob, '600.00', '2026-02-12');
+    ok(await approvePersonal(co, personal), 200);
+    await expect(insertApproved(personal, ['0.01'], '2026-01-25')).rejects.toThrow(/exceeds the outstanding obligation/);
+    const expected: Array<[string, number]> = [['2026-01-19', 1000], ['2026-01-20', 0], ['2026-01-25', 0], ['2026-01-31', 0], ['2026-02-09', 0], ['2026-02-10', 600], ['2026-02-11', 600], ['2026-02-12', 0], ['2026-12-31', 0]];
+    for (const [date, balance] of expected) expect([date, await ledgerPayable(co, date), await aging(co, date)]).toEqual([date, balance, balance]);
+  });
+
+  it('a partly settled window accepts exactly what was open on those dates; an approval reviewed after a reversal is checked on its own date', async () => {
+    const co = await setup('window-part');
+    const payer = await personalPayer(co);
+    const inv = await recognised(co, '1000.00', '0.00', '2026-01-10');
+    const c = await fundCustody(co, '2026-01-12', '5000.00');
+    const submitted = await submittedPersonal(co, payer.id, inv.ob, '700.00', '2026-01-25'); // consistent when submitted
+    const first = await payPosted(co, c, inv.doc, '400.00', '2026-01-20');
+    ok(await reverse(co, c, first.paymentId, '2026-02-10'), 200);
+    const late = await approvePersonal(co, submitted);
+    expect([late.status, late.json.code]).toEqual([409, 'PERSONAL_PAYMENT_OVERLAPS_REVERSED_PAYMENT']);
+    await expect(h.q("UPDATE personal_payments SET status='approved' WHERE id=$1", [submitted])).rejects.toThrow(/already settled on that date/); // the database refuses it too
+    expect((await pay(co, c, inv.doc, '600.01', '2026-01-25')).json.code).toBe('CUSTODY_PAYMENT_OVERLAPS_REVERSED_PAYMENT');
+    await payPosted(co, c, inv.doc, '600.00', '2026-01-25');
+    expect((await pay(co, c, inv.doc, '0.01', '2026-02-09')).json.code).toBe('CUSTODY_PAYMENT_OVERLAPS_REVERSED_PAYMENT');
+    await payPosted(co, c, inv.doc, '400.00', '2026-02-10');
+    for (const [date, balance] of [['2026-01-20', 600], ['2026-01-31', 0], ['2026-02-09', 0], ['2026-02-10', 0]] as Array<[string, number]>) expect([date, await ledgerPayable(co, date), await aging(co, date)]).toEqual([date, balance, balance]);
+  });
 });

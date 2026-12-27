@@ -296,8 +296,8 @@ export class PersonalPaymentService {
   private async lockedObligation(c: PoolClient, companyId: string, obligationId: string, lock: 'SHARE' | 'UPDATE') {
     // Lock first, read second: a settlement committed while this waited for the lock is then included in the outstanding amount.
     await c.query(`SELECT 1 FROM obligations WHERE id=$1 AND company_id=$2 FOR ${lock}`, [obligationId, companyId]);
-    const o = (await c.query<{ id: string; counterparty_id: string; recognized_on: string; direction: string; verification_status: string; is_cancelled: boolean; outstanding: string }>(
-      `SELECT o.id, o.counterparty_id, o.recognized_on::text, o.direction, o.verification_status, o.is_cancelled,
+    const o = (await c.query<{ id: string; source_type: string; original_amount: string; counterparty_id: string; recognized_on: string; direction: string; verification_status: string; is_cancelled: boolean; outstanding: string }>(
+      `SELECT o.id, o.source_type, o.original_amount::text, o.counterparty_id, o.recognized_on::text, o.direction, o.verification_status, o.is_cancelled,
               (o.original_amount+obligation_adjustment_net(o.id,o.company_id)-CASE WHEN o.source_type='document'
                  THEN COALESCE((SELECT SUM(s.amount) FROM document_settlements s WHERE s.document_id=o.document_id AND s.company_id=o.company_id),0)
                       +COALESCE((SELECT SUM(cp.amount) FROM custody_obligation_payments cp WHERE cp.obligation_id=o.id AND cp.company_id=o.company_id AND cp.reversed_at IS NULL),0)
@@ -352,6 +352,10 @@ export class PersonalPaymentService {
       const o = await this.lockedObligation(c, companyId, input.obligationId, lock);
       if (toHalalas(input.amount) > toHalalas(o.outstanding)) throw conflict('PERSONAL_PAYMENT_EXCEEDS_OUTSTANDING', 'The amount exceeds the outstanding obligation amount');
       if (input.paymentDate < o.recognized_on) throw conflict('PERSONAL_PAYMENT_DATE_INVALID', 'The payment cannot precede the obligation');
+      // A reversed custody payment stays effective until its reversal date, so the amount must also have been open on the payment date and every date after it.
+      const overlap = o.source_type === 'document' && (await c.query<{ over: boolean }>(
+        'SELECT document_obligation_peak_settled($1,$2,$3::date)+$4::numeric>$5::numeric AS over', [o.id, companyId, input.paymentDate, input.amount, o.original_amount])).rows[0]?.over;
+      if (overlap) throw conflict('PERSONAL_PAYMENT_OVERLAPS_REVERSED_PAYMENT', 'The obligation was already settled on that date by a payment reversed later; date this payment on or after the reversal date');
       accountingDate = input.paymentDate;
       counterpartyId = o.counterparty_id;
     }
