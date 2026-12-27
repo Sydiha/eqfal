@@ -49,6 +49,7 @@ Other environments (Production/Staging): Unknown for all. Server start applies p
 - Full AR/EN desktop (1440) and mobile (390) UAT for Wave 02.
 - Manual Cutover error verification.
 - Functional UAT checklist below, at one SHA on Replit TEST.
+- **Deployment-readiness blocker (EQFAL-SKILLS-001, 2026-12-27):** `server/test/monthly-close-policy.postgres.test.ts` > "serializes monthly period creation behind annual close and rejects it after the close commits" failed once in CI on an unrelated PR (`expected true to be false`) and passed on a single re-run. Intermittent; root cause unknown (test race vs real annual-close/period-creation race). Needs a dedicated investigation task; monthly-close code not touched.
 
 ## Deferred Features
 Mode 3 (098); extended opening reconciliation; CoA import navigation; Phase 13 (inventory, e-invoicing, paid integrations); bank ownership activation (#578, mig 119 staging only); localization remainder (Home, Obligations, PersonalPayments tables); WHT mobile table.
@@ -90,7 +91,6 @@ Merge to main; applying any migration in any environment (incl. 138); Zakat poli
 - AUD-10/G7: group run row lock (duplicate journal_no, approve-vs-late-draft race fixed, PG regression test); request log without query string, error serializer redaction; route authorization sweep test (no gap found).
 - Validation: explicit codes/fields for VAT and monthly-close period create, WHT reviews, aging date, malformed path ids (INVALID_IDENTIFIER). Remaining ~100 sites still generic VALIDATION_FAILED.
 - UI: text contrast darkened (brand fills untouched), localized opening-balance memo. No migration, accounting or posted-record change.
-
 ## External auditor access + audit package (2026-12-10, PR open, not merged; base ef2e048, migration 144 NOT applied anywhere)
 - Auditor = membership with the restricted External Auditor role (exactly `external_audit.access`) + revocable/expiring per-fiscal-year grant (`external_audit_grants`); manage via `external_audit.grant.manage`. Re-checked on every request; role is immutable via generic access APIs.
 - `/api/external-audit/*`: grants, options, years, package (live assembly of existing TB/GL/statements/readiness/package lifecycle), evidence file download (in-scope only). Access is audit-logged.
