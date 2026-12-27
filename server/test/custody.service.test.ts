@@ -25,7 +25,7 @@ const tx = (amount: string, status: 'unmatched' | 'matched' | 'reconciled' = 'un
   id: TX, company_id: COMPANY, amount, currency_code: 'SAR', transaction_date: '2026-08-16',
   description: 'bank movement', bank_reference: null, reconciliation_status: status,
 });
-const approvedDoc = (total = '40.00', status = 'approved') => ({ id: DOC, status, document_type: 'expense', total_amount: total, original_filename: 'invoice.pdf' });
+const approvedDoc = (total = '40.00', status = 'approved') => ({ id: DOC, status, document_type: 'expense', total_amount: total, original_filename: 'invoice.pdf', document_date: '2026-01-15' });
 
 type Handler = (sql: string, params?: unknown[]) => { rows: unknown[] } | Promise<{ rows: unknown[] }>;
 function makePool(handler: Handler) {
@@ -43,6 +43,7 @@ function summaryHandler(options: { funding?: string; allocated?: string; returne
   return (sql) => {
     if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
     if (sql.includes('FROM custody_advances')) return { rows: [custody(status)] };
+    if (sql.includes('custody_min_balance_from')) return { rows: [{ available: '100.00' }] };
     if (sql.includes("m.match_type='custody_funding'")) return { rows: [{ ...tx(funding, 'matched'), amount: funding }] };
     if (sql.includes("m.match_type='custody_return'") && sql.includes('SUM(t.amount)')) return { rows: [{ total: returned }] };
     if (sql.includes("m.match_type='custody_return'")) return { rows: [] };
@@ -79,6 +80,7 @@ describe('CustodyService behavioural rules', () => {
       if (sql.includes('FROM memberships')) return { rows: [{ '?column?': 1 }] };
       if (sql.startsWith('INSERT INTO custody_advances')) { expect(params).toEqual([COMPANY, RECIPIENT, 'ops', ACTOR]); return { rows: [custody()] }; }
       if (sql.startsWith('INSERT INTO bank_transaction_matches') || sql.startsWith('UPDATE bank_transactions')) return { rows: [] };
+      if (sql.includes('custody_min_balance_from')) return { rows: [{ available: '100.00' }] };
       if (sql.includes("m.match_type='custody_funding'")) return { rows: [{ ...tx('-100.00', 'matched'), amount: '-100.00' }] };
       if (sql.includes("m.match_type='custody_return'") && sql.includes('SUM(t.amount)')) return { rows: [{ total: '0' }] };
       if (sql.includes("m.match_type='custody_return'")) return { rows: [] };
@@ -124,6 +126,7 @@ describe('CustodyService behavioural rules', () => {
       if (sql.includes('FROM documents') && sql.includes('FOR UPDATE')) return { rows: [approvedDoc('40.00')] };
       if (sql.includes('FROM document_settlements')) return { rows: [] };
       if (sql.includes('FROM custody_document_allocations WHERE document_id')) return { rows: [] };
+      if (sql.includes('custody_min_balance_from')) return { rows: [{ available: '100.00' }] };
       if (sql.includes("m.match_type='custody_funding'")) return { rows: [{ ...tx('-100.00', 'matched'), amount: '-100.00' }] };
       if (sql.includes("m.match_type='custody_return'") && sql.includes('SUM(t.amount)')) return { rows: [{ total: '0' }] };
       if (sql.includes("m.match_type='custody_return'")) return { rows: [] };
@@ -153,6 +156,7 @@ describe('CustodyService behavioural rules', () => {
         }
         if (sql.includes('FROM document_settlements')) return { rows: [] };
         if (sql.includes('FROM custody_document_allocations WHERE document_id')) return { rows: [] };
+        if (sql.includes('custody_min_balance_from')) return { rows: [{ available: '100.00' }] };
         if (sql.includes("m.match_type='custody_funding'")) return { rows: [{ ...tx('-100.00', 'matched'), amount: '-100.00' }] };
         if (sql.includes("m.match_type='custody_return'") && sql.includes('SUM(t.amount)')) return { rows: [{ total: '0' }] };
         if (sql.includes("m.match_type='custody_return'")) return { rows: [] };
@@ -187,6 +191,7 @@ describe('CustodyService behavioural rules', () => {
         if (sql.includes('FROM documents')) return { rows: [c.doc] };
         if (sql.includes('FROM document_settlements')) return { rows: c.existing ? [{ id: 's' }] : [] };
         if (sql.includes('FROM custody_document_allocations WHERE document_id')) return { rows: [] };
+        if (sql.includes('custody_min_balance_from')) return { rows: [{ available: '100.00' }] };
         if (sql.includes("m.match_type='custody_funding'")) return { rows: [{ ...tx(c.funding, 'matched'), amount: c.funding }] };
         if (sql.includes("m.match_type='custody_return'") && sql.includes('SUM(t.amount)')) return { rows: [{ total: '0' }] };
         if (sql.includes("m.match_type='custody_return'")) return { rows: [] };
@@ -205,6 +210,7 @@ describe('CustodyService behavioural rules', () => {
       if (sql.includes('FROM custody_advances')) return { rows: [custody()] };
       if (sql.includes('FROM bank_transactions')) return { rows: [tx('25.00')] };
       if (sql.includes('FROM bank_transaction_matches') && sql.includes('bank_transaction_id=$1')) return { rows: [] };
+      if (sql.includes('custody_min_balance_from')) return { rows: [{ available: '100.00' }] };
       if (sql.includes("m.match_type='custody_funding'")) return { rows: [{ ...tx('-100.00', 'matched'), amount: '-100.00' }] };
       if (sql.includes("m.match_type='custody_return'") && sql.includes('SUM(t.amount)')) return { rows: [{ total: '0' }] };
       if (sql.includes("m.match_type='custody_return'")) return { rows: [] };
@@ -223,6 +229,7 @@ describe('CustodyService behavioural rules', () => {
         if (sql.includes('FROM custody_advances')) return { rows: [custody()] };
         if (sql.includes('FROM bank_transactions')) return { rows: [tx(mode === 'over' ? '101.00' : '25.00', mode === 'duplicate' ? 'matched' : 'unmatched')] };
         if (sql.includes('FROM bank_transaction_matches') && sql.includes('bank_transaction_id=$1')) return { rows: mode === 'duplicate' ? [{ id: 'm', match_type: 'custody_return', custody_id: CUSTODY }] : [] };
+        if (sql.includes('custody_min_balance_from')) return { rows: [{ available: '100.00' }] };
         if (sql.includes("m.match_type='custody_funding'")) return { rows: [{ ...tx('-100.00', 'matched'), amount: '-100.00' }] };
         if (sql.includes("m.match_type='custody_return'") && sql.includes('SUM(t.amount)')) return { rows: [{ total: '0' }] };
         if (sql.includes("m.match_type='custody_return'")) return { rows: [] };

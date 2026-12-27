@@ -30,7 +30,7 @@ Note: `TODO.md`/`docs/EXECUTION_ROADMAP.md` use a separate 1–15 numbering (las
 - **R3 historical years rebuild:** historical-records foundation exists (mig 096); completeness not assessed.
 - **Mode 3 external accounting (098), extended opening reconciliation, CoA import navigation:** Deferred.
 
-## Migration Inventory (repo: 001–097, 099–148; **098 intentionally absent**, reserved, NOT authorized)
+## Migration Inventory (repo: 001–097, 099–149; **098 intentionally absent**, reserved, NOT authorized)
 Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical report = a past report, not re-verified. Unknown = no evidence.
 | Mig | Feature | Status |
 |-----|---------|--------|
@@ -40,7 +40,7 @@ Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical repor
 | 089–095 | Personal payments … user display_name | Unknown |
 | 104–137 | Drafts, Zakat, bank/cash, employee cost, payroll, authorization, advances, bonuses | Unknown (files present) |
 | 138 | Employee advance installments (ADVANCE-PLAN-01 PR-A) | Current application status unverified; last historical report says not applied. |
-| 148 | Custody payments of expense obligations + reversal (EQFAL-CUSTODY-002) | PR open; applied only on disposable databases, NOT on any shared environment. |
+| 148–149 | Custody payments + reversal (148, merged #670); historical custody balance rule on every date (149, EQFAL-CUSTODY-003, PR open) | Applied only on disposable databases, NOT on any shared environment. |
 | 139–143 | Banking/partners/related parties (139–140), corrections (141), group reporting (142), eliminations/restatements (143) | Applied only on disposable local/CI databases; NOT applied on any shared environment. |
 Other environments (Production/Staging): Unknown for all. Server start applies pending migrations, so applying anywhere needs Owner approval. The historical 059/060 failure on an empty DB no longer occurs: all 146 files apply to an empty PostgreSQL 16 and re-run as a no-op (2026-12-25, `tools/verify/with-temp-postgres.js`).
 

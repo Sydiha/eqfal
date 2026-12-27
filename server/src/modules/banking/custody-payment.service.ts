@@ -8,6 +8,7 @@ import { resolveCustodyLedgerAccount } from '../accounting/custody-posting';
 import { reverseJournalInTransaction } from '../accounting/journal-reversal';
 import { JournalPostingValidationError, JournalReversalBlockedError } from '../accounting/journal-posting-errors';
 import { retryOnDeadlock } from '../../shared/deadlock-retry';
+import { CUSTODY_HISTORICAL_BALANCE_CODE, custodyHistoricalShortfall } from './custody-history';
 
 /**
  * EQFAL-CUSTODY-002 (accrual model B): a custody payment settles the payable of an expense document whose expense and input VAT were recognised in full by its
@@ -123,6 +124,9 @@ export class CustodyPaymentService {
       const paid = cents(await activeCustodyPaymentsTotal(c, custodyId, companyId));
       const custodyRemaining = -cents(funding.amount) - legacy - returned - paid;
       if (requested > custodyRemaining) throw new CustodyPaymentError(409, 'Payment exceeds the custody remaining amount', 'CUSTODY_PAYMENT_EXCEEDS_CUSTODY');
+      // The balance must also suffice on the payment date and every later movement date (a reversal releases funds only from its own date).
+      const historical = await custodyHistoricalShortfall(c, custodyId, companyId, input.paymentDate, requested);
+      if (historical) throw new CustodyPaymentError(409, historical, CUSTODY_HISTORICAL_BALANCE_CODE);
 
       const payment = (await c.query<CustodyPayment>(
         `INSERT INTO custody_obligation_payments(company_id,custody_id,document_id,obligation_id,amount,payment_date,note,created_by_user_id)

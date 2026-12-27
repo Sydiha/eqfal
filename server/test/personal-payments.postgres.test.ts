@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { fundCustodyFixture } from './helpers/custody-fixture';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness } from './helpers/http-pg';
 import { seedActiveAuthorityRange } from './helpers/authority-fixture';
@@ -428,6 +429,7 @@ describeDatabase('personal payments (PostgreSQL)', () => {
     expect((await create(body(co, payer.id, viaObligation))).json.code).toBe('PERSONAL_PAYMENT_DOCUMENT_ALREADY_RECOGNIZED');
     const viaCustody = await doc(co);
     const custody = (await h.q<{ id: string }>('INSERT INTO custody_advances(company_id,holder_user_id,created_by_user_id) VALUES($1,$2,$2) RETURNING id', [co.id, co.owner.id]))[0]!.id;
+    await fundCustodyFixture(h.q, co.id, custody, co.owner.id, '2026-01-01', '2000.00');
     await h.q('INSERT INTO custody_document_allocations(company_id,custody_id,document_id,amount,created_by_user_id) VALUES($1,$2,$3,500,$4)', [co.id, custody, viaCustody, co.owner.id]);
     expect((await create(body(co, payer.id, viaCustody))).json.code).toBe('PERSONAL_PAYMENT_DOCUMENT_ALREADY_RECOGNIZED');
     const mine = await doc(co);

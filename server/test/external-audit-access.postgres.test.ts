@@ -1,3 +1,4 @@
+import { insertLegacyUndatedAllocation } from './helpers/custody-fixture';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness } from './helpers/http-pg';
 import { AccountingService } from '../src/modules/accounting/accounting.router';
@@ -207,7 +208,7 @@ describeDatabase('external auditor access (PostgreSQL)', () => {
     const cp = (await h.q<{ id: string }>("INSERT INTO counterparties(company_id,name,type,created_by_user_id) VALUES($1,'cp','supplier',$2) RETURNING id", [w.co, w.owner.id]))[0]!.id;
     await h.q("INSERT INTO obligations(company_id,direction,counterparty_id,document_id,original_amount,recognized_on,verification_status,source_type,created_by_user_id) VALUES($1,'payable',$2,$3,10,'2025-01-02','unconfirmed','document',$4)", [w.co, cp, byObligation, w.owner.id]);
     const cust = (await h.q<{ id: string }>("INSERT INTO custody_advances(company_id,holder_user_id,created_by_user_id) VALUES($1,$2,$2) RETURNING id", [w.co, w.owner.id]))[0]!.id;
-    await h.q("INSERT INTO custody_document_allocations(company_id,custody_id,document_id,amount,created_by_user_id,created_at) VALUES($1,$2,$3,5,$4,'2025-06-01')", [w.co, cust, byCustody, w.owner.id]);
+    await insertLegacyUndatedAllocation(h.db, w.co, cust, byCustody, '5', w.owner.id, '2025-06-01'); // a legacy row: its document has no date
     const ev = (await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/package`)).json.sections.find((s: any) => s.key === 'supporting_documents').data.documents.map((d: any) => d.id);
     expect(new Set(ev)).toEqual(new Set([byDate, byObligation, byCustody]));
     for (const id of [undated, otherYearOnly, otherCompany]) expect((await w.auditor.client.req('GET', `/external-audit/years/${w.fy25}/documents/${id}/file`)).status, id).toBe(404);
