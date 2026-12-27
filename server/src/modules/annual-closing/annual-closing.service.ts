@@ -160,6 +160,11 @@ export class AnnualClosingService {
         JOIN bank_transactions t ON t.id=s.bank_transaction_id AND t.company_id=s.company_id
         JOIN obligations o ON o.company_id=s.company_id AND o.document_id=s.document_id AND o.source_type='document'
         WHERE s.company_id=$1 AND t.transaction_date<=$3
+        UNION ALL
+        SELECT o.id obligation_id, p.company_id, p.amount
+        FROM custody_obligation_payments p
+        JOIN obligations o ON o.id=p.obligation_id AND o.company_id=p.company_id
+        WHERE p.company_id=$1 AND p.payment_date<=$3 AND (p.reversed_at IS NULL OR p.reversal_date>$3)
       ) settlements
       GROUP BY obligation_id, company_id
     ) SELECT

@@ -51,7 +51,7 @@ export class DocumentDeleteBlockedError extends Error {
 const DEPENDENCY_REASONS: Record<string, DocumentDeleteBlockReason> = {
   invoice_source_links: 'invoice', invoice_adjustment_source_links: 'invoice_adjustment', obligations: 'obligation',
   document_vat_reviews: 'vat_review', document_settlements: 'settlement', bank_transaction_matches: 'bank_match',
-  custody_document_allocations: 'custody', fixed_assets: 'fixed_asset', fixed_asset_disposals: 'fixed_asset',
+  custody_document_allocations: 'custody', custody_obligation_payments: 'custody', fixed_assets: 'fixed_asset', fixed_asset_disposals: 'fixed_asset',
   partner_ownership_periods: 'partner_ownership', opening_balance_items: 'opening_balance', periodic_adjustments: 'periodic_adjustment',
 };
 export interface DeleteDocumentResult { deleted: true; storage_cleanup: 'done' | 'pending'; }

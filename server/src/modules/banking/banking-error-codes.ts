@@ -30,6 +30,7 @@ const BANKING_CONFLICT_CODES: Readonly<Record<string, string>> = {
   'Settlement amount exceeds bank transaction unallocated amount': 'SETTLEMENT_EXCEEDS_BANK_UNALLOCATED',
   'Settlement amount exceeds document remaining amount': 'SETTLEMENT_EXCEEDS_DOCUMENT_REMAINING',
   'Settlement amount exceeds linked obligation remaining amount': 'SETTLEMENT_EXCEEDS_OBLIGATION_REMAINING',
+  'Obligation was already settled on that date by a payment reversed later': 'SETTLEMENT_OVERLAPS_REVERSED_PAYMENT',
 };
 
 /** `{ error, code? }` body for a banking 409 conflict. */

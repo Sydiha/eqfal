@@ -22,6 +22,7 @@ function stub(opts:{custody?:object|null;docs?:object[]}={}){
     if(sql.includes("t.id,t.company_id,t.amount::text"))return{rows:[{id:'tx',company_id:'co-a',amount:'-1000.00',currency_code:'SAR',transaction_date:'2026-01-01',description:null,bank_reference:null,reconciliation_status:'matched'}]};
     if(sql.includes('FROM custody_document_allocations a JOIN'))return{rows:[]};
     if(sql.includes('t.id AS bank_transaction_id'))return{rows:[]};
+    if(sql.includes('FROM custody_obligation_payments'))return{rows:sql.includes('SUM(amount)')?[{total:'0'}]:[]};
     if(sql.includes('SUM(amount)'))return{rows:[{total:'300.00'}]};
     if(sql.includes('SUM(t.amount)'))return{rows:[{total:'0'}]};
     if(sql.includes('FROM documents d'))return{rows:opts.docs??[DOC]};

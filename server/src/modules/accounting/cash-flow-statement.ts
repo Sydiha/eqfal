@@ -13,14 +13,14 @@ export class CashFlowClassificationError extends Error{
   constructor(readonly blockers:CashFlowBlocker[]){super('Cash flow statement is blocked by unmapped or ambiguous cash activity');}
 }
 
-const SETTLEMENT_SOURCES=new Set(['obligation_settlement','document_settlement']);
+const SETTLEMENT_SOURCES=new Set(['obligation_settlement','document_settlement','custody_payment']);
 /** part * numerator / denominator in halalas, rounded half up (all values positive). */
 const roundedShare=(part:bigint,numerator:bigint,denominator:bigint)=>(2n*part*numerator+denominator)/(2n*denominator);
 
 type InvestingLine={account_id:string;code:string;name:string;name_ar:string|null;name_en:string|null};
 type QueryRunner=Pick<Pool|PoolClient,'query'>;
 type CashFlowLine={
-  journal_id:string;accounting_date:string;reference:string|null;entry_type:'standard'|'opening_balance'|'cutover_balance';source_type:string|null;source_id:string|null;
+  journal_id:string;accounting_date:string;reference:string|null;entry_type:'standard'|'opening_balance'|'cutover_balance';source_type:string|null;source_id:string|null;reversal_of_journal_id?:string|null;
   account_id:string;code:string;name:string;name_ar:string|null;name_en:string|null;cash_role:CashRole;cash_flow_category:CashFlowCategory;debit:string;credit:string;
 };
 export type CashFlowBlocker={journal_id:string;accounting_date:string;reference:string|null;reason:'unmapped'|'ambiguous';accounts:Array<{account_id:string;code:string;name:string;name_ar:string|null;name_en:string|null}>};
@@ -118,7 +118,7 @@ export class CashFlowStatementService{
 
   private async lines(db:QueryRunner,companyId:string,fiscalYearId:string,start:string,end:string){
     return(await db.query<CashFlowLine>(
-      `SELECT j.id journal_id,j.accounting_date::text,j.reference,j.entry_type,j.source_type,j.source_id,
+      `SELECT j.id journal_id,j.accounting_date::text,j.reference,j.entry_type,j.source_type,j.source_id,j.reversal_of_journal_id,
               a.id account_id,a.code,a.name,a.name_ar,a.name_en,a.cash_role,a.cash_flow_category,l.debit::text,l.credit::text
        FROM journal_lines l
        JOIN journal_entries j ON j.id=l.journal_entry_id AND j.company_id=l.company_id
@@ -135,10 +135,12 @@ export class CashFlowStatementService{
    * operating. The settlement is traced to the POSTED recognition journal of its own obligation; the investing part of the payment is its share of the
    * recognised amount (the recoverable VAT stays operating, exactly as when the asset is bought for cash). Shares are cumulative, so partial payments add up to
    * the exact asset cost. Payments that cannot be traced (manual journals, opening obligations) are not re-classified.
+   * Custody payments follow the same rule when the custody account is cash (its funding is then an internal transfer). Their reversal is an event of its own on
+   * the reversal date that takes back the investing part of the running total, so the original period is never restated.
    */
   private async investingShares(db:QueryRunner,companyId:string,journals:CashFlowLine[][]){
     const shares=new Map<string,Array<{line:InvestingLine;value:bigint}>>();
-    const settlements=journals.filter(journal=>SETTLEMENT_SOURCES.has(journal[0]!.source_type??'')&&journal[0]!.source_id);
+    const settlements=journals.filter(journal=>(SETTLEMENT_SOURCES.has(journal[0]!.source_type??'')&&journal[0]!.source_id)||journal[0]!.reversal_of_journal_id);
     if(!settlements.length)return shares;
     const recognised=(await db.query<InvestingLine&{settlement_journal_id:string;obligation_amount:string;payment:string;paid_before:string;total:string}>(
       `WITH settled AS (
@@ -148,13 +150,17 @@ export class CashFlowStatementService{
          SELECT s.id,'document_settlement',o.id,s.amount,s.created_at,t.transaction_date FROM document_settlements s
            JOIN bank_transactions t ON t.id=s.bank_transaction_id AND t.company_id=s.company_id
            JOIN obligations o ON o.document_id=s.document_id AND o.company_id=s.company_id AND o.source_type='document' AND NOT o.is_cancelled WHERE s.company_id=$1
+         UNION ALL
+         SELECT p.id,'custody_payment',p.obligation_id,p.amount,p.created_at,p.payment_date FROM custody_obligation_payments p WHERE p.company_id=$1
+         UNION ALL
+         SELECT p.reversal_journal_id,'custody_payment_reversal',p.obligation_id,-p.amount,p.reversed_at,p.reversal_date FROM custody_obligation_payments p WHERE p.company_id=$1 AND p.reversed_at IS NOT NULL
        ), ordered AS (
          SELECT settled.*,COALESCE(SUM(amount) OVER (PARTITION BY obligation_id ORDER BY transaction_date,created_at,id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) paid_before FROM settled
        )
        SELECT j.id settlement_journal_id,s.amount::text payment,s.paid_before::text,o.original_amount::text obligation_amount,
               a.id account_id,a.code,a.name,a.name_ar,a.name_en,SUM(l.debit-l.credit)::text total
          FROM journal_entries j
-         JOIN ordered s ON s.id=j.source_id AND s.source_type=j.source_type
+         JOIN ordered s ON (s.id=j.source_id AND s.source_type=j.source_type) OR (s.id=j.id AND s.source_type='custody_payment_reversal')
          JOIN obligations o ON o.id=s.obligation_id AND o.company_id=j.company_id AND o.direction='payable'
          JOIN journal_entries r ON r.company_id=j.company_id AND r.source_type='obligation' AND r.source_id=o.id AND r.status='posted'
          JOIN journal_lines l ON l.journal_entry_id=r.id AND l.company_id=r.company_id
@@ -179,7 +185,13 @@ export class CashFlowStatementService{
 
   private classify(journal:CashFlowLine[],grouped:Record<Exclude<CashFlowCategory,'unmapped'>,Map<string,CashFlowRow>>,blockers:CashFlowBlocker[],investing:Array<{line:InvestingLine;value:bigint}>=[]){
     const cash=journal.filter(line=>line.cash_role!=='non_cash'),counterparts=journal.filter(line=>line.cash_role==='non_cash');
-    if(!cash.length)return;
+    if(!cash.length){
+      // The money left the bank as operating when a non-cash custody was funded, so an asset it pays for cannot be shown as investing without double counting.
+      // Such payments are refused (custody-payment-cash-flow.ts); if the custody account is re-classified afterwards, the statement stops instead of misreporting.
+      if(investing.length)blockers.push({journal_id:journal[0]!.journal_id,accounting_date:journal[0]!.accounting_date,reference:journal[0]!.reference,reason:'ambiguous',
+        accounts:[...new Map([...counterparts,...investing.map(row=>row.line)].map(line=>[line.account_id,{account_id:line.account_id,code:line.code,name:line.name,name_ar:line.name_ar,name_en:line.name_en}])).values()]});
+      return;
+    }
     const cashNet=cash.reduce((sum,line)=>sum+amount(line),0n);
     if(!counterparts.length)return; // A cash/cash-equivalent-only journal is an internal transfer.
     const accounts=[...new Map(counterparts.map(line=>[line.account_id,{account_id:line.account_id,code:line.code,name:line.name,name_ar:line.name_ar,name_en:line.name_en}])).values()];
@@ -205,7 +217,7 @@ export class CashFlowStatementService{
     // Re-classify only a plain settlement: one operating counterpart (the payable) that absorbs the whole investing share.
     const control=movements.length===1&&movements[0]!.line.cash_flow_category==='operating'?movements[0]!:null;
     const moved=control?investing.reduce((sum,row)=>sum+row.value,0n):0n;
-    const traced=control!==null&&moved<0n&&moved>=control.value;
+    const traced=control!==null&&(control.value<0n?moved<0n&&moved>=control.value:moved>0n&&moved<=control.value);
     if(traced)for(const row of investing)add('investing',row.line,row.value);
     for(const {line,value} of movements)add(line.cash_flow_category as Exclude<CashFlowCategory,'unmapped'>,line,traced?value-moved:value);
   }

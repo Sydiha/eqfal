@@ -24,7 +24,7 @@ const validDate = (value: unknown): value is string =>
  * `sourceType` is set only by the correction workflow of that source, which owns the operational link and calls this in the same transaction.
  */
 export async function reverseJournalInTransaction(
-  client: PoolClient, companyId: string, actor: string, journalId: string, input: { accountingDate: unknown; reason: unknown }, sourceType: 'custody_return' | null = null,
+  client: PoolClient, companyId: string, actor: string, journalId: string, input: { accountingDate: unknown; reason: unknown }, sourceType: 'custody_return' | 'custody_payment' | null = null,
 ) {
   if (!validDate(input.accountingDate)) throw new JournalPostingValidationError('A valid reversal date is required');
   const reason = typeof input.reason === 'string' ? input.reason.trim() : '';

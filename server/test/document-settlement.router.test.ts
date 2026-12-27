@@ -76,6 +76,7 @@ describe('Document settlement rules',()=>{
       if(sql.includes('FROM documents'))return{rows:[hugeApproved]};
       if(sql.includes('FROM bank_transactions'))return{rows:[{id:TX,company_id:'co-a',amount:'-99999999999999999.99'}]};
       if(sql.includes('FROM bank_transaction_matches'))return{rows:[{bank_transaction_id:TX,company_id:'co-a',document_id:DOC}]};
+      if(sql.includes('FROM custody_obligation_payments'))return{rows:[{total:'0'}]};
       if(sql.includes('SUM(amount)'))return{rows:[{total:'9999999999999999.98'}]};
       if(sql.includes('INSERT INTO document_settlements'))return{rows:[hugeSettlement]};
       return{rows:[]};
@@ -148,6 +149,7 @@ describe('Document settlement rules',()=>{
       if(sql.includes('FROM documents'))return{rows:[approved]};
       if(sql.includes('SELECT * FROM document_settlements'))return{rows:[settlement]};
       if(sql.includes('FROM bank_transactions'))return{rows:[{id:TX,company_id:'co-a',transaction_date:'2026-08-01',amount:'-99999999999999999.99'}]};
+      if(sql.includes('custody_obligation_payments'))return{rows:[{total:'0'}]};
       if(sql.includes('SUM(amount)'))return{rows:[{total:'40'}]};
       return{rows:[]};
     });
