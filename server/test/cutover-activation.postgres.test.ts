@@ -81,12 +81,16 @@ describeDatabase('cut-over activation (PostgreSQL)', () => {
       // The closer's own order: year row FOR UPDATE, then VAT keys, then accounting month keys.
       await closer.query('BEGIN');
       await closer.query('SELECT 1 FROM fiscal_years WHERE id=$1 FOR UPDATE', [co.fy]);
+      const closerPid = Number((await closer.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
       const pending = activate(co, id);
-      for (let i = 0; i < 100; i++) {
-        const waiting = await h.count("SELECT COUNT(*) n FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%closed-year-guard%'");
-        if (waiting) break;
-        await new Promise((r) => setTimeout(r, 50));
+      // The activation runs on a pooled connection we do not own, so it is identified by what it waits for: a Lock wait that this
+      // closer's backend blocks. A statement of the same text waiting behind some other transaction (parallel test files) cannot match.
+      let waiting = 0;
+      for (let i = 0; i < 200 && !waiting; i++) {
+        waiting = await h.count("SELECT COUNT(*) n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%closed-year-guard%' AND $1 = ANY(pg_blocking_pids(pid))", [closerPid]);
+        if (!waiting) await new Promise((r) => setTimeout(r, 25));
       }
+      expect(waiting).toBeGreaterThan(0);
       await lockFiscalYearCloseScope(closer, co.id, { id: co.fy, start_date: '2026-01-01', end_date: '2026-12-31' } as never);
       await closer.query("UPDATE fiscal_years SET status='closed' WHERE id=$1", [co.fy]);
       await closer.query('COMMIT');
