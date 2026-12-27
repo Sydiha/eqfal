@@ -6,14 +6,15 @@
 --   * Reversing a payment is a compensating journal of the payment only (Dr custody / Cr payable). Expense and VAT are never touched; cancelling the invoice stays a separate path.
 --   * Legacy custody_document_allocations (expense + VAT + custody in one journal) are not modified and never coexist with obligation payments for one document.
 -- Database-enforced caps (shared with bank settlements):
---   * per document: bank document settlements + ACTIVE custody payments <= document total and <= obligation amount;
+--   * per document: bank document settlements + ACTIVE custody payments <= document total, and together with APPROVED personal payments and any other
+--     obligation adjustment (obligation_adjustment_net, 089) <= obligation amount. Every path locks the obligation row FOR UPDATE before it reads the balance;
 --   * per custody: funded - legacy allocations - returns - ACTIVE custody payments >= 0 and the custody is open.
 -- Existing rows are not modified; no data is moved. New triggers on document_settlements and custody_document_allocations apply to rows written from now on.
 -- Rollback (only while custody_obligation_payments is empty): DROP TRIGGER document_settlement_shared_cap_guard ON document_settlements;
 --   DROP TRIGGER custody_allocation_exclusivity_guard ON custody_document_allocations; DROP TRIGGER obligation_custody_payment_guard ON obligations;
 --   DROP TRIGGER custody_payment_journal_source_guard ON journal_entries;
 --   DROP TABLE custody_obligation_payments; DROP FUNCTION custody_payment_journal_source_guard(), custody_payment_guard(), document_settlement_shared_cap_guard(), custody_allocation_exclusivity_guard(), obligation_custody_payment_guard();
---   then restore journal_reversal_guard() from migration 147.
+--   then restore journal_reversal_guard() from migration 147 and personal_payment_obligation_approval_guard() from migration 089.
 
 CREATE TABLE custody_obligation_payments (
   id                  UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -48,7 +49,9 @@ CREATE INDEX custody_obligation_payments_document_idx ON custody_obligation_paym
 CREATE INDEX custody_obligation_payments_custody_idx ON custody_obligation_payments (company_id, custody_id, created_at DESC);
 CREATE INDEX custody_obligation_payments_obligation_idx ON custody_obligation_payments (company_id, obligation_id);
 
--- Lock order everywhere: custody -> document (matches the custody service); bank settlements lock bank transaction -> document.
+-- Lock order everywhere: custody -> document -> obligation (matches the custody service); bank settlements lock bank transaction -> document -> obligation;
+-- approving a personal payment locks the payment -> obligation. The obligation is the last business row of each path, so the three serialize on it
+-- (a lock cycle with the monthly accounting-period lock aborts one transaction, which the services run again).
 CREATE FUNCTION custody_payment_guard() RETURNS TRIGGER LANGUAGE plpgsql AS $$
 DECLARE
   doc RECORD; ob RECORD; cust RECORD;
@@ -85,7 +88,7 @@ BEGIN
   IF NOT FOUND OR doc.status <> 'approved' OR doc.document_type <> 'expense' OR doc.total_amount IS NULL THEN
     RAISE EXCEPTION 'custody payment needs an approved expense document with a total' USING ERRCODE='23514';
   END IF;
-  SELECT * INTO ob FROM obligations WHERE id=NEW.obligation_id AND company_id=NEW.company_id FOR SHARE;
+  SELECT * INTO ob FROM obligations WHERE id=NEW.obligation_id AND company_id=NEW.company_id FOR UPDATE;
   IF NOT FOUND OR ob.source_type <> 'document' OR ob.document_id IS DISTINCT FROM NEW.document_id OR ob.direction <> 'payable'
      OR ob.verification_status <> 'confirmed' OR ob.is_cancelled THEN
     RAISE EXCEPTION 'custody payment needs the confirmed payable obligation of the document' USING ERRCODE='23514';
@@ -97,7 +100,7 @@ BEGIN
 
   SELECT COALESCE(SUM(s.amount),0) INTO bank_paid FROM document_settlements s WHERE s.document_id=NEW.document_id AND s.company_id=NEW.company_id;
   SELECT COALESCE(SUM(p.amount),0) INTO doc_paid FROM custody_obligation_payments p WHERE p.document_id=NEW.document_id AND p.company_id=NEW.company_id AND p.reversed_at IS NULL;
-  IF bank_paid + doc_paid + NEW.amount > LEAST(doc.total_amount, ob.original_amount) THEN
+  IF bank_paid + doc_paid + NEW.amount > LEAST(doc.total_amount, ob.original_amount + obligation_adjustment_net(ob.id, ob.company_id)) THEN
     RAISE EXCEPTION 'custody payment exceeds the document remaining amount' USING ERRCODE='23514';
   END IF;
 
@@ -119,12 +122,14 @@ END; $$;
 CREATE TRIGGER custody_obligation_payment_guard BEFORE INSERT OR UPDATE OR DELETE ON custody_obligation_payments
   FOR EACH ROW EXECUTE FUNCTION custody_payment_guard();
 
--- Shared cap: a bank document settlement can no longer over-settle a document that custody payments already cover (and vice versa above).
+-- Shared cap: a bank document settlement can no longer over-settle a document that custody payments or approved personal payments already cover (and vice versa above).
 CREATE FUNCTION document_settlement_shared_cap_guard() RETURNS TRIGGER LANGUAGE plpgsql AS $$
-DECLARE doc RECORD; others NUMERIC; custody_paid NUMERIC;
+DECLARE doc RECORD; ob RECORD; others NUMERIC; custody_paid NUMERIC;
 BEGIN
   SELECT d.total_amount INTO doc FROM documents d WHERE d.id=NEW.document_id AND d.company_id=NEW.company_id FOR UPDATE;
   IF NOT FOUND OR doc.total_amount IS NULL THEN RETURN NEW; END IF;
+  SELECT o.id, o.company_id, o.original_amount INTO ob FROM obligations o
+   WHERE o.document_id=NEW.document_id AND o.company_id=NEW.company_id AND o.source_type='document' AND NOT o.is_cancelled FOR UPDATE;
   SELECT COALESCE(SUM(s.amount),0) INTO others FROM document_settlements s
    WHERE s.document_id=NEW.document_id AND s.company_id=NEW.company_id AND (TG_OP='INSERT' OR s.id<>NEW.id);
   SELECT COALESCE(SUM(p.amount),0) INTO custody_paid FROM custody_obligation_payments p
@@ -132,10 +137,34 @@ BEGIN
   IF others + custody_paid + NEW.amount > doc.total_amount THEN
     RAISE EXCEPTION 'settlements and custody payments exceed the document total' USING ERRCODE='23514';
   END IF;
+  IF ob.id IS NOT NULL AND others + custody_paid + NEW.amount > ob.original_amount + obligation_adjustment_net(ob.id, ob.company_id) THEN
+    RAISE EXCEPTION 'settlements, custody payments and personal payments exceed the outstanding obligation amount' USING ERRCODE='23514';
+  END IF;
   RETURN NEW;
 END; $$;
 CREATE TRIGGER document_settlement_shared_cap_guard BEFORE INSERT OR UPDATE OF amount, document_id ON document_settlements
   FOR EACH ROW EXECUTE FUNCTION document_settlement_shared_cap_guard();
+
+-- Unchanged from migration 089 except that ACTIVE custody payments also count as settled: approving a personal payment cannot settle what a custody already paid.
+CREATE OR REPLACE FUNCTION personal_payment_obligation_approval_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE ob RECORD; settled NUMERIC;
+BEGIN
+  SELECT * INTO ob FROM obligations WHERE id = NEW.obligation_id AND company_id = NEW.company_id FOR UPDATE;
+  IF NOT FOUND OR ob.direction <> 'payable' OR ob.verification_status <> 'confirmed' OR ob.is_cancelled THEN
+    RAISE EXCEPTION 'the obligation is not an open confirmed payable' USING ERRCODE = '23514';
+  END IF;
+  IF ob.source_type = 'document' THEN
+    SELECT COALESCE(SUM(amount), 0) INTO settled FROM document_settlements WHERE document_id = ob.document_id AND company_id = ob.company_id;
+    settled := settled + (SELECT COALESCE(SUM(p.amount), 0) FROM custody_obligation_payments p
+                           WHERE p.obligation_id = ob.id AND p.company_id = ob.company_id AND p.reversed_at IS NULL);
+  ELSE
+    SELECT COALESCE(SUM(amount), 0) INTO settled FROM obligation_settlements WHERE obligation_id = ob.id AND company_id = ob.company_id;
+  END IF;
+  IF NEW.amount > ob.original_amount + obligation_adjustment_net(ob.id, ob.company_id) - settled THEN
+    RAISE EXCEPTION 'the personal payment exceeds the outstanding obligation amount' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
 
 -- Never record the same expense through both paths: a legacy allocation needs a document without obligation payments and without a live document obligation.
 CREATE FUNCTION custody_allocation_exclusivity_guard() RETURNS TRIGGER LANGUAGE plpgsql AS $$

@@ -10,7 +10,7 @@ type PurchaseRow = {
   id:string; document_type:'purchase'|'expense'; original_filename:string; status:string; document_date:string|null; reference_number:string|null;
   total_amount:string|null; intake_note:string|null; counterparty_id:string|null; supplier_name:string|null;
   counterparty_type:'customer'|'supplier'|'government'|'other'|null; payable_id:string|null;
-  payable_original_amount:string|null; due_on:string|null; verification_status:string|null; is_cancelled:boolean|null;
+  payable_original_amount:string|null; personal_paid_amount?:string; due_on:string|null; verification_status:string|null; is_cancelled:boolean|null;
   vat_review_status:'pending'|'reviewed'|null; tax_date:string|null; vat_treatment:string|null;
   taxable_amount:string|null; vat_amount:string|null; asset_id:string|null;
 };
@@ -23,6 +23,7 @@ export class PurchasesService {
   async list(companyId:string){
     const {rows}=await this.db.query<PurchaseRow>(`SELECT d.id,d.document_type,d.original_filename,d.status,d.document_date::text,d.reference_number,d.total_amount::text,d.intake_note,
       d.counterparty_id,c.name supplier_name,c.type counterparty_type,o.id payable_id,o.original_amount::text payable_original_amount,o.due_on::text,
+      COALESCE((SELECT SUM(p.amount) FROM personal_payments p WHERE p.obligation_id=o.id AND p.company_id=o.company_id AND p.status='approved'),0)::text personal_paid_amount,
       o.verification_status,o.is_cancelled,v.review_status vat_review_status,v.tax_date::text,v.treatment vat_treatment,
       v.taxable_amount::text,v.vat_amount::text,a.id asset_id
       FROM documents d
@@ -41,7 +42,7 @@ export class PurchasesService {
     return {purchases:rows.map(row=>{
       const history=settlements.filter(item=>item.document_id===row.id);
       const custodyHistory=custodyPayments.filter(item=>item.document_id===row.id);
-      const paid=history.reduce((sum,item)=>sum+cents(String(item.amount)),0n)+custodyHistory.reduce((sum,item)=>sum+cents(String(item.amount)),0n);
+      const paid=history.reduce((sum,item)=>sum+cents(String(item.amount)),0n)+custodyHistory.reduce((sum,item)=>sum+cents(String(item.amount)),0n)+cents(row.personal_paid_amount??'0');
       const original=cents(row.payable_original_amount??row.total_amount);
       const remaining=original>paid?original-paid:0n;
       let financialState:'open'|'partial'|'paid'|'overdue'|null=null;

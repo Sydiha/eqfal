@@ -3,6 +3,7 @@ import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import { postJournalInTransaction } from '../accounting/journal-posting';
 import { assertAccountingDateWritable } from '../monthly-close/accounting-period.guard';
 import { resolveBankLedgerAccount, resolvePayerAccount } from '../accounting/personal-payment-posting';
+import { retryOnDeadlock } from '../../shared/deadlock-retry';
 
 /**
  * Personal expense payments (a manager, employee or partner paid for the company out of personal funds) and their reimbursement. T3 / migration 089.
@@ -52,7 +53,8 @@ export class PersonalPaymentService {
   private readonly audit = new AuditLogRepository();
   constructor(private readonly db: Pool) {}
 
-  private async tx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
+  private tx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> { return retryOnDeadlock(() => this.attempt(fn)); }
+  private async attempt<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
     const c = await this.db.connect();
     try {
       await c.query('BEGIN');
@@ -177,6 +179,7 @@ export class PersonalPaymentService {
       `SELECT o.id, c.name counterparty_name, o.recognized_on::text, o.original_amount::text,
               (o.original_amount+obligation_adjustment_net(o.id,o.company_id)-CASE WHEN o.source_type='document'
                  THEN COALESCE((SELECT SUM(s.amount) FROM document_settlements s WHERE s.document_id=o.document_id AND s.company_id=o.company_id),0)
+                      +COALESCE((SELECT SUM(cp.amount) FROM custody_obligation_payments cp WHERE cp.obligation_id=o.id AND cp.company_id=o.company_id AND cp.reversed_at IS NULL),0)
                  ELSE COALESCE((SELECT SUM(s.amount) FROM obligation_settlements s WHERE s.obligation_id=o.id AND s.company_id=o.company_id),0) END)::text outstanding
          FROM obligations o JOIN counterparties c ON c.id=o.counterparty_id AND c.company_id=o.company_id
         WHERE o.company_id=$1 AND o.direction='payable' AND o.verification_status='confirmed' AND NOT o.is_cancelled
@@ -289,14 +292,17 @@ export class PersonalPaymentService {
       [companyId, paymentId, e.type, e.from ?? null, e.to ?? null, actor, e.reason ?? null, e.journalId ?? null, e.reimbursementId ?? null, e.amount ?? null]);
   }
 
-  /** Outstanding amount of an existing payable obligation (same formula every obligation reader uses), after locking it. */
+  /** Outstanding amount of an existing payable obligation (same formula every obligation reader uses), after locking it: bank settlements, active custody payments and approved personal payments share it. */
   private async lockedObligation(c: PoolClient, companyId: string, obligationId: string, lock: 'SHARE' | 'UPDATE') {
+    // Lock first, read second: a settlement committed while this waited for the lock is then included in the outstanding amount.
+    await c.query(`SELECT 1 FROM obligations WHERE id=$1 AND company_id=$2 FOR ${lock}`, [obligationId, companyId]);
     const o = (await c.query<{ id: string; counterparty_id: string; recognized_on: string; direction: string; verification_status: string; is_cancelled: boolean; outstanding: string }>(
       `SELECT o.id, o.counterparty_id, o.recognized_on::text, o.direction, o.verification_status, o.is_cancelled,
               (o.original_amount+obligation_adjustment_net(o.id,o.company_id)-CASE WHEN o.source_type='document'
                  THEN COALESCE((SELECT SUM(s.amount) FROM document_settlements s WHERE s.document_id=o.document_id AND s.company_id=o.company_id),0)
+                      +COALESCE((SELECT SUM(cp.amount) FROM custody_obligation_payments cp WHERE cp.obligation_id=o.id AND cp.company_id=o.company_id AND cp.reversed_at IS NULL),0)
                  ELSE COALESCE((SELECT SUM(s.amount) FROM obligation_settlements s WHERE s.obligation_id=o.id AND s.company_id=o.company_id),0) END)::text outstanding
-         FROM obligations o WHERE o.id=$1 AND o.company_id=$2 FOR ${lock}`, [obligationId, companyId])).rows[0];
+         FROM obligations o WHERE o.id=$1 AND o.company_id=$2`, [obligationId, companyId])).rows[0];
     if (!o) throw notFound('Obligation not found');
     if (o.direction !== 'payable' || o.verification_status !== 'confirmed' || o.is_cancelled) throw conflict('PERSONAL_PAYMENT_OBLIGATION_NOT_OPEN', 'The obligation is not an open confirmed payable');
     const posted = (await c.query<{ id: string }>("SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='obligation' AND source_id=$2 AND status='posted'", [companyId, obligationId])).rows[0];

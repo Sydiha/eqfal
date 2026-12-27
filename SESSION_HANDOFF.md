@@ -1,6 +1,6 @@
 # EQFAL Session Handoff
 
-**Date:** 2026-12-26
+**Date:** 2026-12-27
 **Session:** EQFAL-CUSTODY-002 (branch `claude/project-thread-eiuxf7`, base `5c0bedc`)
 
 ## Current Objective
@@ -9,6 +9,7 @@ Custody payments of expense obligations and their reversal (accrual model B), ap
 ## Completed This Session
 - Migration 148: `custody_obligation_payments`, shared document cap (bank + custody), custody cap, exclusivity with legacy allocations, obligation cancellation guard, reversal guard.
 - API: `POST /custodies/:id/payments`, `POST /custodies/:id/payments/:paymentId/reverse`, `DELETE /custodies/:id/payments/:paymentId` (unposted only; deletes the draft journal in the same transaction, which also needs `accounting.journal.delete`). Journal source `custody_payment`: Dr payable / Cr custody.
+- Review blocker B1 fixed: bank settlements, active custody payments and approved personal payments share one outstanding balance (service and database, obligation row locked); bank candidates, settlement summary, purchases and personal payment lookups show it.
 - As-of readers (aging, annual closing) count a payment from its date until its reversal date.
 
 ## Current Decisions

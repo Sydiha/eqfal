@@ -7,11 +7,12 @@ import { custodyPaymentCashFlowIssue } from '../accounting/custody-payment-cash-
 import { resolveCustodyLedgerAccount } from '../accounting/custody-posting';
 import { reverseJournalInTransaction } from '../accounting/journal-reversal';
 import { JournalPostingValidationError, JournalReversalBlockedError } from '../accounting/journal-posting-errors';
+import { retryOnDeadlock } from '../../shared/deadlock-retry';
 
 /**
  * EQFAL-CUSTODY-002 (accrual model B): a custody payment settles the payable of an expense document whose expense and input VAT were recognised in full by its
  * obligation recognition journal. It never recognises expense or VAT. Reversing it is a compensating journal of the payment only (Dr custody / Cr payable).
- * Caps (document: bank settlements + active custody payments; custody: funded - legacy allocations - returns - active payments) are enforced here for clear
+ * Caps (obligation: bank settlements + active custody payments + approved personal payments; custody: funded - legacy allocations - returns - active payments) are enforced here for clear
  * errors and again by the database (migration 148) for concurrent or direct writes.
  */
 export class CustodyPaymentError extends Error {
@@ -49,7 +50,8 @@ export class CustodyPaymentService {
   private audit = new AuditLogRepository();
   constructor(private db: Pool) {}
 
-  private async run<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
+  private run<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> { return retryOnDeadlock(() => this.attempt(fn)); }
+  private async attempt<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
     const c = await this.db.connect();
     try { await c.query('BEGIN'); const r = await fn(c); await c.query('COMMIT'); return r; }
     catch (e) {
@@ -87,7 +89,7 @@ export class CustodyPaymentService {
       }
       const ob = (await c.query<{ id: string; original_amount: string; recognized_on: string }>(
         `SELECT id,original_amount::text,recognized_on::text FROM obligations WHERE document_id=$1 AND company_id=$2 AND source_type='document' AND direction='payable'
-            AND verification_status='confirmed' AND NOT is_cancelled FOR SHARE`, [input.documentId, companyId])).rows[0];
+            AND verification_status='confirmed' AND NOT is_cancelled FOR UPDATE`, [input.documentId, companyId])).rows[0];
       if (!ob) throw new CustodyPaymentError(409, 'The document needs a confirmed payable obligation (with its supplier) before it can be paid from custody', 'CUSTODY_PAYMENT_OBLIGATION_REQUIRED');
       if (!(await c.query("SELECT 1 FROM journal_entries WHERE company_id=$1 AND source_type='obligation' AND source_id=$2 AND status='posted'", [companyId, ob.id])).rows.length) {
         throw new CustodyPaymentError(409, 'The document obligation recognition journal must be posted before a custody payment', 'CUSTODY_PAYMENT_OBLIGATION_NOT_POSTED');
@@ -104,7 +106,9 @@ export class CustodyPaymentService {
       const requested = cents(input.amount);
       const bank = cents((await c.query<{ t: string }>('SELECT COALESCE(SUM(amount),0)::text t FROM document_settlements WHERE document_id=$1 AND company_id=$2', [input.documentId, companyId])).rows[0]!.t);
       const docCustody = cents((await c.query<{ t: string }>('SELECT COALESCE(SUM(amount),0)::text t FROM custody_obligation_payments WHERE document_id=$1 AND company_id=$2 AND reversed_at IS NULL', [input.documentId, companyId])).rows[0]!.t);
-      const cap = cents(doc.total_amount) < cents(ob.original_amount) ? cents(doc.total_amount) : cents(ob.original_amount);
+      // Read after the obligation lock: approved personal payments (and any other adjustment) lower what is still payable.
+      const payable = cents((await c.query<{ t: string }>('SELECT (original_amount+obligation_adjustment_net(id,company_id))::text t FROM obligations WHERE id=$1 AND company_id=$2', [ob.id, companyId])).rows[0]!.t);
+      const cap = cents(doc.total_amount) < payable ? cents(doc.total_amount) : payable;
       const docRemaining = cap - bank - docCustody;
       if (requested > docRemaining) throw new CustodyPaymentError(409, 'Payment exceeds the document remaining amount', 'CUSTODY_PAYMENT_EXCEEDS_DOCUMENT');
       const legacy = cents((await c.query<{ t: string }>('SELECT COALESCE(SUM(amount),0)::text t FROM custody_document_allocations WHERE custody_id=$1 AND company_id=$2', [custodyId, companyId])).rows[0]!.t);

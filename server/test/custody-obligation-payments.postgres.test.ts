@@ -606,4 +606,164 @@ describeDatabase('custody obligation payments and reversal (PostgreSQL)', () => 
     expect(blocked.status, JSON.stringify(blocked.json)).toBe(409);
     expect(blocked.json.code).toBe('CASH_FLOW_CLASSIFICATION_BLOCKED');
   });
+
+  // ---- one outstanding balance shared by bank settlements, custody payments and approved personal payments (review blocker B1)
+
+  /** A payer (a company member) with their own payable account, separate from the supplier payable. */
+  async function personalPayer(co: Co) {
+    const payable = await h.account(co.id, 'EMP', 'liability', 'current_liability');
+    await h.q("UPDATE accounts SET cash_flow_category='operating' WHERE id=$1", [payable]);
+    return { id: ok(await req(co, 'POST', '/personal-payments/payers', { display_name: 'Manager', user_id: co.holder.id, payable_account_id: payable })).id as string, payable };
+  }
+  const draftPersonal = (co: Co, payer: string, ob: string, amount: string, date: string) =>
+    req(co, 'POST', '/personal-payments', { payer_id: payer, treatment: 'existing_obligation', payment_date: date, amount, purpose: 'Paid supplier personally', obligation_id: ob });
+  async function submittedPersonal(co: Co, payer: string, ob: string, amount: string, date: string) {
+    const id = ok(await draftPersonal(co, payer, ob, amount, date)).payment.id as string;
+    ok(await req(co, 'POST', `/personal-payments/${id}/submit`, {}), 200);
+    return id;
+  }
+  const versionOf = async (id: string) => (await h.q<{ version: number }>('SELECT version FROM personal_payments WHERE id=$1', [id]))[0]!.version;
+  const approvePersonal = async (co: Co, id: string) => req(co, 'POST', `/personal-payments/${id}/approve`, { confirm_review: true, version: await versionOf(id) });
+  const bankPay = async (co: Co, doc: string, amount: string, date: string) =>
+    req(co, 'POST', `/bank-transactions/${await bankTx(co, date, `-${amount}`)}/allocations`, { allocations: [{ document_id: doc, amount }] });
+  const insertCustody = (co: Co, c: string, inv: { doc: string; ob: string }, amount: string, date: string) =>
+    h.q('INSERT INTO custody_obligation_payments(company_id,custody_id,document_id,obligation_id,amount,payment_date,created_by_user_id) VALUES($1,$2,$3,$4,$5,$6,$7)', [co.id, c, inv.doc, inv.ob, amount, date, co.owner.id]);
+  /** Everything that settles the obligation, straight from the tables. */
+  const settledTotal = async (inv: { doc: string; ob: string }) => num((await h.q<{ n: string }>(
+    `SELECT (COALESCE((SELECT SUM(amount) FROM document_settlements WHERE document_id=$1),0)+COALESCE((SELECT SUM(amount) FROM custody_obligation_payments WHERE document_id=$1 AND reversed_at IS NULL),0)
+            +COALESCE((SELECT SUM(amount) FROM personal_payments WHERE obligation_id=$2 AND status='approved'),0))::text n`, [inv.doc, inv.ob]))[0]!.n);
+
+  it('B1: custody first - a personal payment cannot settle the same obligation again, not even by 0.01', async () => {
+    const co = await setup('b1-cust');
+    const payer = await personalPayer(co);
+    const inv = await recognised(co, '1000.00', '0.00', '2026-01-10');
+    const c = await fundCustody(co, '2026-01-12', '2000.00');
+    // submitted while everything was still outstanding, reviewed only after the custody paid it
+    const earlier = await submittedPersonal(co, payer.id, inv.ob, '1000.00', '2026-01-19');
+    const cent = await submittedPersonal(co, payer.id, inv.ob, '0.01', '2026-01-19');
+    await payPosted(co, c, inv.doc, '1000.00', '2026-01-20');
+    for (const id of [earlier, cent]) {
+      const refused = await approvePersonal(co, id);
+      expect([refused.status, refused.json.code], JSON.stringify(refused.json)).toEqual([409, 'PERSONAL_PAYMENT_EXCEEDS_OUTSTANDING']);
+      // the database refuses the approval even when the service is bypassed
+      await expect(h.q("UPDATE personal_payments SET status='approved' WHERE id=$1", [id])).rejects.toThrow(/exceeds the outstanding obligation/);
+    }
+    const fresh = await draftPersonal(co, payer.id, inv.ob, '0.01', '2026-01-21');
+    expect([fresh.status, fresh.json.code]).toEqual([409, 'PERSONAL_PAYMENT_EXCEEDS_OUTSTANDING']);
+    expect(await settledTotal(inv)).toBe(1000);
+    const rows = await tb(co);
+    expect([bal(rows, co.a.ap), bal(rows, payer.payable), bal(rows, co.a.expense)]).toEqual([0, 0, 1000]);
+  });
+
+  it('B1: personal payment first - the custody and the bank cannot settle the same obligation again, not even by 0.01', async () => {
+    const co = await setup('b1-pers');
+    const payer = await personalPayer(co);
+    const inv = await recognised(co, '1000.00', '0.00', '2026-01-10');
+    const c = await fundCustody(co, '2026-01-12', '2000.00');
+    ok(await approvePersonal(co, await submittedPersonal(co, payer.id, inv.ob, '1000.00', '2026-01-20')), 200);
+    for (const amount of ['1000.00', '0.01']) {
+      const refused = await pay(co, c, inv.doc, amount, '2026-01-21');
+      expect([refused.status, refused.json.code], JSON.stringify(refused.json)).toEqual([409, 'CUSTODY_PAYMENT_EXCEEDS_DOCUMENT']);
+      await expect(insertCustody(co, c, inv, amount, '2026-01-21')).rejects.toThrow(/exceeds the document remaining/);
+      const bank = await bankPay(co, inv.doc, amount, '2026-01-21');
+      expect(bank.status, JSON.stringify(bank.json)).toBe(409);
+    }
+    expect(await settledTotal(inv)).toBe(1000);
+    const rows = await tb(co);
+    expect([bal(rows, co.a.ap), bal(rows, payer.payable), bal(rows, co.a.custody)]).toEqual([0, -1000, 2000]);
+    // an expense recognised directly by an approved personal payment is fully paid too: it is not offered to the bank as an open candidate
+    const direct = await vatExpenseDoc(co, '70.00', '2026-01-10');
+    const listed = async () => (ok(await req(co, 'GET', `/bank-transactions/${await bankTx(co, '2026-03-01', '-70.00')}/match-candidates`), 200).documents as any[]).some((d) => d.id === direct);
+    expect(await listed()).toBe(true);
+    const id = ok(await req(co, 'POST', '/personal-payments', { payer_id: payer.id, treatment: 'new_expense', payment_date: '2026-01-10', amount: '70.00', purpose: 'Fuel', document_id: direct, expense_account_id: co.a.expense })).payment.id as string;
+    ok(await req(co, 'POST', `/personal-payments/${id}/submit`, {}), 200);
+    ok(await approvePersonal(co, id), 200);
+    expect(await listed()).toBe(false);
+  });
+
+  it('bank, custody and personal partial payments share one outstanding balance; every reader shows it; a reversal frees exactly its amount', async () => {
+    const co = await setup('b1-mix');
+    const payer = await personalPayer(co);
+    // Invoice 1,150 (1,000 + VAT 150), due long ago. Bank 200, custody 400, personal 300: remaining 1,150 - 900 = 250.
+    const inv = await recognised(co, '1000.00', '150.00', '2026-01-10');
+    await h.q("UPDATE obligations SET due_on='2026-01-15' WHERE id=$1", [inv.ob]);
+    const c = await fundCustody(co, '2026-01-12', '2000.00');
+    const probe = await bankTx(co, '2026-03-01', '-5.00'); // an unmatched bank movement used only to read candidates
+    const candidates = async () => ok(await req(co, 'GET', `/bank-transactions/${probe}/match-candidates`), 200).documents as any[];
+    const readers = async (paid: number) => {
+      const left = (TOTAL - paid).toFixed(2); const settled = paid.toFixed(2);
+      const listed = (await candidates()).find((d) => d.id === inv.doc);
+      if (paid === TOTAL) expect(listed).toBeUndefined();
+      else expect(listed).toMatchObject({ settled_amount: settled, remaining_amount: left, linked_obligation: { settled_amount: settled, remaining_amount: left, state: 'partial' } });
+      expect(ok(await req(co, 'GET', `/documents/${inv.doc}/settlements`), 200)).toMatchObject({ settled_amount: settled, remaining_amount: left, payment_status: paid === TOTAL ? 'paid' : 'partially_paid' });
+      expect(ok(await req(co, 'GET', '/purchases'), 200).purchases.find((p: any) => p.id === inv.doc)).toMatchObject({ paid_amount: settled, remaining_amount: left, financial_state: paid === TOTAL ? 'paid' : 'overdue' });
+      expect(ok(await req(co, 'GET', '/obligations'), 200).obligations.find((o: any) => o.id === inv.ob).remaining_amount).toBe(left);
+      expect(ok(await req(co, 'GET', '/personal-payments/lookups'), 200).obligations.find((o: any) => o.id === inv.ob)?.outstanding).toBe(paid === TOTAL ? undefined : left);
+      const alert = ok(await req(co, 'GET', '/home-alerts'), 200).alerts.find((a: any) => a.key === 'overdue_obligations');
+      expect(alert?.count ?? 0).toBe(paid === TOTAL ? 0 : 1);
+      const items = ok(await req(co, 'GET', '/home-alerts/overdue_obligations/items'), 200).items as any[];
+      expect(items.map((i) => i.amount)).toEqual(paid === TOTAL ? [] : [left]);
+      expect(num(ok(await req(co, 'GET', '/manager-financial-snapshot'), 200).metrics.amounts_to_pay.amount)).toBe(TOTAL - paid);
+      expect(await aging(co, '2026-12-31')).toBe(TOTAL - paid);
+      expect(await settledTotal(inv)).toBe(paid);
+    };
+    ok(await bankPay(co, inv.doc, '200.00', '2026-01-18'));
+    const custody = await payPosted(co, c, inv.doc, '400.00', '2026-01-20');
+    ok(await approvePersonal(co, await submittedPersonal(co, payer.id, inv.ob, '300.00', '2026-01-25')), 200);
+    await readers(900);
+
+    // one halala above the shared remainder is refused on every path, by the service and by the database
+    expect((await pay(co, c, inv.doc, '250.01', '2026-01-26')).json.code).toBe('CUSTODY_PAYMENT_EXCEEDS_DOCUMENT');
+    await expect(insertCustody(co, c, inv, '250.01', '2026-01-26')).rejects.toThrow(/exceeds the document remaining/);
+    expect((await draftPersonal(co, payer.id, inv.ob, '250.01', '2026-01-26')).json.code).toBe('PERSONAL_PAYMENT_EXCEEDS_OUTSTANDING');
+    expect((await bankPay(co, inv.doc, '250.01', '2026-01-26')).status).toBe(409);
+    const direct = await bankTx(co, '2026-01-26', '-250.01');
+    await expect(h.q('INSERT INTO document_settlements(company_id,document_id,bank_transaction_id,amount,created_by_user_id) VALUES($1,$2,$3,250.01,$4)', [co.id, inv.doc, direct, co.owner.id])).rejects.toThrow(/exceed the outstanding/);
+
+    // the exact remainder is accepted and closes the obligation
+    ok(await approvePersonal(co, await submittedPersonal(co, payer.id, inv.ob, '250.00', '2026-01-28')), 200);
+    await readers(TOTAL);
+    expect((await pay(co, c, inv.doc, '0.01', '2026-01-29')).status).toBe(409);
+
+    // reversing the custody payment frees 400, no more; earlier as-of dates keep the payment
+    ok(await reverse(co, c, custody.paymentId, '2026-02-10'), 200);
+    await readers(TOTAL - 400);
+    expect(await aging(co, '2026-01-26')).toBe(TOTAL - 900);
+    expect(await aging(co, '2026-02-09')).toBe(0);
+    expect((await draftPersonal(co, payer.id, inv.ob, '400.01', '2026-02-11')).status).toBe(409);
+    ok(await approvePersonal(co, await submittedPersonal(co, payer.id, inv.ob, '150.00', '2026-02-11')), 200);
+    expect((await pay(co, c, inv.doc, '250.01', '2026-02-12')).status).toBe(409);
+    await payPosted(co, c, inv.doc, '250.00', '2026-02-12');
+    await readers(TOTAL);
+
+    // ledger: payable = 1,150 - custody 250 - personal (300 + 250 + 150) = 200, exactly the bank settlement whose journal is not entered yet; expense and VAT never moved
+    const rows = await tb(co);
+    expect([bal(rows, co.a.ap), bal(rows, payer.payable), bal(rows, co.a.custody), bal(rows, co.a.expense), bal(rows, co.a.vatIn)]).toEqual([-200, -700, 2000 - 250, NET, VAT]);
+  });
+
+  it('concurrency: custody, bank and personal approval racing for one obligation never settle more than its amount', async () => {
+    const co = await setup('b1-race');
+    const payer = await personalPayer(co);
+    const c = await fundCustody(co, '2026-01-12', '20000.00');
+    for (let i = 0; i < 6; i++) {
+      const inv = await recognised(co, '100.00', '0.00', '2026-01-10');
+      const personal = await submittedPersonal(co, payer.id, inv.ob, '100.00', '2026-01-20');
+      const racers = [approvePersonal(co, personal), pay(co, c, inv.doc, '100.00', '2026-01-20')];
+      if (i % 2) racers.push(bankPay(co, inv.doc, '100.00', '2026-01-20'));
+      const statuses = (await Promise.all(racers)).map((r) => r.status);
+      expect(statuses.filter((s) => s < 300), `round ${i}: ${statuses}`).toHaveLength(1);
+      expect(statuses.filter((s) => s === 409), JSON.stringify(statuses)).toHaveLength(statuses.length - 1); // refused cleanly: no deadlock, no 500
+      expect(await settledTotal(inv)).toBe(100);
+    }
+    // database level, service bypassed: the second transaction waits for the first and then sees its amount
+    for (const first of ['personal', 'custody'] as const) {
+      const inv = await recognised(co, '100.00', '0.00', '2026-01-10');
+      const personal = await submittedPersonal(co, payer.id, inv.ob, '60.00', '2026-01-20');
+      const viaCustody = () => insertCustody(co, c, inv, '60.00', '2026-01-20');
+      const viaPersonal = async () => { const r = await approvePersonal(co, personal); if (r.status !== 200) throw new Error(r.json.code); };
+      const outcomes = await Promise.allSettled(first === 'personal' ? [viaPersonal(), viaCustody()] : [viaCustody(), viaPersonal()]);
+      expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
+      expect(await settledTotal(inv)).toBe(60);
+    }
+  }, 30_000); // PostgreSQL waits deadlock_timeout (1 s) before it resolves a lock cycle
 });

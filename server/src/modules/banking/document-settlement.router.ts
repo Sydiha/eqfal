@@ -7,6 +7,7 @@ import { getAuthenticatedContext, requireActiveCompany, requireAuth, requireCapa
 import { requireSameOrigin } from '../auth/origin.middleware';
 import { AccountingPeriodClosedError, assertAccountingDateWritable } from '../monthly-close/accounting-period.guard';
 import { AuthSessionContext } from '../auth/session.service';
+import { retryOnDeadlock } from '../../shared/deadlock-retry';
 
 export const documentSettlementRouter = Router();
 
@@ -139,6 +140,18 @@ class DocumentSettlementRepository {
     return rows[0]?.total ?? '0';
   }
 
+  /** Paid outside the bank from the same outstanding amount: active custody payments and approved personal payments of the document or its obligation. */
+  async otherPaidTotal(documentId: string, companyId: string, client?: PoolClient): Promise<string> {
+    const db = client ?? this.db;
+    const { rows } = await db.query<{ total: string }>(
+      `SELECT (COALESCE((SELECT SUM(amount) FROM custody_obligation_payments WHERE document_id=$1 AND company_id=$2 AND reversed_at IS NULL),0)
+              +COALESCE((SELECT SUM(p.amount) FROM personal_payments p LEFT JOIN obligations o ON o.id=p.obligation_id AND o.company_id=p.company_id AND o.source_type='document'
+                          WHERE p.company_id=$2 AND p.status='approved' AND (p.document_id=$1 OR o.document_id=$1)),0))::text AS total`,
+      [documentId, companyId],
+    );
+    return rows[0]?.total ?? '0';
+  }
+
   async transactionAllocatedTotal(transactionId: string, companyId: string, client: PoolClient): Promise<string> {
     const { rows } = await client.query<{ total: string }>(
       'SELECT COALESCE(SUM(amount),0)::text AS total FROM document_settlements WHERE bank_transaction_id=$1 AND company_id=$2',
@@ -197,7 +210,8 @@ export class DocumentSettlementService {
     this.repo = new DocumentSettlementRepository(db);
   }
 
-  private async tx<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  private tx<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> { return retryOnDeadlock(() => this.attempt(fn)); }
+  private async attempt<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
     const client = await this.db.connect();
     try {
       await client.query('BEGIN');
@@ -220,9 +234,7 @@ export class DocumentSettlementService {
       this.repo.list(documentId, companyId),
     ]);
     const total = document.total_amount === null ? null : moneyToCents(document.total_amount);
-    const custodyPaid = moneyToCents((await this.db.query<{ total: string }>(
-      'SELECT COALESCE(SUM(amount),0)::text total FROM custody_obligation_payments WHERE document_id=$1 AND company_id=$2 AND reversed_at IS NULL', [documentId, companyId])).rows[0]!.total);
-    const settled = moneyToCents(settledAmount) + custodyPaid;
+    const settled = moneyToCents(settledAmount) + moneyToCents(await this.repo.otherPaidTotal(documentId, companyId));
     const remaining = total === null ? null : total > settled ? total - settled : 0n;
     const paymentStatus = total === null || settled === 0n ? 'unpaid' : settled < total ? 'partially_paid' : 'paid';
     return {
@@ -258,16 +270,15 @@ export class DocumentSettlementService {
       const match = await this.repo.match(transactionId, documentId, companyId, client);
       if (!match) throw new DocumentSettlementConflictError('Bank transaction must be matched to this document first');
 
-      const custodyPaid = moneyToCents((await client.query<{ total: string }>(
-        'SELECT COALESCE(SUM(amount),0)::text total FROM custody_obligation_payments WHERE document_id=$1 AND company_id=$2 AND reversed_at IS NULL', [documentId, companyId])).rows[0]!.total);
-      const before = moneyToCents(await this.repo.settledTotal(documentId, companyId, client)) + custodyPaid;
+      // The obligation is locked before the balance is read, so a custody payment or a personal payment approval cannot slip in between.
+      const obligation = await this.repo.linkedObligation(documentId, companyId, client);
+      const before = moneyToCents(await this.repo.settledTotal(documentId, companyId, client)) + moneyToCents(await this.repo.otherPaidTotal(documentId, companyId, client));
       const requested = moneyToCents(amount);
       const bankAmount = moneyToCents(transaction.amount.replace(/^-/, ''));
       const allocated = moneyToCents(await this.repo.transactionAllocatedTotal(transactionId, companyId, client));
       if (allocated + requested > bankAmount) throw new DocumentSettlementConflictError('Settlement amount exceeds bank transaction unallocated amount');
       const total = moneyToCents(document.total_amount);
       if (before + requested > total) throw new DocumentSettlementConflictError('Settlement amount exceeds document remaining amount');
-      const obligation = await this.repo.linkedObligation(documentId, companyId, client);
       if (obligation && requested > moneyToCents(obligation.original_amount) - before) {
         throw new DocumentSettlementConflictError('Settlement amount exceeds linked obligation remaining amount');
       }
@@ -298,7 +309,7 @@ export class DocumentSettlementService {
       const settlement = await this.repo.settlement(settlementId, documentId, companyId, client, true);
       if (!settlement) throw new DocumentSettlementNotFoundError('Settlement not found');
       await assertAccountingDateWritable(companyId, transaction.transaction_date, client);
-      const before = moneyToCents(await this.repo.settledTotal(documentId, companyId, client));
+      const before = moneyToCents(await this.repo.settledTotal(documentId, companyId, client)) + moneyToCents(await this.repo.otherPaidTotal(documentId, companyId, client));
       await this.repo.delete(settlementId, documentId, companyId, client);
       const settlementAmount = moneyToCents(settlement.amount);
       const after = before > settlementAmount ? before - settlementAmount : 0n;
