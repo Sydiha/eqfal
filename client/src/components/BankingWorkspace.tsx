@@ -156,6 +156,6 @@ export function BankingWorkspace(props: Props) {
 
     {section === 'settlements' && <div className="banking-feature-pane"><SettlementPanel canView={props.canView} canSettle={props.canSettle} onUnauthorized={props.onUnauthorized}/></div>}
     {section === 'reconciliation' && <div className="banking-feature-pane"><BankStatementReconciliation canView={props.canView} canManageStatements={props.canManageStatements === true} canConfirmStatements={props.canConfirmStatements === true} canManageSettings={props.canManageReconciliationSettings === true} canManageLinks={props.canManage} onUnauthorized={props.onUnauthorized}/></div>}
-    {section === 'custody' && <div className="banking-feature-pane"><CustodyPanel canView={props.canViewCustody} canManage={props.canManageCustody} canClose={props.canCloseCustody} onUnauthorized={props.onUnauthorized}/></div>}
+    {section === 'custody' && <div className="banking-feature-pane"><CustodyPanel canView={props.canViewCustody} canManage={props.canManageCustody} canClose={props.canCloseCustody} canReversePayments={capabilities.includes('accounting.journal.reverse')} onUnauthorized={props.onUnauthorized}/></div>}
   </Stack>;
 }

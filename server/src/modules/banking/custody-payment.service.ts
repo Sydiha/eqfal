@@ -29,19 +29,45 @@ type Runner = Pick<PoolClient, 'query'>;
 export type CustodyPayment = {
   id: string; custody_id: string; document_id: string; obligation_id: string; amount: string; payment_date: string; note: string | null;
   created_by_user_id: string; created_at: Date; reversed_at: Date | null; reversal_date: string | null; reversal_reason: string | null; reversal_journal_id: string | null;
-  original_filename?: string;
+  original_filename?: string; journal_status?: string | null;
 };
 
 export async function loadCustodyPayments(db: Runner, custodyId: string, companyId: string): Promise<CustodyPayment[]> {
   return (await db.query<CustodyPayment>(
     `SELECT p.id,p.custody_id,p.document_id,p.obligation_id,p.amount::text,p.payment_date::text,p.note,p.created_by_user_id,p.created_at,p.reversed_at,
-            p.reversal_date::text,p.reversal_reason,p.reversal_journal_id,d.original_filename
+            p.reversal_date::text,p.reversal_reason,p.reversal_journal_id,d.original_filename,
+            (SELECT j.status FROM journal_entries j WHERE j.company_id=p.company_id AND j.source_type='custody_payment' AND j.source_id=p.id LIMIT 1) AS journal_status
        FROM custody_obligation_payments p JOIN documents d ON d.id=p.document_id AND d.company_id=p.company_id
       WHERE p.custody_id=$1 AND p.company_id=$2 ORDER BY p.payment_date DESC,p.created_at DESC`, [custodyId, companyId])).rows;
 }
 export async function activeCustodyPaymentsTotal(db: Runner, custodyId: string, companyId: string): Promise<string> {
   return (await db.query<{ total: string }>(
     'SELECT COALESCE(SUM(amount),0)::text total FROM custody_obligation_payments WHERE custody_id=$1 AND company_id=$2 AND reversed_at IS NULL', [custodyId, companyId])).rows[0]!.total;
+}
+
+export type PayableDocument = { id: string; original_filename: string; reference_number: string | null; counterparty_name: string | null; document_date: string | null; total_amount: string; remaining_amount: string };
+/**
+ * Read-only picker source for the payment form: approved expense documents with a confirmed payable obligation whose recognition journal is posted, no legacy
+ * custody allocation, and an amount still payable. create() re-validates everything (cash-flow classification, dates, caps) and returns the actionable error.
+ */
+export async function loadPayableDocuments(db: Runner, companyId: string, term: string): Promise<PayableDocument[]> {
+  const like = `%${term.replace(/[\\%_]/g, '\\$&')}%`;
+  return (await db.query<PayableDocument>(
+    `SELECT * FROM (
+       SELECT d.id,d.original_filename,d.reference_number,COALESCE(c.name,d.counterparty_name) AS counterparty_name,d.document_date::text,d.total_amount::text,
+              (LEAST(d.total_amount,o.original_amount+obligation_adjustment_net(o.id,o.company_id))
+                - COALESCE((SELECT SUM(s.amount) FROM document_settlements s WHERE s.document_id=d.id AND s.company_id=d.company_id),0)
+                - COALESCE((SELECT SUM(p.amount) FROM custody_obligation_payments p WHERE p.document_id=d.id AND p.company_id=d.company_id AND p.reversed_at IS NULL),0))::text AS remaining_amount,
+              d.created_at
+         FROM documents d
+         JOIN obligations o ON o.document_id=d.id AND o.company_id=d.company_id AND o.source_type='document' AND o.direction='payable' AND o.verification_status='confirmed' AND NOT o.is_cancelled
+         LEFT JOIN counterparties c ON c.id=d.counterparty_id AND c.company_id=d.company_id
+        WHERE d.company_id=$1 AND d.status='approved' AND d.document_type='expense' AND d.total_amount IS NOT NULL
+          AND EXISTS(SELECT 1 FROM journal_entries j WHERE j.company_id=o.company_id AND j.source_type='obligation' AND j.source_id=o.id AND j.status='posted')
+          AND NOT EXISTS(SELECT 1 FROM custody_document_allocations a WHERE a.document_id=d.id AND a.company_id=d.company_id)
+          AND ($2='' OR d.reference_number ILIKE $3 OR d.original_filename ILIKE $3 OR COALESCE(c.name,d.counterparty_name,'') ILIKE $3 OR d.total_amount::text LIKE $3)
+     ) x WHERE x.remaining_amount::numeric>0 ORDER BY x.document_date DESC NULLS LAST,x.created_at DESC LIMIT 25`, [companyId, term, like])).rows
+    .map(({ ...row }) => { delete (row as { created_at?: unknown }).created_at; return row; });
 }
 
 export type CreatePaymentInput = { documentId: string; amount: string; paymentDate: string; note: string | null };

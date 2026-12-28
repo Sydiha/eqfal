@@ -37,6 +37,9 @@ const SCREENS: Screen[] = [
   { name: 'aging', query: 'page=obligations&obligationsView=aging&agingSide=receivables' },
   { name: 'bank-transactions', query: 'page=banks&section=transactions', open: press('إضافة حركة بنكية', 'Add bank transaction') },
   { name: 'monthly-close', query: 'page=monthlyClose' },
+  // EQFAL-CUSTODY-UI-001: custody with a posted payment, a reversed payment and an unpaid invoice; the form opens with the invoice selected, the second capture shows the reversal dialog.
+  { name: 'custody', query: 'page=banks&section=custody', open: async (page) => { await page.locator('.custody-doc-picker__option').first().click({ timeout: 5000 }); } },
+  { name: 'custody-reverse', query: 'page=banks&section=custody', open: press('عكس', 'Reverse') },
   { name: 'vat', query: 'page=vat', open: press('إنشاء فترة ضريبية', 'Create VAT period') },
 ];
 const LANGUAGES = [{ lang: 'ar', dir: 'rtl' }, { lang: 'en', dir: 'ltr' }] as const;
@@ -91,6 +94,40 @@ async function seed(h: Awaited<ReturnType<typeof startHarness>>) {
   const bankAccount = (await h.q<{ id: string }>("INSERT INTO bank_accounts(company_id,display_name,currency_code,created_by) VALUES($1,'البنك التجريبي - الحساب الجاري','SAR',$2) RETURNING id", [co, owner.id]))[0]!.id;
   for (const [day, direction, amount] of [[month.slice(5), 'incoming', '150000.00'], ['02-28', 'outgoing', '98765.43']]) {
     await must('POST', '/bank-transactions/manual', { bank_account_id: bankAccount, transaction_date: `${year}-${day}`, direction, category: 'other', amount, description: 'حوالة تجريبية طويلة الوصف - Synthetic transfer', reference: 'REF-000123456' });
+  }
+
+  // Custody scenario (EQFAL-CUSTODY-UI-001): funded custody, two recognised supplier invoices, one posted payment, one reversed payment.
+  const supplier = (await h.q<{ id: string }>("SELECT id FROM counterparties WHERE company_id=$1 AND type='supplier'", [co]))[0]!.id;
+  const typed = async (code: string, ar: string, en: string, type: string, category: string) => { const id = await account(code, ar, en, type, category); await h.q("UPDATE accounts SET cash_flow_category='operating' WHERE id=$1", [id]); return id; };
+  const payable = await typed('2010', 'ذمم الموردين الدائنة', 'Trade payables', 'liability', 'current_liability');
+  const custodyAccount = await typed('1150', 'العهد النقدية لدى الموظفين', 'Staff cash custody', 'asset', 'current_asset');
+  await h.q("UPDATE accounts SET cash_role='cash' WHERE id=$1", [bank]);
+  await h.q('INSERT INTO bank_account_ledger_links(company_id,bank_account_id,account_id,valid_from,created_by) VALUES($1,$2,$3,$4,$5)', [co, bankAccount, bank, '2020-01-01', owner.id]);
+  await must('PUT', '/custody/account-mapping', { account_id: custodyAccount }, 200);
+  const journalWith = async (date: string, lines: Array<[string, string, string]>, extra: Record<string, unknown>) => {
+    const j = await must('POST', '/journals', { fiscal_year_id: fy, accounting_date: date, description: 'synthetic', ...extra });
+    const put = await owner.client.req('PUT', `/journals/${j.id}/lines`, { lines: lines.map(([account_id, debit, credit]) => ({ account_id, debit, credit, memo: null })) }, { 'if-match': String(j.version ?? 1) });
+    if (put.status !== 200) throw new Error(`seed PUT journal lines: ${put.status} ${JSON.stringify(put.json)}`);
+    await must('POST', `/journals/${j.id}/post`, {}, 200);
+  };
+  const invoice = async (name: string, total: string, date: string) => {
+    const doc = (await h.q<{ id: string }>("INSERT INTO documents(company_id,uploaded_by_user_id,original_filename,mime_type,size_bytes,storage_key,sha256,status,document_type,document_date,total_amount,counterparty_id,reference_number) VALUES($1,$2,$3,'application/pdf',10,$4,$5,'approved','expense',$6,$7,$8,$9) RETURNING id",
+      [co, owner.id, name, `vis-${name}`, 'e'.repeat(64), date, total, supplier, name.replace('.pdf', '')]))[0]!.id;
+    const ob = (await must('POST', '/obligations', { direction: 'payable', counterparty_id: supplier, document_id: doc, original_amount: total, recognized_on: date, verification_status: 'confirmed', source_type: 'document' })).id as string;
+    await journalWith(date, [[expense, total, '0'], [payable, '0', total]], { source_type: 'obligation', source_id: ob });
+    return doc;
+  };
+  const fundingTx = (await h.q<{ id: string }>("SELECT id FROM bank_transactions WHERE company_id=$1 AND amount<0 ORDER BY transaction_date LIMIT 1", [co]))[0]!.id;
+  const custody = (await must('POST', '/custodies', { bank_transaction_id: fundingTx, purpose: 'عهدة موقع المشروع - Project site petty cash', recipient_user_id: owner.id })).custody.id as string;
+  const fundingMatch = (await h.q<{ id: string }>("SELECT id FROM bank_transaction_matches WHERE bank_transaction_id=$1 AND match_type='custody_funding'", [fundingTx]))[0]!.id;
+  await journalWith(`${year}-02-28`, [[custodyAccount, '98765.43', '0'], [bank, '0', '98765.43']], { source_type: 'custody_funding', source_id: fundingMatch });
+  const invA = await invoice('INV-1001-Office-Supplies-and-Stationery.pdf', '4600.00', `${year}-03-01`);
+  const invB = await invoice('INV-1002-Vehicle-Maintenance.pdf', '1250.50', `${year}-03-02`);
+  await invoice('INV-1003-Site-Equipment-Rental.pdf', '23500.00', `${year}-03-03`);
+  for (const [doc, amount, date, reverseOn] of [[invA, '2000.00', `${year}-03-05`, null], [invB, '1250.50', `${year}-03-06`, `${year}-03-08`]] as const) {
+    const created = await must('POST', `/custodies/${custody}/payments`, { document_id: doc, amount, payment_date: date });
+    await journalWith(date, [[payable, amount, '0'], [custodyAccount, '0', amount]], { source_type: 'custody_payment', source_id: created.payment.id });
+    if (reverseOn) await must('POST', `/custodies/${custody}/payments/${created.payment.id}/reverse`, { reversal_date: reverseOn, reason: 'سداد مكرر - duplicate payment' }, 200);
   }
   return { cookie: owner.client.cookie, email: owner.email };
 }

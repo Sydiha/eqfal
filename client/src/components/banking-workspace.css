@@ -126,3 +126,10 @@
   .manual-bank-dialog .modal-actions { flex-direction: column-reverse; }
   .manual-bank-dialog .modal-actions .mantine-Button-root { width: 100%; }
 }
+
+/* EQFAL-CUSTODY-UI-001: custody payments */
+.custody-payments__stack { display: flex; flex-direction: column; gap: 12px; max-width: 560px; }
+.custody-payment.is-reversed td { opacity: 0.7; }
+.custody-payment__status { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--mantine-color-green-0, #ebfbee); color: var(--mantine-color-green-9, #2b8a3e); }
+.custody-payment__status.is-reversed { background: var(--mantine-color-gray-1, #f1f3f5); color: var(--mantine-color-gray-8, #343a40); }
+.custody-payment__status.is-draft { background: var(--mantine-color-yellow-0, #fff9db); color: var(--mantine-color-yellow-9, #e67700); }
