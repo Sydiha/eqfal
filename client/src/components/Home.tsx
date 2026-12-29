@@ -11,6 +11,7 @@ import { formatMinorUnits, formatMoney, moneyToMinorUnits, sumMoney } from "../m
 import type { NavigationPage } from "./navigationVisibility";
 import { HomeShortcuts } from "./HomeShortcuts";
 import { describeAlertItem, fetchAlertItems, isActionable, useHomeAlerts, visibleHomeAlerts, type HomeAlert, type HomeAlertItem } from "./homeAlerts";
+import { fetchManagerSnapshot } from "./homeSnapshotRequests";
 import { OPERATIONAL_TIME_ZONE, operationalToday } from '../operational-date';
 
 // Figma Home KPI and status icons (presentation only).
@@ -225,7 +226,7 @@ export function Home({
 }: Props) {
   const { i18n } = useTranslation();
   const isArabic = i18n.language.startsWith("ar");
-  const { selectedPeriodId, periodMode, selectedFiscalYearId, availableFiscalYears = [], availablePeriodsForSelectedYear = [] } = useDateContext();
+  const { companyId: dateCompanyId, isLoading: dateContextLoading = false, selectedPeriodId, periodMode, selectedFiscalYearId, availableFiscalYears = [], availablePeriodsForSelectedYear = [] } = useDateContext();
 
   const company = useActiveCompanyName() ?? "";
   const canViewClose = capabilities.includes("monthly_close.view");
@@ -309,11 +310,14 @@ export function Home({
 
   // AUD-07: only the response for the CURRENT period may populate the KPIs; a slower earlier response is dropped
   // and the previous period's figures are cleared at once so they never sit under another period's label.
+  // EQFAL-PERF-001: no request while the date context is still settling (fiscal years -> periods -> default period),
+  // otherwise an unscoped request and requests for transient period lists are sent and thrown away.
   const snapshotRequest = useRef(0);
-  const loadSnapshot = async () => {
+  const loadSnapshot = async (signal: AbortSignal) => {
     if (!canViewSnapshot) return;
     const requestId = ++snapshotRequest.current;
     setSnapshot(null);
+    if (dateContextLoading || (periodMode === "specific" && selectedFiscalYearId && !selectedPeriodId)) return;
     try {
       // Period is resolved server-side within the active company; "all" mode scopes to the fiscal year.
       const params = new URLSearchParams();
@@ -323,13 +327,10 @@ export function Home({
         params.set("month", selectedPeriodId.slice(MONTH_PERIOD_PREFIX.length));
         if (selectedFiscalYearId) params.set("fiscal_year_id", selectedFiscalYearId);
       } else if (periodMode === "specific" && selectedPeriodId) params.set("period_id", selectedPeriodId);
-      const query = params.toString();
-      const response = await fetch(`/api/manager-financial-snapshot${query ? `?${query}` : ""}`, {
-        credentials: "same-origin",
-      });
+      const response = await fetchManagerSnapshot(dateCompanyId, params.toString(), signal);
       if (response.status === 401) onUnauthorized();
       if (!response.ok) throw new Error(String(response.status));
-      const payload = (await response.json()) as Partial<FinancialSnapshot>;
+      const payload = response.payload as Partial<FinancialSnapshot>;
       if (!payload.metrics) throw new Error("Invalid snapshot");
       if (requestId !== snapshotRequest.current) return;
       setSnapshot(payload as FinancialSnapshot);
@@ -339,8 +340,11 @@ export function Home({
   };
 
   useEffect(() => {
-    if (canViewSnapshot) void loadSnapshot();
-  }, [canViewSnapshot, periodMode, selectedPeriodId, selectedFiscalYearId]);
+    const controller = new AbortController();
+    if (canViewSnapshot) void loadSnapshot(controller.signal);
+    // A superseded or unmounted run must never write its (late) response into state, and its request is dropped.
+    return () => { snapshotRequest.current++; controller.abort(); };
+  }, [canViewSnapshot, periodMode, selectedPeriodId, selectedFiscalYearId, dateContextLoading, dateCompanyId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const yearPeriods = selectedFiscalYearId
     ? periods.filter((p) => p.fiscal_year_id === selectedFiscalYearId)
@@ -686,6 +690,7 @@ export function Home({
   const [chart, setChart] = useState<{ status: "idle" | "loading" | "ready"; points: MonthPoint[] }>({ status: "idle", points: [] });
   const chartMonthsKey = availablePeriodsForSelectedYear.map((p) => p.id).join(",");
   useEffect(() => {
+    if (dateContextLoading) return; // wait for the real period list: the transient one would be requested and discarded
     if (!canViewDocumentSummaries || !selectedFiscalYearId || availablePeriodsForSelectedYear.length === 0) { setChart({ status: "idle", points: [] }); return; }
     const controller = new AbortController();
     setChart({ status: "loading", points: [] });
@@ -696,10 +701,10 @@ export function Home({
         const params = new URLSearchParams();
         if (isMonthOnlyPeriodId(p.id)) { params.set("month", p.id.slice(MONTH_PERIOD_PREFIX.length)); params.set("fiscal_year_id", selectedFiscalYearId); }
         else params.set("period_id", p.id);
-        const response = await fetch(`/api/manager-financial-snapshot?${params.toString()}`, { credentials: "same-origin", signal: controller.signal });
+        const response = await fetchManagerSnapshot(dateCompanyId, params.toString(), controller.signal);
         if (response.status === 401 && !controller.signal.aborted) onUnauthorized();
         if (!response.ok) return gap;
-        const payload = (await response.json()) as Partial<FinancialSnapshot>;
+        const payload = response.payload as Partial<FinancialSnapshot>;
         const pick = (m: SnapshotMetric | undefined) => (m && m.state === "available" ? m.amount : null);
         return { key: p.id, start: gap.start, failed: false, sales: pick(payload.metrics?.current_month_sales), expenses: pick(payload.metrics?.current_month_purchases_expenses) };
       } catch {
@@ -707,7 +712,7 @@ export function Home({
       }
     })).then((points) => { if (!controller.signal.aborted) setChart({ status: "ready", points }); });
     return () => controller.abort();
-  }, [canViewDocumentSummaries, selectedFiscalYearId, chartMonthsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [canViewDocumentSummaries, selectedFiscalYearId, chartMonthsKey, dateContextLoading, dateCompanyId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Net profit: the ledger profit-or-loss statement for exactly the selected scope (never derived from sales and expenses).
   // Any refusal (permission, unmapped accounts, external period, error) leaves it unavailable.
