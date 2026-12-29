@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { operationalToday } from '../operational-date';
 
 export interface FiscalYear {
@@ -113,9 +113,12 @@ export const DateContextProvider: React.FC<DateContextProviderProps> = ({ childr
   const [selectedPeriodId, setSelectedPeriodId] = useState<string | null>(null);
   const [periodMode, setPeriodMode] = useState<'all' | 'specific'>('specific');
   const [availableFiscalYears, setAvailableFiscalYears] = useState<FiscalYear[]>([]);
-  const [availablePeriodsForSelectedYear, setAvailablePeriodsForSelectedYear] = useState<Period[]>([]);
   const [realPeriodsForSelectedYear, setRealPeriodsForSelectedYear] = useState<Period[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  // EQFAL-PERF-001: false from the first render until the fiscal year, its periods and the default period are all
+  // resolved (also while another fiscal year is being selected). Consumers must not request data scoped by a
+  // not-yet-resolved year/period, so it is folded into the exposed isLoading.
+  const [settled, setSettled] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const periodsRequest = useRef(0);
   const yearSelection = useRef(0);
@@ -177,13 +180,12 @@ export const DateContextProvider: React.FC<DateContextProviderProps> = ({ childr
   }, []);
 
   // Expose all calendar months of the selected year; months without a monthly-close record are UI-only entries.
-  useEffect(() => {
+  // Derived (not state + effect) so it can never lag one render behind the data it is built from.
+  const availablePeriodsForSelectedYear = useMemo<Period[]>(() => {
     const year = availableFiscalYears.find(y => y.id === selectedFiscalYearId);
-    setAvailablePeriodsForSelectedYear(
-      year && typeof year.start_date === 'string' && typeof year.end_date === 'string' && realPeriodsForSelectedYear.every(p => p.fiscal_year_id === year.id)
-        ? buildYearMonths(year, realPeriodsForSelectedYear)
-        : realPeriodsForSelectedYear,
-    );
+    return year && typeof year.start_date === 'string' && typeof year.end_date === 'string' && realPeriodsForSelectedYear.every(p => p.fiscal_year_id === year.id)
+      ? buildYearMonths(year, realPeriodsForSelectedYear)
+      : realPeriodsForSelectedYear;
   }, [availableFiscalYears, selectedFiscalYearId, realPeriodsForSelectedYear]);
 
   // Determine default fiscal year using approval logic
@@ -225,6 +227,7 @@ export const DateContextProvider: React.FC<DateContextProviderProps> = ({ childr
     periodModeRef.current = 'specific';
     setError(null);
     setScopeCompanyId(companyId);
+    setSettled(false);
     const initialize = async () => {
       try {
         const years = await loadFiscalYears();
@@ -255,6 +258,8 @@ export const DateContextProvider: React.FC<DateContextProviderProps> = ({ childr
         }
       } catch (err) {
         console.error('Failed to initialize DateContext:', err);
+      } finally {
+        if (selectionId === yearSelection.current) setSettled(true);
       }
     };
 
@@ -327,7 +332,7 @@ export const DateContextProvider: React.FC<DateContextProviderProps> = ({ childr
     selectedPeriodId: staleScope ? null : selectedPeriodId,
     availablePeriodsForSelectedYear: staleScope ? [] : availablePeriodsForSelectedYear,
     periodMode: staleScope ? 'specific' : periodMode,
-    isLoading: staleScope ? true : isLoading,
+    isLoading: staleScope ? true : isLoading || !settled,
     error,
     onSelectFiscalYear,
     onSelectPeriod,
