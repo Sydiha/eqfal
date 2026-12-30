@@ -41,7 +41,28 @@ const SCREENS: Screen[] = [
   { name: 'custody', query: 'page=banks&section=custody', open: async (page) => { await page.locator('.custody-doc-picker__option').first().click({ timeout: 5000 }); } },
   { name: 'custody-reverse', query: 'page=banks&section=custody', open: press('عكس', 'Reverse') },
   { name: 'vat', query: 'page=vat', open: press('إنشاء فترة ضريبية', 'Create VAT period') },
+  // EQFAL-UIUX-001: remaining in-scope screens (no dialog to open).
+  { name: 'documents', query: 'page=documents&docBucket=all' },
+  { name: 'purchases', query: 'page=purchases' },
+  { name: 'bank-accounts', query: 'page=banks&section=accounts' },
+  { name: 'bank-import', query: 'page=banks&section=import' },
+  { name: 'bank-reconciliation', query: 'page=banks&section=reconciliation' },
+  { name: 'bank-settlements', query: 'page=banks&section=settlements' },
+  { name: 'partners', query: 'page=partners' },
+  { name: 'ledger', query: 'page=accounting&accountingTab=ledger' },
+  { name: 'profit-or-loss', query: 'page=accounting&accountingTab=profitOrLoss' },
+  { name: 'company-profile', query: 'page=companyProfile' },
+  { name: 'annual-closing', query: 'page=annualClosing&annualCloseTab=readiness' },
+  { name: 'fiscal-years', query: 'page=fiscalYears' },
+  { name: 'opening-balances', query: 'page=openingBalances&openingBalanceTab=items' },
+  { name: 'access-members', query: 'page=access&accessTab=members' },
+  { name: 'access-roles', query: 'page=access&accessTab=roles' },
+  { name: 'audit-log', query: 'page=auditLog' },
+  { name: 'corrections', query: 'page=corrections' },
+  { name: 'assets', query: 'page=assets' },
+  { name: 'companies', query: 'page=companies' },
 ];
+
 const LANGUAGES = [{ lang: 'ar', dir: 'rtl' }, { lang: 'en', dir: 'ltr' }] as const;
 const VIEWPORTS = [{ name: 'desktop', width: 1440, height: 900 }, { name: 'mobile', width: 390, height: 844 }] as const;
 
@@ -189,7 +210,7 @@ async function main() {
   const web = await preview({ configFile: false, root: path.join(REPO, 'client'), logLevel: 'error', build: { outDir: dist }, preview: { host: '127.0.0.1', port: 0, proxy: { '/api': h.base } } });
   const origin = `http://127.0.0.1:${(web.httpServer.address() as { port: number }).port}`;
   const browser = await chromium.launch();
-  const report: Array<{ file: string; screen: string; lang: string; viewport: string; issues: string[] }> = [];
+  const report: Array<{ file: string; screen: string; lang: string; viewport: string; issues: string[]; heading?: string }> = [];
   try {
     const [name, value] = session.cookie.split('=') as [string, string];
     // The four language/viewport combinations run side by side; each has its own browser context.
@@ -221,7 +242,8 @@ async function main() {
         const issues = [...errors, ...(await inspect())];
         const dialog = await page.locator('[role=dialog]:visible').count();
         await page.screenshot({ path: path.join(out, file), fullPage: !dialog });
-        report.push({ file, screen, lang, viewport: viewport.name, issues });
+        const heading = await page.evaluate(() => { const h = Array.from(document.querySelectorAll('h1,h2')).find((e) => (e as any).checkVisibility?.() && !e.closest('[role=dialog]')); return h ? `${getComputedStyle(h).fontSize}/${getComputedStyle(h).fontWeight} ${h.tagName.toLowerCase()} top=${Math.round(h.getBoundingClientRect().top + scrollY)} cls=${(h as HTMLElement).className} parent=${(h.parentElement as HTMLElement).className}` : ''; });
+        report.push({ file, screen, lang, viewport: viewport.name, issues, heading });
         console.log(`${issues.length ? 'CHECK' : 'ok   '} ${file}${issues.map((i) => `\n        ${i}`).join('')}`);
       };
       await capture('login', () => page.goto(origin));

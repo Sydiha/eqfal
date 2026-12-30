@@ -1,0 +1,48 @@
+/* EQFAL-UIUX-001: shared presentation layer, loaded last. Presentation only: no logic, data, permission or API change. */
+
+/* 1. One page-title scale across every screen (it was 18px to 30px with weights 700 and 800). */
+.eqfal-workspace :is(.sales-approved__header,.purchases-approved__header,.documents-approved__header,.mc-header,.vat-header,.ac-header,.ob-header,.banking-approved__header,.fa-header,.pt-header,.cp-header,.cor-header) > :is(h1,h2),
+.eqfal-workspace :is(.sales-approved__header,.purchases-approved__header,.documents-approved__header,.mc-header,.vat-header,.ac-header,.ob-header,.banking-approved__header,.fa-header,.pt-header,.cp-header,.cor-header) > div > :is(h1,h2),
+.eqfal-workspace #cor-title,.eqfal-workspace #assets-title,.eqfal-workspace #assets-categories-title{
+  font-size:24px !important;font-weight:800 !important;line-height:1.35 !important;letter-spacing:0 !important}
+@media(max-width:48em){
+  .eqfal-workspace :is(.sales-approved__header,.purchases-approved__header,.documents-approved__header,.mc-header,.vat-header,.ac-header,.ob-header,.banking-approved__header,.fa-header,.pt-header,.cp-header,.cor-header) :is(h1,h2),
+  .eqfal-workspace #cor-title,.eqfal-workspace #assets-title,.eqfal-workspace #assets-categories-title{font-size:21px !important}
+}
+
+/* 2. "Data scope" note: informational, so quieter than content; compact on phones (it filled a third of the first screen). */
+.independent-scope{background:transparent;border-style:dashed;color:var(--muted,#566474)}
+.independent-scope strong{color:var(--text,#1f2933)}
+@media(max-width:48em){
+  .independent-scope{gap:2px 8px;padding:7px 10px;font-size:11.5px;line-height:1.5;border-radius:10px}
+  .independent-scope>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .independent-scope:focus-within>span,.independent-scope:hover>span,.independent-scope:active>span{-webkit-line-clamp:unset;display:block}
+}
+
+/* 3. Tables wider than the phone scroll sideways: show an edge shadow where more columns are hidden, and let long names wrap by word. */
+@media(max-width:48em){
+  .eqfal-workspace div:has(>table){max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;
+    background-image:linear-gradient(to right,#fff 30%,rgba(255,255,255,0)),linear-gradient(to left,#fff 30%,rgba(255,255,255,0)),radial-gradient(farthest-side at 0 50%,rgba(11,29,58,.22),rgba(11,29,58,0)),radial-gradient(farthest-side at 100% 50%,rgba(11,29,58,.22),rgba(11,29,58,0)) !important;
+    background-position:left center,right center,left center,right center !important;
+    background-repeat:no-repeat !important;background-size:36px 100%,36px 100%,12px 100%,12px 100% !important;
+    background-attachment:local,local,scroll,scroll !important}
+  .eqfal-workspace table td,.eqfal-workspace table th{overflow-wrap:break-word;word-break:normal;hyphens:manual}
+  .eqfal-workspace table td{min-width:5.5rem}
+  .eqfal-workspace table td:first-child{min-width:7rem}
+  /* a table with nothing to list shows only its message, not column headings that force sideways scrolling */
+  .eqfal-workspace table:has(>tbody>tr>td[colspan]:only-child)>thead{display:none}
+  .eqfal-workspace table:has(>tbody>tr>td[colspan]:only-child) td{min-width:0;white-space:normal}
+}
+
+/* 4. Touch targets: primary and secondary actions reach 40px on phones, with a visible keyboard focus ring everywhere. */
+@media(max-width:48em){
+  .eqfal-workspace button:not([role=tab]):not(.date-input__cal):not(.mantine-ActionIcon-root),.eqfal-workspace a.button{min-height:40px}
+}
+.eqfal-workspace :is(button,a,input,select,textarea,summary,[role=tab]):focus-visible{outline:2px solid var(--primary,#00785c);outline-offset:2px}
+
+/* 5. Empty tables: one calm, centred, consistent message. */
+.eqfal-workspace td[colspan]:only-child{text-align:center;color:var(--muted,#566474);padding-block:1.4rem}
+
+/* Shared PageHeader (company accounting profile and others) follows the same title scale. */
+.eqfal-workspace .shared-page-heading h2{font-size:24px;font-weight:800;line-height:1.35}
+@media(max-width:48em){.eqfal-workspace .shared-page-heading h2{font-size:21px}}

@@ -180,7 +180,7 @@ function CaseDialog({ id, has, onClose, onUnauthorized, err }: { id: string; has
     {open && has('correction.create') && <form className="rp-inline" noValidate onSubmit={(e) => { e.preventDefault(); if (!ev.reference.trim() && !ev.note.trim()) { setMsg(t('corrections.fieldErrors.evidence')); return; } void act(async () => { await api(`/api/accounting-corrections/${id}/evidence`, jsonInit('POST', { reference: ev.reference.trim() || ev.note.trim(), ...(ev.note.trim() ? { note: ev.note.trim() } : {}) }), onUnauthorized); setEv({ reference: '', note: '' }); }); }}>
       <label>{t('corrections.evidenceReference')}<input value={ev.reference} maxLength={200} onChange={(e) => setEv({ ...ev, reference: e.target.value })} /></label>
       <label>{t('corrections.evidenceNote')}<input value={ev.note} maxLength={1000} onChange={(e) => setEv({ ...ev, note: e.target.value })} /></label>
-      <button type="submit">{t('corrections.addEvidence')}</button></form>}
+      <button type="submit" className="primary">{t('corrections.addEvidence')}</button></form>}
     {has('correction.assess') && (c.status === 'draft' || c.status === 'assessed') && <form noValidate onSubmit={(e) => { e.preventDefault(); if (!as.basis.trim()) { setMsg(t('corrections.fieldErrors.basis')); return; }
       void act(() => api(`/api/accounting-corrections/${id}/assess`, jsonInit('POST', { classification: as.classification, materiality: as.materiality, treatment: as.treatment, assessment_basis: as.basis.trim(), ...(as.planned ? { planned_posting_date: as.planned } : {}), version: c.version }), onUnauthorized)); }}>
       <h4>{t('corrections.assessTitle')}</h4><p className="pt-muted">{t('corrections.assessHelp')}</p>
