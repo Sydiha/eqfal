@@ -62,6 +62,11 @@ export class SessionRepository {
     await this.pool.query('DELETE FROM sessions WHERE token_hash = $1', [tokenHash]);
   }
 
+  /** Housekeeping: removes this user's expired sessions so the table cannot grow without bound. Never touches live sessions. */
+  async deleteExpiredForUser(userId: string): Promise<void> {
+    await this.pool.query('DELETE FROM sessions WHERE user_id = $1 AND expires_at <= NOW()', [userId]);
+  }
+
   /** Ends every session of a user (password change or reset). */
   async deleteAllForUser(userId: string, client?: PoolClient): Promise<void> {
     await (client ?? this.pool).query('DELETE FROM sessions WHERE user_id = $1', [userId]);

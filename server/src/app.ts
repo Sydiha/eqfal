@@ -160,6 +160,14 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     res.status(status).json({ error: status === 413 ? 'Payload too large' : 'Invalid request body', code: status === 413 ? 'PAYLOAD_TOO_LARGE' : 'INVALID_REQUEST_BODY' });
     return;
   }
+  // PostgreSQL 22P02 (invalid_text_representation) / 22007 / 22008: a malformed identifier or date reached a typed column. It is a client error
+  // (400), not a server fault; handled once here so no route can turn it into a 500. Details stay in the log only.
+  const pgCode = (err as { code?: unknown } | null)?.code;
+  if (pgCode === '22P02' || pgCode === '22007' || pgCode === '22008') {
+    logger.warn({ pgCode }, 'Malformed value rejected by the database');
+    res.status(400).json({ error: 'Invalid identifier or value', code: 'INVALID_IDENTIFIER' });
+    return;
+  }
   logger.error({ err }, 'Unhandled request error');
   res.status(500).json({ error: 'Internal server error' });
 });
