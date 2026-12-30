@@ -1,3 +1,4 @@
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useOptionalCompany } from '../context/CompanyContext';
 import './IndependentScopeNote.css';
@@ -13,9 +14,12 @@ export type IndependentScopePage = 'documents' | 'auditLog' | 'historicalRecords
 export function IndependentScopeNote({ page }: { page: IndependentScopePage }) {
   const { t } = useTranslation();
   const company = useOptionalCompany()?.activeCompany?.name ?? '';
-  return <div className="independent-scope" role="note" data-testid={`independent-scope-${page}`}>
+  const [expanded, setExpanded] = useState(false);
+  const textId = useId();
+  return <div className="independent-scope" role="note" data-testid={`independent-scope-${page}`} data-expanded={expanded ? 'true' : 'false'}>
     <strong>{t('independentScope.label')}</strong>
     {company && <bdi data-testid="independent-scope-company">{company}</bdi>}
-    <span>{t(`independentScope.${page}`)}</span>
+    <span id={textId} className="independent-scope__text">{t(`independentScope.${page}`)}</span>
+    <button type="button" className="independent-scope__toggle" aria-expanded={expanded} aria-controls={textId} onClick={() => setExpanded(v => !v)}>{t(expanded ? 'independentScope.less' : 'independentScope.more')}</button>
   </div>;
 }

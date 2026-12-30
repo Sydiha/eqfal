@@ -61,6 +61,10 @@ const SCREENS: Screen[] = [
   { name: 'corrections', query: 'page=corrections' },
   { name: 'assets', query: 'page=assets' },
   { name: 'companies', query: 'page=companies' },
+  // EQFAL-UIUX-001 interactive flows: validation errors and the scope-note toggle.
+  { name: 'flow-obligation-validation', query: 'page=obligations&obligationsView=register', open: async (page, t) => { await page.getByRole('button', { name: t('إنشاء ذمة', 'Create obligation') }).first().click({ timeout: 5000 }); await page.locator('[role=dialog] button[type=submit]').click({ timeout: 5000 }); } },
+  { name: 'flow-audit-reversed-range', query: 'page=auditLog', open: async (page, t) => { const d = page.locator('input.date-input'); await d.nth(0).fill('2026-12-31'); await d.nth(1).fill('2026-01-01'); await page.getByRole('button', { name: t('تطبيق', 'Apply') }).click({ timeout: 5000 }); } },
+  { name: 'flow-scope-note-expanded', query: 'page=documents&docBucket=all', open: async (page) => { const b = page.locator('.independent-scope__toggle'); if (await b.isVisible()) await b.click({ timeout: 5000 }); } },
 ];
 
 const LANGUAGES = [{ lang: 'ar', dir: 'rtl' }, { lang: 'en', dir: 'ltr' }] as const;
