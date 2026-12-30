@@ -92,6 +92,8 @@ export class SessionService {
       activeCompanyId,
       expiresAt,
     });
+    // Best effort: housekeeping must never fail a valid login.
+    await this.sessions.deleteExpiredForUser(user.id).catch(() => undefined);
 
     const capabilities = activeCompanyId
       ? await this.memberships.getActiveCapabilities(user.id, activeCompanyId)
