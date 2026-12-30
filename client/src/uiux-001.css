@@ -1,0 +1,88 @@
+/* EQFAL-UIUX-001: shared presentation layer, loaded last. Presentation only: no logic, data, permission or API change. */
+
+/* 1. One page-title scale across every screen (it was 18px to 30px with weights 700 and 800). */
+.eqfal-workspace :is(.sales-approved__header,.purchases-approved__header,.documents-approved__header,.mc-header,.vat-header,.ac-header,.ob-header,.banking-approved__header,.fa-header,.pt-header,.cp-header,.cor-header) > :is(h1,h2),
+.eqfal-workspace :is(.sales-approved__header,.purchases-approved__header,.documents-approved__header,.mc-header,.vat-header,.ac-header,.ob-header,.banking-approved__header,.fa-header,.pt-header,.cp-header,.cor-header) > div > :is(h1,h2),
+.eqfal-workspace #cor-title,.eqfal-workspace #assets-title,.eqfal-workspace #assets-categories-title{
+  font-size:24px !important;font-weight:800 !important;line-height:1.35 !important;letter-spacing:0 !important}
+@media(max-width:48em){
+  .eqfal-workspace :is(.sales-approved__header,.purchases-approved__header,.documents-approved__header,.mc-header,.vat-header,.ac-header,.ob-header,.banking-approved__header,.fa-header,.pt-header,.cp-header,.cor-header) :is(h1,h2),
+  .eqfal-workspace #cor-title,.eqfal-workspace #assets-title,.eqfal-workspace #assets-categories-title{font-size:21px !important}
+}
+
+/* 2. "Data scope" note: informational, so quieter than content; compact on phones (it filled a third of the first screen). */
+.independent-scope{background:transparent;border-style:dashed;color:var(--muted,#566474)}
+.independent-scope strong{color:var(--text,#1f2933)}
+@media(min-width:48.01em){.independent-scope__toggle{display:none}}
+@media(max-width:48em){
+  .independent-scope{gap:2px 8px;padding:7px 10px;font-size:11.5px;line-height:1.5;border-radius:10px}
+  .independent-scope[data-expanded=false]>.independent-scope__text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .independent-scope__toggle{min-height:32px !important;padding:0 8px;border:0;background:transparent;color:var(--primary,#00785c);font-weight:700;font-size:11.5px;text-decoration:underline;cursor:pointer}
+}
+
+/* 3. Tables wider than the phone scroll sideways: show an edge shadow where more columns are hidden, and let long names wrap by word. */
+@media(max-width:48em){
+  .eqfal-workspace div:has(>table){max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;
+    background-image:linear-gradient(to right,#fff 30%,rgba(255,255,255,0)),linear-gradient(to left,#fff 30%,rgba(255,255,255,0)),radial-gradient(farthest-side at 0 50%,rgba(11,29,58,.22),rgba(11,29,58,0)),radial-gradient(farthest-side at 100% 50%,rgba(11,29,58,.22),rgba(11,29,58,0)) !important;
+    background-position:left center,right center,left center,right center !important;
+    background-repeat:no-repeat !important;background-size:36px 100%,36px 100%,12px 100%,12px 100% !important;
+    background-attachment:local,local,scroll,scroll !important}
+  .eqfal-workspace table td,.eqfal-workspace table th{overflow-wrap:break-word;word-break:normal;hyphens:manual}
+  .eqfal-workspace table td{min-width:5.5rem}
+  .eqfal-workspace table td:first-child{min-width:7rem}
+  /* a table with nothing to list shows only its message, not column headings that force sideways scrolling */
+  .eqfal-workspace table:has(>tbody>tr>td[colspan]:only-child)>thead{display:none}
+  .eqfal-workspace table:has(>tbody>tr>td[colspan]:only-child) td{min-width:0;white-space:normal}
+}
+
+/* 4. Touch targets: primary and secondary actions reach 40px on phones, with a visible keyboard focus ring everywhere. */
+@media(max-width:48em){
+  .eqfal-workspace button:not([role=tab]):not(.date-input__cal):not(.mantine-ActionIcon-root),.eqfal-workspace a.button{min-height:40px}
+}
+.eqfal-workspace :is(button,a,input,select,textarea,summary,[role=tab]):focus-visible{outline:2px solid var(--primary,#00785c);outline-offset:2px}
+
+/* 5. Empty tables: one calm, centred, consistent message. */
+.eqfal-workspace td[colspan]:only-child{text-align:center;color:var(--muted,#566474);padding-block:1.4rem}
+
+/* Shared PageHeader (company accounting profile and others) follows the same title scale. */
+.eqfal-workspace .shared-page-heading h2{font-size:24px;font-weight:800;line-height:1.35}
+@media(max-width:48em){.eqfal-workspace .shared-page-heading h2{font-size:21px}}
+
+/* Language-aware file picker (FileField): the real input covers the whole control, so click, drop and keyboard behave natively. */
+.file-field{position:relative;display:inline-flex;align-items:center;gap:10px;max-width:100%;min-height:40px;padding:4px;border:1px solid var(--border,#d5dbe1);border-radius:10px;background:var(--surface,#fff)}
+.file-field__input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.file-field__input:disabled{cursor:not-allowed}
+.file-field__button{flex:none;padding:6px 14px;border-radius:8px;background:var(--surface-subtle,#eef2f5);font-weight:700;font-size:.86rem;color:var(--text,#1f2933)}
+.file-field__name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted,#566474);font-size:.86rem}
+.file-field:focus-within{outline:2px solid var(--primary,#00785c);outline-offset:2px}
+.file-field.is-disabled{opacity:.55}
+
+/* Custody document list: options must keep their height inside the scrolling list (they were squeezed and overlapped on phones). */
+.custody-doc-picker__option{flex:0 0 auto}
+
+/* Monthly close: the twelve months sit two to a row on phones instead of one long column. */
+@media(max-width:48em){.mc-view .mc-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Annual closing: a ready domain with no action to take shows one compact line. */
+@media(max-width:48em){
+  .annual-closing-view .table-wrap.ac-stack tr:not(.ac-row--blocked){padding:6px 12px}
+  .annual-closing-view .table-wrap.ac-stack tr:not(.ac-row--blocked) td.ac-next:not(:has(button)){display:none}
+}
+
+/* Tables that read better as cards on phones (class table-stack, cells carry data-label). */
+@media(max-width:48em){
+  .table-stack{overflow-x:visible !important;background-image:none !important;border:0 !important}
+  .table-stack table,.table-stack tbody{display:block;min-width:0 !important;width:100%}
+  .table-stack thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .table-stack tr{display:grid;gap:2px;margin-block:8px;padding:8px 12px;border:1px solid var(--border,#d5dbe1);border-radius:10px;background:var(--surface,#fff)}
+  .table-stack td{display:grid;grid-template-columns:minmax(5.5rem,34%) minmax(0,1fr);gap:8px;align-items:baseline;min-width:0 !important;padding:3px 0 !important;border:0 !important;overflow-wrap:anywhere}
+  .table-stack td[data-label]::before{content:attr(data-label);color:var(--muted,#566474);font-size:.78rem;font-weight:700}
+  .table-stack td[colspan]{display:block}
+  .table-stack td[colspan]::before{content:none}
+  .table-stack tr:has(>td[colspan]:only-child){padding:12px}
+  /* audit log filters: two to a row */
+  .audit-log-filters{display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .audit-log-filters>label:first-child,.audit-log-filters>.modal-actions,.audit-log-filters>label:has(.date-input__row){grid-column:1/-1}
+  /* opening balances: the add-item form uses two columns */
+  .opening-balance-view .ob-form .form-grid{grid-template-columns:repeat(2,minmax(0,1fr)) !important}
+}

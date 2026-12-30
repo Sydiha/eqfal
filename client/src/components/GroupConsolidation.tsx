@@ -6,6 +6,7 @@ import { Field, FieldErrors, focusFirstInvalid, hasErrors } from './GroupFields'
 import { Detail, GroupAccount, GroupApiError, groupApi, jsonInit } from './groupApi';
 import { ReasonDialog, useGroupError } from './GroupAccounting';
 import { GroupAcquisition } from './GroupAcquisition';
+import { DateInput } from './DateInput';
 
 type Interest = { id: string; owner_group_company_id: string; investee_group_company_id: string; economic_percentage: string; voting_percentage: string; effective_from: string; effective_to: string | null; formation_type: string; classification: string; evidence_reference: string; version: number };
 type Policy = { id: string; framework: string; version_no: number; effective_from: string; effective_to: string | null; policy: Record<string, string>; content_hash: string; status: string; accountant_reference: string | null; version: number };
@@ -92,7 +93,7 @@ function InterestsSection({ ov, detail, live, label, has, act, g, onUnauthorized
     </tbody></table></div>}
     <h4>{t('groupConsolidation.effective.heading')}</h4><p className="ga-small">{t('groupConsolidation.effective.note')}</p>
     {m && <WorkspaceState tone="error">{m}</WorkspaceState>}
-    <div className="ga-row"><Field label={t('groupConsolidation.effective.asOf')}>{(c) => <input {...c} type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} />}</Field><button type="button" onClick={() => void calc()}>{t('groupConsolidation.effective.load')}</button></div>
+    <div className="ga-row"><Field label={t('groupConsolidation.effective.asOf')}>{(c) => <DateInput {...c} value={asOf} onChange={(iso)=>setAsOf(iso)} />}</Field><button type="button" onClick={() => void calc()}>{t('groupConsolidation.effective.load')}</button></div>
     {rows && (rows.length === 0 ? <WorkspaceState>{t('groupConsolidation.effective.empty')}</WorkspaceState> : <div className="ptx-table-wrap"><table className="ptx-table ga-stack"><thead><tr>
       <th>{t('groupConsolidation.company')}</th><th>{t('groupConsolidation.effective.economic')}</th><th>{t('groupConsolidation.effective.direct')}</th><th>{t('groupConsolidation.effective.indirect')}</th><th>{t('groupConsolidation.effective.voting')}</th><th>{t('groupConsolidation.effective.paths')}</th></tr></thead><tbody>
       {rows.map((r) => <tr key={r.group_company_id}><td data-label={t('groupConsolidation.company')}>{label(r.group_company_id)}</td>
@@ -105,7 +106,7 @@ function InterestsSection({ ov, detail, live, label, has, act, g, onUnauthorized
 
 function EndDate({ from, label, onEnd }: { from: string; label: string; onEnd: (d: string) => void }) {
   const { t } = useTranslation(); const [d, setD] = useState(''); const bad = d && d < from ? t('groupConsolidation.rangeOrder') : null;
-  return <span className="rp-inline"><span className="ga-field"><input type="date" aria-label={label} min={from} value={d} aria-invalid={bad ? true : undefined} onChange={(e) => setD(e.target.value)} />{bad && <span className="ga-field-error" role="alert">{bad}</span>}</span>
+  return <span className="rp-inline"><span className="ga-field"><DateInput aria-label={label} min={from} value={d} aria-invalid={bad ? true : undefined} onChange={(iso)=>setD(iso)} />{bad && <span className="ga-field-error" role="alert">{bad}</span>}</span>
     <button type="button" disabled={!d || !!bad} onClick={() => onEnd(d)}>{label}</button></span>;
 }
 
@@ -141,8 +142,8 @@ function InterestDialog({ detail, live, label, onClose, onSave }: { detail: Deta
     <Field label={t('groupConsolidation.interests.investee')} error={fe['investee']}>{(c) => <select {...c} value={v.investee_group_company_id} onChange={(e) => set('investee_group_company_id', e.target.value)}><option value="">—</option>{live.filter((x) => !x.is_parent).map((x) => <option key={x.id} value={x.id}>{label(x.id)}</option>)}</select>}</Field>
     <Field label={t('groupConsolidation.interests.economic')} error={fe['economic']}>{(c) => <input {...c} inputMode="decimal" dir="ltr" value={v.economic_percentage} onChange={(e) => set('economic_percentage', e.target.value)} />}</Field>
     <Field label={t('groupConsolidation.interests.voting')} error={fe['voting']}>{(c) => <input {...c} inputMode="decimal" dir="ltr" value={v.voting_percentage} onChange={(e) => set('voting_percentage', e.target.value)} />}</Field>
-    <Field label={t('groupConsolidation.from')} error={fe['from']}>{(c) => <input {...c} type="date" value={v.effective_from} onChange={(e) => set('effective_from', e.target.value)} />}</Field>
-    <Field label={t('groupConsolidation.to')} error={fe['to']}>{(c) => <input {...c} type="date" min={v.effective_from || undefined} value={v.effective_to} onChange={(e) => set('effective_to', e.target.value)} />}</Field>
+    <Field label={t('groupConsolidation.from')} error={fe['from']}>{(c) => <DateInput {...c} value={v.effective_from} onChange={(iso)=>set('effective_from', iso)} />}</Field>
+    <Field label={t('groupConsolidation.to')} error={fe['to']}>{(c) => <DateInput {...c} min={v.effective_from || undefined} value={v.effective_to} onChange={(iso)=>set('effective_to', iso)} />}</Field>
     <Field label={t('groupConsolidation.interests.formation')} hint={UNSUPPORTED_FORMATIONS.includes(v.formation_type) ? t('groupConsolidation.interests.unsupportedHint') : undefined}>{(c) => <select {...c} value={v.formation_type} onChange={(e) => set('formation_type', e.target.value)}>{FORMATIONS.map((k) => <option key={k} value={k}>{t(`groupConsolidation.interests.formationTypes.${k}`)}</option>)}</select>}</Field>
     <Field label={t('groupConsolidation.interests.classification')} hint={t('groupConsolidation.interests.classificationHint')}>{(c) => <select {...c} value={v.classification} onChange={(e) => setV((p) => ({ ...p, classification: e.target.value, control_assessment_id: '' }))}>{CLASSIFICATIONS.map((k) => <option key={k} value={k}>{t(`groupAccounting.classifications.${k}`)}</option>)}</select>}</Field>
     <Field label={t('groupConsolidation.interests.assessment')} error={fe['assessment']} hint={t('groupConsolidation.interests.assessmentHint')}>{(c) => <select {...c} value={v.control_assessment_id} onChange={(e) => set('control_assessment_id', e.target.value)}><option value="">—</option>{approved.map((a) => <option key={a.id} value={a.id}>{`${t(`groupAccounting.conclusions.${a.conclusion}`)} · ${a.effective_from}`}</option>)}</select>}</Field>
@@ -206,8 +207,8 @@ function PolicyDialog({ onClose, onSave }: { onClose: () => void; onSave: (b: Re
   return <Dialog title={t('groupConsolidation.policies.new')} onClose={onClose} className="ga-dialog"><form className="pt-form" onSubmit={submit} noValidate>
     {m && <WorkspaceState tone="error">{m}</WorkspaceState>}
     <Field label={t('groupConsolidation.policies.framework')}>{(c) => <select {...c} value={framework} onChange={(e) => { setFramework(e.target.value); setVals({}); setFe({}); }}>{Object.keys(POLICY_OPTIONS).map((k) => <option key={k} value={k}>{t(`groupConsolidation.policies.frameworks.${k}`)}</option>)}</select>}</Field>
-    <Field label={t('groupConsolidation.from')} error={fe['from']}>{(c) => <input {...c} type="date" value={from} onChange={(e) => setFrom(e.target.value)} />}</Field>
-    <Field label={t('groupConsolidation.to')} error={fe['to']}>{(c) => <input {...c} type="date" min={from || undefined} value={to} onChange={(e) => setTo(e.target.value)} />}</Field>
+    <Field label={t('groupConsolidation.from')} error={fe['from']}>{(c) => <DateInput {...c} value={from} onChange={(iso)=>setFrom(iso)} />}</Field>
+    <Field label={t('groupConsolidation.to')} error={fe['to']}>{(c) => <DateInput {...c} min={from || undefined} value={to} onChange={(iso)=>setTo(iso)} />}</Field>
     {Object.entries(fields).map(([k, options]) => <Field key={k} label={t(`groupConsolidation.policies.fields.${k}`)} error={fe[k]}>{(c) => options.length === 0 ? <input {...c} dir="ltr" placeholder="2027-01-01 / not_applied" value={vals[k] ?? ''} maxLength={10} onChange={(e) => setVals((p) => ({ ...p, [k]: e.target.value.trim() }))} /> : <select {...c} value={vals[k] ?? ''} onChange={(e) => setVals((p) => ({ ...p, [k]: e.target.value }))}><option value="">{t('groupConsolidation.policies.choose')}</option>{options.map((o) => <option key={o} value={o}>{t(`groupConsolidation.policies.values.${o}`)}</option>)}</select>}</Field>)}
     <div className="pt-actions"><button type="button" onClick={onClose}>{t('groupConsolidation.cancel')}</button><button type="submit" className="pt-primary">{t('groupConsolidation.save')}</button></div></form></Dialog>;
 }
@@ -253,7 +254,7 @@ function AcquisitionDialog({ live, label, onClose, onSave }: { live: Detail['com
   return <Dialog title={t('groupConsolidation.acquisitions.new')} onClose={onClose} className="ga-dialog"><form className="pt-form" onSubmit={submit} noValidate>
     {m && <WorkspaceState tone="error">{m}</WorkspaceState>}
     <Field label={t('groupConsolidation.interests.investee')} error={fe['investee']}>{(c) => <select {...c} value={v.investee_group_company_id} onChange={(e) => set('investee_group_company_id', e.target.value)}><option value="">—</option>{live.filter((x) => !x.is_parent).map((x) => <option key={x.id} value={x.id}>{label(x.id)}</option>)}</select>}</Field>
-    <Field label={t('groupConsolidation.acquisitions.date')} error={fe['date']}>{(c) => <input {...c} type="date" value={v.acquisition_date} onChange={(e) => set('acquisition_date', e.target.value)} />}</Field>
+    <Field label={t('groupConsolidation.acquisitions.date')} error={fe['date']}>{(c) => <DateInput {...c} value={v.acquisition_date} onChange={(iso)=>set('acquisition_date', iso)} />}</Field>
     <Field label={t('groupConsolidation.acquisitions.consideration')} error={fe['consideration']}>{(c) => <input {...c} inputMode="decimal" dir="ltr" value={v.consideration_transferred} onChange={(e) => set('consideration_transferred', e.target.value)} />}</Field>
     <Field label={t('groupConsolidation.acquisitions.equity')} error={fe['equity']}>{(c) => <input {...c} inputMode="decimal" dir="ltr" value={v.acquired_equity_book_value} onChange={(e) => set('acquired_equity_book_value', e.target.value)} />}</Field>
     <Field label={t('groupConsolidation.evidence')} error={fe['evidence']}>{(c) => <input {...c} value={v.evidence_reference} maxLength={500} onChange={(e) => set('evidence_reference', e.target.value)} />}</Field>

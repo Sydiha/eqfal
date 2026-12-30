@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiErrorMessage, parseApiError, toApiError } from '../api/apiError';
 import { Dialog } from './Dialog';
+import { DateInput } from './DateInput';
 
 interface Props {
   journalId: string;
@@ -58,7 +59,7 @@ export function ReverseJournalAction({ journalId, journalDate, onReversed, onUna
             <p>{t('journalReversal.confirmation')}</p>
             <label>
               <span>{t('journalReversal.date')}</span>
-              <input type="date" value={date} min={journalDate} max={today()} onChange={(e) => setDate(e.target.value)} />
+              <DateInput value={date} min={journalDate} max={today()} onChange={(iso)=>setDate(iso)} />
             </label>
             <label>
               <span>{t('journalReversal.reason')}</span>

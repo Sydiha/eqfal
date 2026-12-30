@@ -6,6 +6,7 @@ import { StatusBadge, WorkspaceState } from './SharedUI';
 import './PartnerTransactions.css';
 import './RelatedParties.css';
 import { operationalToday } from '../operational-date';
+import { DateInput } from './DateInput';
 
 type Rel = 'parent' | 'subsidiary' | 'sister' | 'other';
 type Party = { id: string; name: string; relationship_type: Rel; linked_company_id: string | null; is_active: boolean; version: number; is_registered_company: boolean };
@@ -151,7 +152,7 @@ function TxForm({ tx, parties, onClose, onSave, err }: { tx: Tx | null; parties:
     <PartyPicker parties={parties} value={v.related_party_id} onChange={(x) => set('related_party_id', x)} />{errors.related_party_id && <p className="rp-error" role="alert">{errors.related_party_id}</p>}
     <label>{t('relatedParties.type')}<select value={v.transaction_type} onChange={(e) => set('transaction_type', e.target.value)}><option value="">—</option>{RP_TYPES.map((k) => <option key={k} value={k}>{t(`relatedParties.types.${k}`)}</option>)}</select></label>
     {errors.transaction_type && <p className="rp-error" role="alert">{errors.transaction_type}</p>}{help && <p className="pt-muted">{help}</p>}
-    <label>{t('relatedParties.date')}<input type="date" value={v.transaction_date} onChange={(e) => set('transaction_date', e.target.value)} /></label>{errors.transaction_date && <p className="rp-error" role="alert">{errors.transaction_date}</p>}
+    <label>{t('relatedParties.date')}<DateInput value={v.transaction_date} onChange={(iso)=>set('transaction_date', iso)} /></label>{errors.transaction_date && <p className="rp-error" role="alert">{errors.transaction_date}</p>}
     <label>{t('relatedParties.amount')}<input inputMode="decimal" dir="ltr" value={v.amount} aria-invalid={!!errors.amount} onChange={(e) => set('amount', e.target.value)} /></label>{errors.amount && <p className="rp-error" role="alert">{errors.amount}</p>}
     <label>{t('relatedParties.channel')}<select value={v.channel} onChange={(e) => set('channel', e.target.value)}><option value="bank">{t('relatedParties.bank')}</option><option value="cash">{t('relatedParties.cash')}</option></select></label>
     {v.channel === 'bank' && <label>{t('relatedParties.bankAccount')}<select value={v.bank_account_id} onChange={(e) => set('bank_account_id', e.target.value)}><option value="">{t('relatedParties.chooseBank')}</option>{banks.map((b) => <option key={b.id} value={b.id}>{b.display_name} ({b.currency_code})</option>)}</select></label>}
@@ -167,7 +168,7 @@ function ReverseDialog({ onClose, onConfirm, err }: { onClose: () => void; onCon
   const { t } = useTranslation(); const [d, setD] = useState(today()); const [r, setR] = useState(''); const [m, setM] = useState<string | null>(null);
   return <Dialog title={t('relatedParties.reverseTitle')} onClose={onClose}><form className="pt-form" noValidate onSubmit={(e) => { e.preventDefault(); if (!r.trim()) { setM(t('relatedParties.fieldErrors.reason')); return; } onConfirm(d, r.trim()).catch((x) => setM(err(x))); }}>
     {m && <p className="rp-error" role="alert">{m}</p>}
-    <label>{t('relatedParties.reversalDate')}<input type="date" value={d} onChange={(e) => setD(e.target.value)} /></label>
+    <label>{t('relatedParties.reversalDate')}<DateInput value={d} onChange={(iso)=>setD(iso)} /></label>
     <label>{t('relatedParties.reason')}<textarea value={r} maxLength={500} onChange={(e) => setR(e.target.value)} /></label>
     <div className="pt-actions"><button type="button" onClick={onClose}>{t('relatedParties.cancel')}</button><button type="submit" className="pt-primary">{t('relatedParties.reverse')}</button></div></form></Dialog>;
 }
@@ -177,7 +178,7 @@ function StatementTab({ parties, partyId, setPartyId, onUnauthorized, err }: { p
   useEffect(() => { setSt(null); if (!partyId) return; api<Statement>(`/api/related-parties/${partyId}/statement?from=${from}&to=${to}`, {}, onUnauthorized).then((s) => { setSt(s); setM(null); }).catch((e) => setM(err(e))); }, [partyId, from, to, onUnauthorized, err]);
   return <div>
     <div className="pt-form rp-inline"><PartyPicker parties={parties} value={partyId} onChange={setPartyId} />
-      <label>{t('relatedParties.statementFrom')}<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label><label>{t('relatedParties.statementTo')}<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label></div>
+      <label>{t('relatedParties.statementFrom')}<DateInput value={from} onChange={(iso)=>setFrom(iso)} /></label><label>{t('relatedParties.statementTo')}<DateInput value={to} onChange={(iso)=>setTo(iso)} /></label></div>
     {m && <WorkspaceState tone="error">{m}</WorkspaceState>}
     {st && <>
       <div className="ptx-class-grid">{CLASSES.map((c) => <dl key={c} className="ptx-class-card" data-testid={`rp-class-${c}`}><dt>{t(`relatedParties.classes.${c}`)}</dt>
@@ -197,7 +198,7 @@ function ReconTab({ parties, partyId, setPartyId, onUnauthorized, err }: { parti
   const linked = parties.filter((p) => p.is_registered_company);
   return <div>
     <p className="pt-muted">{t('relatedParties.reconcileNote')}</p>
-    <div className="pt-form rp-inline"><PartyPicker parties={linked} value={partyId} onChange={setPartyId} /><label>{t('relatedParties.asOf')}<input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></label>
+    <div className="pt-form rp-inline"><PartyPicker parties={linked} value={partyId} onChange={setPartyId} /><label>{t('relatedParties.asOf')}<DateInput value={asOf} onChange={(iso)=>setAsOf(iso)} /></label>
       <button type="button" className="pt-primary" disabled={!partyId} onClick={run}>{t('relatedParties.run')}</button></div>
     {m && <WorkspaceState tone="error">{m}</WorkspaceState>}
     {r?.status === 'reciprocal_party_missing' && <WorkspaceState>{t('relatedParties.missingReciprocal')}</WorkspaceState>}

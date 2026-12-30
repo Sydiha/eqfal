@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useOptionalCompany } from '../context/CompanyContext';
 import { useTranslation } from 'react-i18next';
 import { IndependentScopeNote } from './IndependentScopeNote';
+import { DateInput } from './DateInput';
 
 type Bonus = {
   id: string;
@@ -230,8 +231,8 @@ export function EmployeeBonusBalances({ onUnauthorized, capabilities = [], emplo
             can('employee_cost.approve') && can('accounting.journal.post') && <details>
             <summary>{t('employeeBonusBalances.evidenceAndRecognition')}</summary>
             <form onSubmit={event => submitForm(event, selected.id, 'recognition')}>
-              <label>{t('employeeBonusBalances.fulfillmentDate')} <input name="fulfilled_on" type="date" required /></label>
-              <label>{t('employeeBonusBalances.accountingDate')} <input name="accounting_date" type="date" required /></label>
+              <label>{t('employeeBonusBalances.fulfillmentDate')} <DateInput name="fulfilled_on" required /></label>
+              <label>{t('employeeBonusBalances.accountingDate')} <DateInput name="accounting_date" required /></label>
               <label>{t('employeeBonusBalances.supportingEvidence')} <textarea name="evidence" required maxLength={4000} /></label>
               <label>{t('employeeBonusBalances.reasonForDateDifference')} <input name="date_reason" maxLength={1000} /></label>
               <label>{t('employeeBonusBalances.expenseAccount')}
@@ -262,7 +263,7 @@ export function EmployeeBonusBalances({ onUnauthorized, capabilities = [], emplo
           {selected.approved_at && Number(selected.amount) > 0 && can('employee_cost.payment.allocate') && <details>
             <summary>{t('employeeBonusBalances.schedulePayment')}</summary>
             <form onSubmit={event => submitForm(event, selected.id, 'schedule')}>
-              <label>{t('employeeBonusBalances.dueDate2')} <input name="due_on" type="date" required /></label>
+              <label>{t('employeeBonusBalances.dueDate2')} <DateInput name="due_on" required /></label>
               <label>{t('employeeBonusBalances.amount')} <input name="amount" inputMode="decimal" required /></label>
               <label>{t('employeeBonusBalances.paymentChannel')} <select name="channel">
                 <option value="bank">{t('employeeBonusBalances.bank')}</option>

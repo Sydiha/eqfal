@@ -2,6 +2,7 @@ import {FormEvent,useCallback,useEffect,useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {formatDisplayDate} from '../date-format';
 import { formatMoney, normalizeMoneyInput, parseMoneyInput } from '../money-format';
+import { DateInput } from './DateInput';
 
 /**
  * External credit / debit notes registered against one approved invoice. EQFAL registers notes issued elsewhere; it never issues them.
@@ -64,7 +65,7 @@ export function InvoiceNotes({invoiceId,purchase,currency,canAdjust,canApprove,c
    <div className="sales-invoices__row">
     <label>{t('invoiceNotes.type')}<select value={form.adjustment_type} onChange={e=>setForm({...form,adjustment_type:e.target.value as 'credit'|'debit'})}><option value="credit">{t('invoiceWorkspace.adjustmentTypes.credit')}</option><option value="debit">{t('invoiceWorkspace.adjustmentTypes.debit')}</option></select></label>
     <label>{t('invoiceNotes.externalNumber')}<input required maxLength={100} dir="ltr" value={form.external_number} onChange={e=>setForm({...form,external_number:e.target.value})}/></label>
-    <label>{t('invoiceNotes.date')}<input required type="date" value={form.adjustment_date} onChange={e=>setForm({...form,adjustment_date:e.target.value})}/></label>
+    <label>{t('invoiceNotes.date')}<DateInput required value={form.adjustment_date} onChange={(iso)=>setForm({...form,adjustment_date:iso})}/></label>
    </div>
    <label>{t('invoiceNotes.reason')}<input required maxLength={500} value={form.reason} onChange={e=>setForm({...form,reason:e.target.value})}/></label>
    <fieldset><legend>{t('salesInvoice.lines')}</legend>{form.lines.map((l,i)=><div className="sales-invoices__line" key={i} role="group" aria-label={t('salesInvoice.lineN',{n:i+1})}>

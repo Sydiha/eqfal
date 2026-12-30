@@ -2,6 +2,7 @@ import { FormEvent, ReactNode, useEffect, useState } from 'react';
 import { Dialog } from './Dialog';
 import { CONFIDENCE, Call, PROVENANCE, SOURCE_TYPES, STATEMENT_TYPES, errorMessage, isValidAmount, isValidCurrency, isValidLineCode, jsonInit, normalizeAmount, pick } from './historicalLabels';
 import { useTranslation } from 'react-i18next';
+import { DateInput } from './DateInput';
 
 export type Tx = (a: string, e: string) => string;
 export interface DocOption { id: string; original_filename: string }
@@ -80,8 +81,8 @@ export function PeriodForm({ call, ar, tx, onClose, onDone }: { call: Call; ar: 
     canSubmit={!!label.trim() && !!start && !!end && !rangeBad && !!reason.trim()}>
     <label>{t('historicalForms.periodLabel')}<input value={label} maxLength={200} onChange={(e) => setLabel(e.target.value)} required /></label>
     <div className="hr-grid">
-      <label>{t('historicalForms.from')}<input type="date" value={start} onChange={(e) => setStart(e.target.value)} required /></label>
-      <label>{t('historicalForms.to')}<input type="date" value={end} aria-invalid={rangeBad || undefined} onChange={(e) => setEnd(e.target.value)} required /></label>
+      <label>{t('historicalForms.from')}<DateInput value={start} onChange={(iso)=>setStart(iso)} required /></label>
+      <label>{t('historicalForms.to')}<DateInput value={end} aria-invalid={rangeBad || undefined} onChange={(iso)=>setEnd(iso)} required /></label>
     </div>
     {rangeBad && <p className="hr-error" role="alert">{t('historicalForms.theStartDateMustBe')}</p>}
     <label>{t('historicalForms.recordCompleteness')}
@@ -181,7 +182,7 @@ export function VersionForm({ mode, periodId, version, basisChoices, call, ar, t
     {official ? <>
       <div className="hr-grid">
         <label>{t('historicalForms.submittedTo')}<input value={to} maxLength={200} onChange={(e) => setTo(e.target.value)} required /></label>
-        <label>{t('historicalForms.submissionDate')}<input type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></label>
+        <label>{t('historicalForms.submissionDate')}<DateInput value={date} onChange={(iso)=>setDate(iso)} required /></label>
       </div>
       <label>{t('historicalForms.referenceNumberOptional')}<input value={ref} maxLength={200} dir="ltr" onChange={(e) => setRef(e.target.value)} /></label>
       <fieldset className="hr-fieldset"><legend>{t('historicalForms.levelOfProof')}</legend>

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { EccDialog } from './EccDialog';
 import { useTranslation } from 'react-i18next';
+import { DateInput } from './DateInput';
 
 type Employee = { id: string; display_name: string };
 type Props = { employees: Employee[]; onSaved: () => void; onUnauthorized: () => void; onClose: () => void };
@@ -68,8 +69,8 @@ export function EmployeeBonusDraft({ employees, onSaved, onUnauthorized, onClose
           <option value="annual">{t('employeeBonusDraft.annual')}</option>
           <option value="one_time">{t('employeeBonusDraft.oneTime')}</option>
         </select></label>
-        <label>{t('employeeBonusDraft.periodStart')} <input name="period_start" type="date" required /></label>
-        <label>{t('employeeBonusDraft.periodEnd')} <input name="period_end" type="date" required /></label>
+        <label>{t('employeeBonusDraft.periodStart')} <DateInput name="period_start" required /></label>
+        <label>{t('employeeBonusDraft.periodEnd')} <DateInput name="period_end" required /></label>
         <label>{t('employeeBonusDraft.eligibilityCondition')} <input name="eligibility_condition" maxLength={1000} required /></label>
         <label>{t('employeeBonusDraft.recognitionCondition')} <input name="recognition_condition" maxLength={1000} required /></label>
         <label>{t('employeeBonusDraft.calculationMethod')} <select value={method} onChange={event => setMethod(event.target.value)}>

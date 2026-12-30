@@ -5,6 +5,7 @@ import { formatMinorUnits } from '../money-format';
 import { localizedAccountName } from './accounting-contracts';
 import { ZakatRegulatoryReview, type RegulatoryState } from './ZakatRegulatoryReview';
 import { Dialog } from './Dialog';
+import { DateInput } from './DateInput';
 
 type Account = { account_id: string; code: string; name: string; name_ar: string | null; name_en?: string | null; statement_category: string; amount_cents: string };
 type Classification = { id: string; account_id: string; zakat_type: string; reg_article: string; evidence_document_id: string | null; note: string | null };
@@ -222,8 +223,8 @@ export function ZakatWorksheet(p: ZakatWorksheetProps) {
         {p.canCreateOwnership && <details className="zw-disclosure" open={data.eligibility.length === 0}><summary>{t('zakatWorksheet.addEligibility')}</summary><form className="zw-form" onSubmit={(e) => void addEligibility(e)}>
           <label>{t('zakatWorksheet.partner')}<select name="partner_id" required>{data.ownership_live.partners.map((o) => <option key={o.partner_id} value={o.partner_id}>{o.name}</option>)}</select></label>
           <label>{t('zakatWorksheet.ownershipClass')}<select name="ownership_class" value={entityClass} onChange={(e) => setEntityClass(e.target.value)}>{CLASSES.map((c) => <option key={c} value={c}>{t(`zakatWorksheet.classes.${c}`)}</option>)}</select></label>
-          <label>{t('zakatWorksheet.effectiveFrom')}<input name="effective_from" type="date" required /></label>
-          <label>{t('zakatWorksheet.effectiveTo')}<input name="effective_to" type="date" /></label>
+          <label>{t('zakatWorksheet.effectiveFrom')}<DateInput name="effective_from" required /></label>
+          <label>{t('zakatWorksheet.effectiveTo')}<DateInput name="effective_to" /></label>
           <label>{t('zakatWorksheet.evidenceDoc')}{docSelect('evidence_document_id', true)}</label>
           {entityClass.endsWith('_entity') && <label>{t('zakatWorksheet.entityNote')}<textarea name="entity_note" required maxLength={2000} /></label>}
           <button className="ac-btn ac-btn--primary" disabled={busy || !p.canViewDocuments}>{t('zakatWorksheet.addEligibility')}</button>
@@ -297,7 +298,7 @@ export function ZakatWorksheet(p: ZakatWorksheetProps) {
       </div>}
       {endingEligibility && <Dialog title={t('zakatWorksheet.end')} busy={busy} onClose={() => setEndingEligibility(null)}>
         <form noValidate onSubmit={(event) => void submitEndEligibility(event)}>
-          <label>{t('zakatWorksheet.effectiveTo')}<input autoFocus type="date" value={endDate} onChange={(event) => { setEndDate(event.target.value); if (event.target.value) setEndDateError(false); }} aria-invalid={endDateError} aria-describedby={endDateError ? 'zakat-end-date-error' : undefined}/></label>
+          <label>{t('zakatWorksheet.effectiveTo')}<DateInput autoFocus value={endDate} onChange={(iso)=>{ setEndDate(iso); if (iso) setEndDateError(false); }} aria-invalid={endDateError} aria-describedby={endDateError ? 'zakat-end-date-error' : undefined}/></label>
           {endDateError && <p id="zakat-end-date-error" role="alert" className="zw-error">{t('common.required')}</p>}
           <label>{t('zakatWorksheet.endReasonPrompt')}<textarea value={endReason} onChange={(event) => { setEndReason(event.target.value); if (event.target.value.trim()) setEndReasonError(false); }} aria-invalid={endReasonError} aria-describedby={endReasonError ? 'zakat-end-reason-error' : undefined}/></label>
           {endReasonError && <p id="zakat-end-reason-error" role="alert" className="zw-error">{t('common.required')}</p>}

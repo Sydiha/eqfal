@@ -6,6 +6,7 @@ import {formatPercentage} from '../percentage-format';
 import {LtrValue} from './LtrValue';
 import './RecurringInvoices.css';
 import { formatMoney, normalizeMoneyInput, parseMoneyInput } from '../money-format';
+import { DateInput } from './DateInput';
 
 /**
  * Recurring invoice schedules inside the invoice workspace. A schedule only ever produces DRAFT invoices: nothing here submits, approves,
@@ -104,8 +105,8 @@ export function RecurringInvoices({direction,canManage,canGenerate,onChanged,onU
     <label>{t(purchase?'purchaseInvoice.counterparty':'salesInvoice.counterparty')}<select required value={form.counterparty_id} onChange={e=>setForm({...form,counterparty_id:e.target.value})}><option value="">{t(purchase?'purchaseInvoice.chooseCounterparty':'salesInvoice.chooseCounterparty')}</option>{parties.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
     <div className="recurring-invoices__row">
      <label>{t('recurringInvoice.frequency')}<select disabled={form.locked} value={form.frequency} onChange={e=>setForm({...form,frequency:e.target.value})}>{FREQUENCIES.map(f=><option key={f} value={f}>{t(`recurringInvoice.frequencies.${f}`)}</option>)}</select></label>
-     <label>{t('recurringInvoice.startDate')}<input type="date" required disabled={form.locked} value={form.start_date} onChange={e=>setForm({...form,start_date:e.target.value})}/></label>
-     <label>{t('recurringInvoice.endDateOptional')}<input type="date" value={form.end_date} min={form.start_date||undefined} onChange={e=>setForm({...form,end_date:e.target.value})}/></label>
+     <label>{t('recurringInvoice.startDate')}<DateInput required disabled={form.locked} value={form.start_date} onChange={(iso)=>setForm({...form,start_date:iso})}/></label>
+     <label>{t('recurringInvoice.endDateOptional')}<DateInput value={form.end_date} min={form.start_date||undefined} onChange={(iso)=>setForm({...form,end_date:iso})}/></label>
      <label>{t('recurringInvoice.dueDays')}<input inputMode="numeric" dir="ltr" maxLength={3} value={form.due_days} onChange={e=>setForm({...form,due_days:e.target.value.replace(/\D/g,'')})}/></label>
     </div>
     {form.locked&&<p className="recurring-invoices__hint">{t('recurringInvoice.scheduleLocked')}</p>}

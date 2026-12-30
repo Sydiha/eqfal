@@ -8,6 +8,7 @@ import { GroupRunExtras } from './GroupRunExtras';
 import { useOptionalDateContext } from '../context/DateContext';
 import { Field, FieldErrors, focusFirstInvalid, hasErrors, isRangeError } from './GroupFields';
 import { operationalToday } from '../operational-date';
+import { DateInput } from './DateInput';
 
 type Blocker = { code: string; company_name?: string; account_code?: string; detail?: string; ownership_percentage?: string; missing?: string[] };
 type RunRow = { id: string; period_start: string; period_end: string; run_no: number; status: string; version: number; source_fingerprint: string; draft_adjustments: number };
@@ -61,8 +62,8 @@ export function GroupRuns({ detail, has, onUnauthorized }: { detail: Detail; has
   return <div><h3>{t('groupAccounting.runs')}</h3><p className="ga-small">{t('groupAccounting.runHelp')}</p>
     {m && <WorkspaceState tone="error">{m}</WorkspaceState>}
     <div className="ga-section ga-card-form"><div className="ga-row">
-      <Field label={t('groupAccounting.periodStart')} error={fe['start']}>{(c) => <input {...c} type="date" value={start} max={end || undefined} onChange={(e) => { setStart(e.target.value); setEdited(true); setFe({}); }} />}</Field>
-      <Field label={t('groupAccounting.periodEnd')} error={fe['end']}>{(c) => <input {...c} type="date" value={end} min={start || undefined} onChange={(e) => { setEnd(e.target.value); setEdited(true); setFe({}); }} />}</Field>
+      <Field label={t('groupAccounting.periodStart')} error={fe['start']}>{(c) => <DateInput {...c} value={start} onChange={(iso)=>{ setStart(iso); setEdited(true); setFe({}); }} />}</Field>
+      <Field label={t('groupAccounting.periodEnd')} error={fe['end']}>{(c) => <DateInput {...c} value={end} onChange={(iso)=>{ setEnd(iso); setEdited(true); setFe({}); }} />}</Field>
       {fy && edited && (start !== fy.start_date || end !== fy.end_date) && <button type="button" onClick={() => { setEdited(false); setStart(fy.start_date); setEnd(fy.end_date); setFe({}); setReady(null); setBlockers(null); }}>{t('groupAccounting.val.useFiscalYear', { name: fy.name })}</button>}
       <button type="button" onClick={(e) => void check(e.currentTarget.closest('.ga-row'))}>{t('groupAccounting.checkReadiness')}</button>
       {has('group.run.create') && <button type="button" className="pt-primary" onClick={(e) => void capture(e.currentTarget.closest('.ga-row'))}>{t('groupAccounting.capture')}</button>}</div></div>

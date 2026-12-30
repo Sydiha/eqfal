@@ -11,6 +11,7 @@ import { Assessment, Detail, GroupApiError, groupApi, jsonInit } from './groupAp
 import './PartnerTransactions.css';
 import './RelatedParties.css';
 import './GroupAccounting.css';
+import { DateInput } from './DateInput';
 
 type Mine = { id: string; name: string; name_ar: string | null; status: string; capabilities: string[] };
 const CAPS = ['group.view', 'group.manage', 'group.ownership.manage', 'group.assessment.approve', 'group.chart.manage', 'group.mapping.manage', 'group.run.create', 'group.run.approve', 'group.adjustment.create', 'group.adjustment.approve', 'group.report.export', 'group.elimination.decide', 'group.restatement.create', 'group.restatement.approve'];
@@ -153,7 +154,7 @@ function Structure({ detail, has, act, onUnauthorized }: { detail: Detail; has: 
 
 function EndRecord({ onEnd, from }: { onEnd: (date: string) => void; from: string }) {
   const { t } = useTranslation(); const [d, setD] = useState(''); const bad = d && d < from ? t('groupAccounting.val.rangeOrderEq') : null;
-  return <span className="rp-inline"><span className="ga-field"><input type="date" aria-label={t('groupAccounting.effectiveTo')} min={from} value={d} aria-invalid={bad ? true : undefined} onChange={(e) => setD(e.target.value)} />{bad && <span className="ga-field-error" role="alert">{bad}</span>}</span><button type="button" disabled={!d || !!bad} onClick={() => onEnd(d)}>{t('groupAccounting.endRecord')}</button></span>;
+  return <span className="rp-inline"><span className="ga-field"><DateInput aria-label={t('groupAccounting.effectiveTo')} min={from} value={d} aria-invalid={bad ? true : undefined} onChange={(iso)=>setD(iso)} />{bad && <span className="ga-field-error" role="alert">{bad}</span>}</span><button type="button" disabled={!d || !!bad} onClick={() => onEnd(d)}>{t('groupAccounting.endRecord')}</button></span>;
 }
 
 export function ReasonDialog({ title, onClose, onSave }: { title: string; onClose: () => void; onSave: (reason: string) => Promise<void> }) {
@@ -188,8 +189,8 @@ function AssessmentDialog({ companies, label, onClose, onSave }: { companies: De
     {m && <WorkspaceState tone="error">{m}</WorkspaceState>}
     <Field label={t('groupAccounting.company')} error={fe['group_company_id']}>{(c) => <select {...c} value={v.group_company_id} onChange={(e) => set('group_company_id', e.target.value)}><option value="">—</option>{companies.map((x) => <option key={x.id} value={x.id}>{label(x.id)}</option>)}</select>}</Field>
     <Field label={t('groupAccounting.conclusion')}>{(c) => <select {...c} value={v.conclusion} onChange={(e) => set('conclusion', e.target.value)}>{CONCLUSIONS.map((k) => <option key={k} value={k}>{t(`groupAccounting.conclusions.${k}`)}</option>)}</select>}</Field>
-    <Field label={t('groupAccounting.effectiveFrom')} error={fe['effective_from']}>{(c) => <input {...c} type="date" value={v.effective_from} onChange={(e) => set('effective_from', e.target.value)} />}</Field>
-    <Field label={t('groupAccounting.effectiveTo')} error={fe['effective_to']} hint={t('groupAccounting.val.openEndedHint')}>{(c) => <input {...c} type="date" min={v.effective_from || undefined} value={v.effective_to} onChange={(e) => set('effective_to', e.target.value)} />}</Field>
+    <Field label={t('groupAccounting.effectiveFrom')} error={fe['effective_from']}>{(c) => <DateInput {...c} value={v.effective_from} onChange={(iso)=>set('effective_from', iso)} />}</Field>
+    <Field label={t('groupAccounting.effectiveTo')} error={fe['effective_to']} hint={t('groupAccounting.val.openEndedHint')}>{(c) => <DateInput {...c} min={v.effective_from || undefined} value={v.effective_to} onChange={(iso)=>set('effective_to', iso)} />}</Field>
     <Field label={t('groupAccounting.basis')} error={fe['basis']}>{(c) => <textarea {...c} value={v.basis} maxLength={4000} onChange={(e) => set('basis', e.target.value)} />}</Field>
     <Field label={t('groupAccounting.evidence')} error={fe['evidence_reference']}>{(c) => <input {...c} value={v.evidence_reference} maxLength={500} onChange={(e) => set('evidence_reference', e.target.value)} />}</Field>
     <div className="pt-actions"><button type="button" onClick={onClose}>{t('groupAccounting.cancel')}</button><button type="submit" className="pt-primary">{t('groupAccounting.save')}</button></div></form></Dialog>;
@@ -228,8 +229,8 @@ function InvestmentDialog({ detail, label, onClose, onSave }: { detail: Detail; 
     <Field label={t('groupAccounting.investee')} error={fe['investee']}>{(c) => <select {...c} value={v.investee_group_company_id} onChange={(e) => { set('investee_group_company_id', e.target.value); set('control_assessment_id', ''); }}><option value="">—</option>{live.filter((x) => !x.is_parent).map((x) => <option key={x.id} value={x.id}>{label(x.id)}</option>)}</select>}</Field>
     <Field label={t('groupAccounting.classification')}>{(c) => <select {...c} value={v.classification} onChange={(e) => { set('classification', e.target.value); set('control_assessment_id', ''); }}>{CLASSES.map((k) => <option key={k} value={k}>{t(`groupAccounting.classifications.${k}`)}</option>)}</select>}</Field>
     <Field label={t('groupAccounting.percentage')} error={fe['pct']}>{(c) => <input {...c} inputMode="decimal" dir="ltr" value={v.ownership_percentage} onChange={(e) => set('ownership_percentage', e.target.value)} />}</Field>
-    <Field label={t('groupAccounting.effectiveFrom')} error={fe['from']}>{(c) => <input {...c} type="date" value={v.effective_from} onChange={(e) => set('effective_from', e.target.value)} />}</Field>
-    <Field label={t('groupAccounting.effectiveTo')} error={fe['to']} hint={t('groupAccounting.val.openEndedHint')}>{(c) => <input {...c} type="date" min={v.effective_from || undefined} value={v.effective_to} onChange={(e) => set('effective_to', e.target.value)} />}</Field>
+    <Field label={t('groupAccounting.effectiveFrom')} error={fe['from']}>{(c) => <DateInput {...c} value={v.effective_from} onChange={(iso)=>set('effective_from', iso)} />}</Field>
+    <Field label={t('groupAccounting.effectiveTo')} error={fe['to']} hint={t('groupAccounting.val.openEndedHint')}>{(c) => <DateInput {...c} min={v.effective_from || undefined} value={v.effective_to} onChange={(iso)=>set('effective_to', iso)} />}</Field>
     {v.classification === 'excluded'
       ? <Field label={t('groupAccounting.exclusionReason')} error={fe['basis']}>{(c) => <textarea {...c} value={v.exclusion_reason} maxLength={1000} onChange={(e) => set('exclusion_reason', e.target.value)} />}</Field>
       : <Field label={t('groupAccounting.assessment')} error={fe['basis']}>{(c) => <select {...c} value={v.control_assessment_id} onChange={(e) => set('control_assessment_id', e.target.value)}><option value="">—</option>{usable.map((a) => <option key={a.id} value={a.id}>{a.evidence_reference} ({a.effective_from})</option>)}</select>}</Field>}

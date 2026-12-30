@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { operationalToday } from '../operational-date';
+import { DateInput } from './DateInput';
 
 type Props = {
   bonusId: string;
@@ -123,7 +124,7 @@ export function EmployeeBonusAdjustment({ bonusId, recognizedAmount, settled, ou
           <option value="decrease">{t('employeeBonusAdjustment.decrease')}</option>
         </select></label>
         <label>{t('employeeBonusAdjustment.amountSar')} <input name="amount" inputMode="decimal" required /></label>
-        <label>{t('employeeBonusAdjustment.accountingDate')} <input name="accounting_date" type="date" min={recognitionDate} max={today} required /></label>
+        <label>{t('employeeBonusAdjustment.accountingDate')} <DateInput name="accounting_date" min={recognitionDate} max={today} required /></label>
         <label>{t('employeeBonusAdjustment.reasonAndSupportingEvidence')} <textarea name="reason" required maxLength={1000} /></label>
         <button>{t('employeeBonusAdjustment.reviewAdjustment')}</button>
       </fieldset>

@@ -6,6 +6,7 @@ import { payrollMonthLabel } from '../payroll-month';
 import { AUTH_ERROR, InstallmentPlan, PlansResponse, SchedulePreview, addMonths, apiRequest, currentMonth, errorCode, errorKey, newKey, toMonthDate, validMoney, validMonth, validPct, validUuid } from './api';
 import './AdvanceInstallments.css';
 import { formatDisplayDate } from '../../date-format';
+import { DateInput } from '../DateInput';
 
 type AdvanceRef = { id: string; status: string; amount: string; issue_date: string; label: string };
 type PlanForm = { method: 'fixed' | 'percentage'; fixed_amount: string; percentage: string; first_month: string; agreement_date: string; agreement_reference: string; agreement_document_id: string };
@@ -248,7 +249,7 @@ export function AdvanceInstallmentPlans({ advance, capabilities, onUnauthorized,
             ? <label>{l('fixedAmount')}<input dir="ltr" inputMode="decimal" value={form.fixed_amount} onChange={e => setForm({ ...form, fixed_amount: e.target.value })} /></label>
             : <label>{l('percentage')}<input dir="ltr" inputMode="decimal" value={form.percentage} onChange={e => setForm({ ...form, percentage: e.target.value })} /></label>}
           <label>{l('firstMonth')}<input type="month" value={form.first_month} min={advance.issue_date.slice(0, 7)} onChange={e => setForm({ ...form, first_month: e.target.value })} /></label>
-          <label>{l('agreementDate')}<input type="date" value={form.agreement_date} onChange={e => setForm({ ...form, agreement_date: e.target.value })} /></label>
+          <label>{l('agreementDate')}<DateInput value={form.agreement_date} onChange={(iso)=>setForm({ ...form, agreement_date: iso })} /></label>
           <label>{l('agreementReference')}<input maxLength={500} value={form.agreement_reference} onChange={e => setForm({ ...form, agreement_reference: e.target.value })} /></label>
           <label>{l('agreementDocument')}<input dir="ltr" value={form.agreement_document_id} placeholder={l('optional')} onChange={e => setForm({ ...form, agreement_document_id: e.target.value })} /></label>
         </div>

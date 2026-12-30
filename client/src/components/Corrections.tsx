@@ -8,6 +8,7 @@ import './RelatedParties.css';
 import './Corrections.css';
 import { ComparativeTab, RestatementsTab } from './CorrectionRestatements';
 import { operationalToday } from '../operational-date';
+import { DateInput } from './DateInput';
 
 type Case = { id: string; title: string; description: string; affected_fiscal_year_id: string; origin_kind: 'journal' | 'omitted'; origin_journal_id: string | null; omitted_reference: string | null; tax_scope: string;
   classification: string | null; materiality: string | null; assessment_basis: string | null; treatment: string | null; planned_posting_date: string | null; status: string; version: number; created_at: string };
@@ -180,7 +181,7 @@ function CaseDialog({ id, has, onClose, onUnauthorized, err }: { id: string; has
     {open && has('correction.create') && <form className="rp-inline" noValidate onSubmit={(e) => { e.preventDefault(); if (!ev.reference.trim() && !ev.note.trim()) { setMsg(t('corrections.fieldErrors.evidence')); return; } void act(async () => { await api(`/api/accounting-corrections/${id}/evidence`, jsonInit('POST', { reference: ev.reference.trim() || ev.note.trim(), ...(ev.note.trim() ? { note: ev.note.trim() } : {}) }), onUnauthorized); setEv({ reference: '', note: '' }); }); }}>
       <label>{t('corrections.evidenceReference')}<input value={ev.reference} maxLength={200} onChange={(e) => setEv({ ...ev, reference: e.target.value })} /></label>
       <label>{t('corrections.evidenceNote')}<input value={ev.note} maxLength={1000} onChange={(e) => setEv({ ...ev, note: e.target.value })} /></label>
-      <button type="submit">{t('corrections.addEvidence')}</button></form>}
+      <button type="submit" className="primary">{t('corrections.addEvidence')}</button></form>}
     {has('correction.assess') && (c.status === 'draft' || c.status === 'assessed') && <form noValidate onSubmit={(e) => { e.preventDefault(); if (!as.basis.trim()) { setMsg(t('corrections.fieldErrors.basis')); return; }
       void act(() => api(`/api/accounting-corrections/${id}/assess`, jsonInit('POST', { classification: as.classification, materiality: as.materiality, treatment: as.treatment, assessment_basis: as.basis.trim(), ...(as.planned ? { planned_posting_date: as.planned } : {}), version: c.version }), onUnauthorized)); }}>
       <h4>{t('corrections.assessTitle')}</h4><p className="pt-muted">{t('corrections.assessHelp')}</p>
@@ -202,7 +203,7 @@ function CaseDialog({ id, has, onClose, onUnauthorized, err }: { id: string; has
       if (list.some((x) => !/^\d{1,13}(\.\d{1,2})?$/.test(x.amount)) || !list.length) { setMsg(t('corrections.fieldErrors.amount')); return; }
       void act(async () => { const r = await api<{ replayed: boolean }>(`/api/accounting-corrections/${id}/post`, jsonInit('POST', { idempotency_key: postKey, posting_date: postDate, amounts: list }), onUnauthorized); setPostKey(newKey()); setAmounts({}); if (r.replayed) setInfo(t('corrections.replayed')); }); }}>
       <h4>{t('corrections.postTitle')}</h4><p className="pt-muted">{t('corrections.postHelp')}</p>
-      <label>{t('corrections.postDate')}<input type="date" value={postDate} onChange={(e) => setPostDate(e.target.value)} /></label>
+      <label>{t('corrections.postDate')}<DateInput value={postDate} onChange={(iso)=>setPostDate(iso)} /></label>
       <div className="pt-actions"><button type="submit" className="pt-primary">{t('corrections.post')}</button></div></form>}
     <h4>{t('corrections.postings')}</h4>
     {d.postings.length === 0 ? <p className="pt-muted">{t('corrections.noPostings')}</p> : <ul className="rp-list">{d.postings.map((p) => <li key={p.id}>{t('corrections.posted')}: <bdi dir="ltr">{p.posting_date}</bdi></li>)}</ul>}

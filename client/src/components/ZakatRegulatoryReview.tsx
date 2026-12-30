@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { formatMinorUnits } from '../money-format';
 import { useTranslation } from 'react-i18next';
+import { DateInput } from './DateInput';
 
 const gates = ['B0', 'B3', 'B4', 'B7', 'B9'] as const;
 type Gate = typeof gates[number];
@@ -144,7 +145,7 @@ export function ZakatRegulatoryReview(p: Props) {
                 <option value="commencement">{t('zakatRegulatoryReview.commencement')}</option>
                 <option value="cessation">{t('zakatRegulatoryReview.cessation')}</option>
               </select></label>
-              <label>{t('zakatRegulatoryReview.activityStartOrCessationDate')} <input type="date" name="activity_date" /></label>
+              <label>{t('zakatRegulatoryReview.activityStartOrCessationDate')} <DateInput name="activity_date" /></label>
               <label>{t('zakatRegulatoryReview.roundingSupportedByEvidence')} <select name="rounding" required defaultValue="">
                 <option value="">{t('zakatRegulatoryReview.selectMethod')}</option>
                 <option>HALF_UP</option><option>HALF_EVEN</option><option>DOWN</option>

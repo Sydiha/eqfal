@@ -2,6 +2,8 @@
 export const wave01Ar = {
   "independentScope": {
     "label": "نطاق البيانات",
+    "more": "عرض المزيد",
+    "less": "عرض أقل",
     "vat": "فترات ضريبة القيمة المضافة تُدار هنا بتواريخها الخاصة داخل السنة المالية، ولا تتبع الفترة المحددة في الشريط العلوي.",
     "corrections": "حالات التصحيح لهذه الشركة بكل سنواتها. التواريخ داخل كل حالة مستقلة عن الفترة المحددة في الشريط العلوي.",
     "sourceAuthority": "سلطة المصدر المحاسبي تُحدَّد لكل سنة مالية على حدة. تبدأ الصفحة بالسنة المحددة في الشريط العلوي، واختيارك للسنة هنا محلي ولا يغيّر الشريط العلوي.",
@@ -659,6 +661,8 @@ export const wave01Ar = {
 export const wave01En = {
   "independentScope": {
     "label": "Data scope",
+    "more": "Show more",
+    "less": "Show less",
     "vat": "VAT periods are managed here on their own dates within a fiscal year. They are not driven by the header period.",
     "corrections": "Correction cases of this company across all years. Dates inside each case are independent of the header period.",
     "sourceAuthority": "Ledger source authority is set per fiscal year. This page starts from the header fiscal year; the year you pick here is local and does not change the header.",
