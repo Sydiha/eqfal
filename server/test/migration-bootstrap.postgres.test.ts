@@ -32,7 +32,7 @@ describeDatabase('migration bootstrap on an empty PostgreSQL database', () => {
     }
     expect((await pool.query("SELECT to_regclass('company_logos') AS t")).rows[0].t).toBe('company_logos');
     expect((await pool.query("SELECT to_regclass('payroll_account_mappings') AS t")).rows[0].t).toBe('payroll_account_mappings');
-  });
+  }, 120_000); // runs all ~150 migrations on an empty DB; timed out at the 5s default on a CI runner (passed on rerun)
 
   it('seeds no environment-specific roles or monthly-close periods', async () => {
     expect((await pool.query('SELECT count(*)::int AS n FROM roles')).rows[0].n).toBe(0);
