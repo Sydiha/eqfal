@@ -9,6 +9,7 @@ import { FiscalYearService } from '../src/modules/fiscal-years/fiscal-year.servi
 import { FiscalYearRepository } from '../src/modules/fiscal-years/fiscal-year.repository';
 import { AuditLogRepository } from '../src/modules/audit-log/audit-log.repository';
 import { getFiscalYearCloseReadiness, loadFiscalYearBounds } from '../src/modules/fiscal-years/fiscal-year-close-readiness';
+import { purgeAuditLog } from './helpers/audit-purge';
 
 const databaseUrl = process.env['DATABASE_URL'];
 const describeDatabase = databaseUrl ? describe : describe.skip;
@@ -129,7 +130,7 @@ describeDatabase('FY creation auto-provisions monthly periods (PostgreSQL)', () 
   afterAll(async () => {
     try {
       await pool.query('DELETE FROM monthly_close_periods WHERE company_id = ANY($1)', [companies]);
-      await pool.query('DELETE FROM audit_log WHERE company_id = ANY($1)', [companies]);
+      await purgeAuditLog(pool, 'DELETE FROM audit_log WHERE company_id = ANY($1)', [companies]);
       await pool.query('DELETE FROM fiscal_years WHERE company_id = ANY($1)', [companies]);
       await pool.query('DELETE FROM companies WHERE id = ANY($1)', [companies]);
       await pool.query('DELETE FROM users WHERE id=$1', [userId]);

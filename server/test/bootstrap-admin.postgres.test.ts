@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { purgeAuditLog } from './helpers/audit-purge';
 import { runMigrations } from '../src/db/migrate';
 import { BootstrapError, bootstrapInitialAdmin } from '../src/modules/bootstrap/bootstrap.service';
 
@@ -33,7 +34,7 @@ describeDatabase('initial company & administrator bootstrap (disposable PostgreS
     await adminPool.end();
   });
   beforeEach(async () => {
-    await pool.query('TRUNCATE audit_log, memberships, role_capabilities, roles, sessions, users, companies CASCADE');
+    await purgeAuditLog(pool, 'TRUNCATE audit_log, memberships, role_capabilities, roles, sessions, users, companies CASCADE');
   });
 
   const counts = async () => (await pool.query<{ u: string; c: string; r: string; m: string }>(

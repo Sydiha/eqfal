@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CompanyAccessError, CompanyManagementService } from '../src/modules/companies/company.service';
+import { purgeAuditLog } from './helpers/audit-purge';
 
 const databaseUrl = process.env['DATABASE_URL'];
 const describeDatabase = databaseUrl ? describe : describe.skip;
@@ -30,7 +31,7 @@ describeDatabase('company logo storage with PostgreSQL', () => {
     await pool.query('INSERT INTO memberships(user_id,company_id,role_id) VALUES($1,$2,$3)', [outsider, coB, b]);
   });
   afterAll(async () => {
-    await pool.query('DELETE FROM audit_log WHERE company_id = ANY($1)', [[coA, coB]]).catch(() => undefined);
+    await purgeAuditLog(pool, 'DELETE FROM audit_log WHERE company_id = ANY($1)', [[coA, coB]]).catch(() => undefined);
     await pool.query('DELETE FROM companies WHERE id = ANY($1)', [[coA, coB]]);
     await pool.query('DELETE FROM users WHERE id = ANY($1)', [[admin, viewer, outsider]]);
     await pool.end();

@@ -4,6 +4,7 @@ import { Pool } from 'pg';
 import { DocumentFileCleanup } from '../src/modules/documents/document-file-cleanup';
 import { RecordDeletionService } from '../src/modules/record-deletion/record-deletion.service';
 import type { StorageAdapter } from '../src/storage/storage.adapter';
+import { purgeAuditLog } from './helpers/audit-purge';
 
 // Delete & Void Phase 3 against a real, disposable PostgreSQL (DATABASE_URL). Skipped without it.
 const databaseUrl = process.env['DATABASE_URL'];
@@ -32,7 +33,7 @@ describeDatabase('record deletion (PostgreSQL)', () => {
   afterAll(async () => {
     const both = [A, B];
     await q('DELETE FROM storage_deletion_queue WHERE company_id = ANY($1::uuid[])', [[A, B]]);
-    await q('DELETE FROM audit_log WHERE company_id = ANY($1::uuid[])', [both]);
+    await purgeAuditLog(pool, 'DELETE FROM audit_log WHERE company_id = ANY($1::uuid[])', [both]);
     await q('DELETE FROM obligations WHERE company_id = ANY($1::uuid[])', [both]);
     await q('DELETE FROM partner_ownership_periods WHERE company_id = ANY($1::uuid[])', [both]);
     await q('DELETE FROM bank_import_batches WHERE company_id = ANY($1::uuid[])', [both]);

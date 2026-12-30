@@ -5,6 +5,7 @@ import { DocumentNotFoundError, DocumentService } from '../src/modules/documents
 import { DocumentChangeReasonRequiredError, DocumentFileReplaceError, findDuplicateMatches } from '../src/modules/documents/document-lifecycle';
 import { StaleRevisionError } from '../src/shared/revision';
 import type { StorageAdapter } from '../src/storage/storage.adapter';
+import { purgeAuditLog } from './helpers/audit-purge';
 
 // R6 document lifecycle against a real, disposable PostgreSQL (DATABASE_URL). Skipped without it.
 const databaseUrl = process.env['DATABASE_URL'];
@@ -28,7 +29,7 @@ describeDatabase('document lifecycle R6 (PostgreSQL)', () => {
     for (const id of [companyA, companyB]) await pool.query(`INSERT INTO companies (id, slug, name) VALUES ($1, $2, 'R6')`, [id, `r6-${id}`]);
   });
   afterAll(async () => {
-    await pool.query('DELETE FROM audit_log WHERE entity_id = ANY($1::uuid[])', [created]);
+    await purgeAuditLog(pool, 'DELETE FROM audit_log WHERE entity_id = ANY($1::uuid[])', [created]);
     await pool.query('DELETE FROM documents WHERE company_id = ANY($1::uuid[])', [[companyA, companyB]]);
     await pool.query('DELETE FROM companies WHERE id = ANY($1::uuid[])', [[companyA, companyB]]);
     await pool.query('DELETE FROM users WHERE id = $1', [userId]);

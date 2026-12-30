@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
 import { DocumentDeleteBlockedError, DocumentService } from '../src/modules/documents/document.service';
 import type { StorageAdapter } from '../src/storage/storage.adapter';
+import { purgeAuditLog } from './helpers/audit-purge';
 
 // C5-P2: historical records schema and database guards (migration 096). Static checks always run; database checks need DATABASE_URL.
 const sql = readFileSync(new URL('../migrations/096_historical_records.sql', import.meta.url), 'utf8');
@@ -55,7 +56,7 @@ describeDatabase('historical records (PostgreSQL)', () => {
       await client.query('ALTER TABLE historical_periods ENABLE TRIGGER historical_periods_guard');
       await client.query('COMMIT');
     } finally { client.release(); }
-    await pool.query('DELETE FROM audit_log WHERE company_id = ANY($1::uuid[])', [[companyA, companyB]]);
+    await purgeAuditLog(pool, 'DELETE FROM audit_log WHERE company_id = ANY($1::uuid[])', [[companyA, companyB]]);
     await pool.query('DELETE FROM storage_deletion_queue WHERE company_id = ANY($1::uuid[])', [[companyA, companyB]]);
     await pool.query('DELETE FROM companies WHERE id = ANY($1::uuid[])', [[companyA, companyB]]);
     await pool.query('DELETE FROM users WHERE id = $1', [user]);
