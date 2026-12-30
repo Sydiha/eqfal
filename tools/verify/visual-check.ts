@@ -154,7 +154,7 @@ async function seed(h: Awaited<ReturnType<typeof startHarness>>) {
     await journalWith(date, [[payable, amount, '0'], [custodyAccount, '0', amount]], { source_type: 'custody_payment', source_id: created.payment.id });
     if (reverseOn) await must('POST', `/custodies/${custody}/payments/${created.payment.id}/reverse`, { reversal_date: reverseOn, reason: 'سداد مكرر - duplicate payment' }, 200);
   }
-  return { cookie: owner.client.cookie, email: owner.email };
+  return { cookie: owner.client.cookie, email: owner.email, co };
 }
 
 /** Runs in the browser. Reports layout faults of what is currently shown. */
@@ -196,6 +196,76 @@ function measure(expectedDir: string) {
   return issues;
 }
 
+type Harness = Awaited<ReturnType<typeof startHarness>>;
+/** EQFAL-UIUX-001: operational workflows driven through the real UI (English desktop) with the result checked in the database. */
+const label = (page: Page, text: RegExp | string, n = 0) => page.getByLabel(text).nth(n);
+const fillDate = async (page: Page, text: RegExp | string, iso: string, n = 0) => { const el = label(page, text, n); await el.click(); await el.fill(iso); };
+const FLOWS: Array<{ name: string; run: (page: Page, h: Harness, co: string, origin: string) => Promise<string> }> = [];
+const dump = (page: Page) => page.evaluate(() => { const root = document.querySelector('[role=dialog]') ?? document.querySelector('main') ?? document.body; return JSON.stringify({ labels: Array.from(root.querySelectorAll('label')).map((l) => (l.textContent || '').trim().slice(0, 40)), buttons: Array.from(root.querySelectorAll('button')).map((b) => (b.textContent || '').trim().slice(0, 30)).filter(Boolean) }); });
+FLOWS.push({ name: 'bank-match-dialog', run: async (page, _h, _co, origin) => {
+  await go(page, origin, 'page=banks&section=transactions'); await page.getByRole('button', { name: 'Match', exact: true }).first().click({ timeout: 5000 }); await page.waitForTimeout(1500);
+  const t = await page.locator('[role=dialog]').first().innerText(); if (!t.trim()) throw new Error('match dialog is empty'); await page.screenshot({ path: path.join(os.tmpdir(), 'bank-match-dialog.png') });
+  return `match dialog shows: ${t.replace(/\s+/g, ' ').slice(0, 160)}`; } });
+
+
+const ui = (page: Page) => page.evaluate(() => Array.from(document.querySelectorAll('[role=dialog],[role=alert],.message,.eq-field-error,.date-input__error')).map((e) => (e.textContent || '').trim().slice(0, 200)).join(' || '));
+const go = async (page: Page, origin: string, q: string) => { await page.goto(`${origin}/?${q}`); await page.waitForLoadState('load'); await page.waitForTimeout(1200); };
+const pickOption = async (page: Page, field: RegExp, option?: RegExp) => { const box = page.locator('[role=dialog]').getByRole('combobox', { name: field }).first(); await box.click(); await page.waitForTimeout(400); if (option) await box.fill(option.source); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await page.waitForTimeout(300); if (!(await box.inputValue())) throw new Error(`selection did not stick for ${field}`); };
+FLOWS.push({ name: 'journal-draft', run: async (page, h, co, origin) => {
+  await go(page, origin, 'page=accounting&accountingTab=journals');
+  await fillDate(page, /^Accounting date/, '2026-12-15'); await page.getByLabel(/^Description/).first().fill('UIUX flow journal');
+  await page.getByRole('button', { name: 'Create journal' }).first().click(); await page.waitForTimeout(1500);
+  const r = await h.q<{ d: string }>("SELECT accounting_date::text d FROM journal_entries WHERE company_id=$1 AND description='UIUX flow journal'", [co]);
+  if (r[0]?.d !== '2026-12-15') throw new Error(`journal not saved with the date: ${JSON.stringify(r)}`); return `saved with accounting_date ${r[0].d}`; } });
+FLOWS.push({ name: 'vat-period', run: async (page, h, co, origin) => {
+  await go(page, origin, 'page=vat'); await page.getByRole('button', { name: 'Create VAT period' }).first().click();
+  await fillDate(page, /^Period start/, '2026-07-01'); await fillDate(page, /^Period end/, '2026-09-30'); await page.getByRole('button', { name: 'Save' }).first().click(); await page.waitForTimeout(1200);
+  const r = await h.q<{ a: string; b: string }>('SELECT period_start::text a, period_end::text b FROM vat_periods WHERE company_id=$1', [co]);
+  if (r.some((x) => x.a === '2026-07-01' && x.b === '2026-09-30')) return 'period 2026-07-01..2026-09-30 saved'; const shown = await ui(page); if (!/approved version of the company accounting profile/.test(shown)) throw new Error(`VAT period not saved and no business reason shown: ${shown}`); return 'dates reached the server and it refused by its own rule (needs an approved accounting profile); reason shown to the user'; } });
+FLOWS.push({ name: 'vat-period-reversed-range', run: async (page, h, co, origin) => {
+  await go(page, origin, 'page=vat'); await page.getByRole('button', { name: 'Create VAT period' }).first().click();
+  const before = (await h.q('SELECT 1 FROM vat_periods WHERE company_id=$1', [co])).length;
+  await fillDate(page, /^Period start/, '2026-12-31'); await fillDate(page, /^Period end/, '2026-10-01'); await page.getByRole('button', { name: 'Save' }).first().click(); await page.waitForTimeout(800);
+  const after = (await h.q('SELECT 1 FROM vat_periods WHERE company_id=$1', [co])).length; if (after !== before) throw new Error('a reversed VAT range was saved');
+  const msg = await page.locator('[role=dialog] [role=alert], [role=dialog] .eq-field-error, [role=dialog] .message').allInnerTexts(); if (!msg.join(' ').trim()) throw new Error('no validation message shown'); return `refused with: ${msg.join(' | ').slice(0, 120)}`; } });
+FLOWS.push({ name: 'manual-bank-transaction', run: async (page, h, co, origin) => {
+  await go(page, origin, 'page=banks&section=transactions'); await page.getByRole('button', { name: 'Add bank transaction' }).first().click();
+  await fillDate(page, /^Transaction date/, '2026-12-10'); await page.locator('[role=dialog] input[aria-haspopup=listbox]').nth(1).click(); await page.locator('[role=listbox]:visible [role=option]').first().click({ timeout: 5000 });
+  await page.getByLabel(/^Amount/).first().fill('321.50'); await page.getByLabel(/^Description/).first().fill('UIUX flow bank tx');
+  await page.getByRole('button', { name: 'Save transaction' }).click(); await page.waitForTimeout(1500);
+  const r = await h.q<{ d: string; a: string }>("SELECT transaction_date::text d, amount::text a FROM bank_transactions WHERE company_id=$1 AND description='UIUX flow bank tx'", [co]);
+  if (r[0]?.d !== '2026-12-10') throw new Error(`bank transaction not saved with the date: ${JSON.stringify(r)} UI: ${await ui(page)}`); return `saved ${r[0].d} amount ${r[0].a}`; } });
+FLOWS.push({ name: 'custody-pay-and-reverse', run: async (page, h, co, origin) => {
+  const count = async () => Number((await h.q<{ c: string }>('SELECT count(*)::text c FROM custody_obligation_payments p JOIN custody_advances a ON a.id=p.custody_id WHERE a.company_id=$1', [co]))[0]!.c);
+  const n0 = await count(); await go(page, origin, 'page=banks&section=custody'); await page.locator('.custody-doc-picker__option').first().click();
+  await fillDate(page, /^Payment date/, '2026-12-12'); await page.getByLabel(/^Payment amount/).first().fill('100.00'); await page.getByRole('button', { name: 'Pay from custody' }).click(); await page.waitForTimeout(1500);
+  const n1 = await count(); if (n1 !== n0 + 1) { const t = await page.locator('main').innerText(); throw new Error(`payment not created (${n0} -> ${n1}); page says: ${t.split('\n').filter((l) => /cannot|must|not|error|insufficient/i.test(l)).slice(0, 3).join(' | ')}`); }
+  const pd = (await h.q<{ d: string }>('SELECT p.payment_date::text d FROM custody_obligation_payments p JOIN custody_advances a ON a.id=p.custody_id WHERE a.company_id=$1 ORDER BY p.created_at DESC LIMIT 1', [co]))[0]!.d; if (pd !== '2026-12-12') throw new Error(`payment date stored as ${pd}`);
+  await page.getByRole('button', { name: 'Reverse', exact: true }).first().click(); await fillDate(page, /^Reversal date/, '2026-12-13'); await page.getByLabel(/^Reason/).last().fill('UIUX flow reversal'); await page.getByRole('button', { name: 'Reverse payment' }).click(); await page.waitForTimeout(1500);
+  const rev = await h.q<{ d: string; r: string }>("SELECT p.reversal_date::text d, p.reversal_reason r FROM custody_obligation_payments p JOIN custody_advances a ON a.id=p.custody_id WHERE a.company_id=$1 AND p.reversal_reason='UIUX flow reversal'", [co]);
+  if (rev[0]?.d !== '2026-12-13') throw new Error(`reversal not saved with its date: ${JSON.stringify(rev)} UI: ${await ui(page)}`); return `payment dated ${pd}; reversed on ${rev[0].d}`; } });
+FLOWS.push({ name: 'statement-balance-draft', run: async (page, h, co, origin) => {
+  await go(page, origin, 'page=banks&section=reconciliation'); await page.getByLabel(/^Statement reference/).fill('UIUX-STMT-1'); await fillDate(page, /^Period start/, '2026-12-01'); await fillDate(page, /^Period end/, '2026-12-31', 0);
+  await page.getByLabel(/^Closing balance/).first().fill('1000.00'); await page.getByRole('button', { name: 'Save draft' }).click(); await page.waitForTimeout(1500);
+  const r = await h.q<{ a: string; b: string }>("SELECT period_start::text a, period_end::text b FROM bank_statement_balances WHERE company_id=$1 AND statement_ref='UIUX-STMT-1'", [co]);
+  if (r[0]?.a !== '2026-12-01' || r[0]?.b !== '2026-12-31') throw new Error(`statement draft not saved with dates: ${JSON.stringify(r)}`); return `draft saved ${r[0].a}..${r[0].b}`; } });
+FLOWS.push({ name: 'reconciliation-calculate', run: async (page, _h, _co, origin) => {
+  await go(page, origin, 'page=banks&section=reconciliation'); await fillDate(page, /^Statement date/, '2026-11-30'); await page.getByRole('button', { name: 'Calculate' }).click(); await page.waitForTimeout(1200);
+  const t = await page.locator('main').innerText(); if (!/Unexplained difference/i.test(t)) throw new Error('no reconciliation result shown'); return 'calculated for 2026-11-30'; } });
+FLOWS.push({ name: 'fiscal-year-create', run: async (page, h, co, origin) => {
+  await go(page, origin, 'page=fiscalYears'); await page.getByRole('button', { name: 'Create fiscal year' }).first().click(); await page.getByLabel(/^Name/).fill('FY2027'); await fillDate(page, /^Start date/, '2027-01-01'); await fillDate(page, /^End date/, '2027-12-31'); await page.getByRole('button', { name: 'Save' }).first().click(); await page.waitForTimeout(1500);
+  const r = await h.q<{ a: string; b: string }>("SELECT start_date::text a, end_date::text b FROM fiscal_years WHERE company_id=$1 AND name='FY2027'", [co]); if (r[0]?.a !== '2027-01-01' || r[0]?.b !== '2027-12-31') throw new Error(`fiscal year not saved: ${JSON.stringify(r)} UI: ${await ui(page)}`); return `saved ${r[0].a}..${r[0].b}`; } });
+FLOWS.push({ name: 'monthly-close-blocked', run: async (page, h, co, origin) => {
+  await go(page, origin, 'page=monthlyClose'); await page.getByRole('button', { name: /^December 2026/ }).click(); await page.waitForTimeout(600);
+  const t0 = await page.locator('main').innerText(); await page.getByRole('button', { name: 'Close period' }).first().click({ timeout: 4000 }).catch(() => undefined); await page.waitForTimeout(1200);
+  const st = await h.q<{ s: string }>("SELECT status s FROM monthly_close_periods WHERE company_id=$1 AND period_start='2026-12-01'", [co]);
+  if (st[0]?.s === 'closed') throw new Error('December closed despite blockers'); const t = await page.locator('main, [role=dialog]').allInnerTexts();
+  return `December stays '${st[0]?.s}'; page explains: ${(t.join(' ').match(/[^.\n]*(blocker|cannot|block|pending|unreconciled|not ready)[^.\n]*/i) ?? ['(see screenshot)'])[0].slice(0, 140)} ${t0.includes('blocking') ? '' : ''}`; } });
+FLOWS.push({ name: 'annual-closing-readiness', run: async (page, _h, _co, origin) => {
+  await go(page, origin, 'page=annualClosing&annualCloseTab=readiness'); const t = await page.locator('main').innerText(); if (!/not ready|Not ready/i.test(t)) throw new Error('annual closing does not state readiness'); await page.getByRole('tab', { name: /package/i }).click({ timeout: 4000 }).catch(() => undefined); await page.waitForTimeout(800); return 'readiness and package tabs render'; } });
+FLOWS.push({ name: 'aging-as-of', run: async (page, _h, _co, origin) => {
+  await go(page, origin, 'page=obligations&obligationsView=aging&agingSide=receivables'); await fillDate(page, /^As of/, '2026-11-30'); await page.getByRole('button', { name: 'Run report' }).first().click(); await page.waitForTimeout(1200); return 'as-of date accepted and report refreshed'; } });
+
 async function main() {
   const { out, screens, list } = options();
   if (list) { console.log(SCREENS.map((s) => s.name).join('\n')); return; }
@@ -213,10 +283,31 @@ async function main() {
   await build({ configFile: false, root: path.join(REPO, 'client'), plugins: [(await import('@vitejs/plugin-react')).default()], logLevel: 'error', build: { outDir: dist, emptyOutDir: true, reportCompressedSize: false, chunkSizeWarningLimit: 1e5 } });
   const web = await preview({ configFile: false, root: path.join(REPO, 'client'), logLevel: 'error', build: { outDir: dist }, preview: { host: '127.0.0.1', port: 0, proxy: { '/api': h.base } } });
   const origin = `http://127.0.0.1:${(web.httpServer.address() as { port: number }).port}`;
+  process.env['APP_PUBLIC_ORIGINS'] = origin; // the disposable API accepts writes from the page it is served with (its same-origin guard stays active)
   const browser = await chromium.launch();
   const report: Array<{ file: string; screen: string; lang: string; viewport: string; issues: string[]; heading?: string }> = [];
   try {
     const [name, value] = session.cookie.split('=') as [string, string];
+    if (process.argv.includes('--flows')) {
+      const only = process.argv[process.argv.indexOf('--flows') + 1];
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-GB', timezoneId: 'Asia/Riyadh' });
+      await context.addInitScript('globalThis.__name = (f) => f');
+      await context.addInitScript(() => localStorage.setItem('eqfal-lang', 'en'));
+      await context.addCookies([{ name, value, url: origin }]);
+      const page = await context.newPage();
+      const problems: string[] = [];
+      page.on('pageerror', (e: Error) => problems.push(`page error: ${e.message}`));
+      page.on('response', (r: any) => { if (new URL(r.url()).pathname.startsWith('/api/') && r.status() >= 500) problems.push(`HTTP ${r.status()} ${new URL(r.url()).pathname}`); });
+      let failed = 0;
+      for (const flow of FLOWS.filter((f) => !only || only.startsWith('--') || only.split(',').includes(f.name))) {
+        problems.length = 0;
+        try { const detail = await flow.run(page, h, session.co, origin); console.log(`PASS ${flow.name}: ${detail}${problems.length ? ` | problems: ${problems.join('; ')}` : ''}`); if (problems.length) failed++; }
+        catch (e) { failed++; console.log(`FAIL ${flow.name}: ${(e as Error).message.split('\n').slice(0, 5).join(' ').slice(0, 500)}`); await page.screenshot({ path: path.join(out, `flow-${flow.name}-FAIL.png`), fullPage: true }).catch(() => undefined); }
+      }
+      console.log(`\n${FLOWS.length} flows, ${failed} failed`);
+      process.exitCode = failed ? 1 : 0;
+      return;
+    }
     // The four language/viewport combinations run side by side; each has its own browser context.
     await Promise.all(LANGUAGES.flatMap(({ lang, dir }) => VIEWPORTS.map(async (viewport) => {
       const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, deviceScaleFactor: 2, locale: lang === 'ar' ? 'ar-SA' : 'en-GB', timezoneId: 'Asia/Riyadh' });

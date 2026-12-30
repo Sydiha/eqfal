@@ -6,6 +6,7 @@ import { formatMoney } from '../money-format';
 import { formatDisplayDateLtr } from '../date-format';
 import { operationalToday } from '../operational-date';
 import { DateInput } from './DateInput';
+import { DateTextInput } from './DateInput';
 
 /**
  * EQFAL-CUSTODY-UI-001: pay eligible expense obligations from a custody, and reverse or cancel those payments.
@@ -212,7 +213,7 @@ export function CustodyPayments({ custodyId, currency, language, open, remaining
               refreshKey={pickerKey + payments.length} selected={doc} onSelect={select} onUnauthorized={onUnauthorized} />
             {formError && <Alert color="red" role="alert">{formError}</Alert>}
             <TextInput label={t.payAmount} description={`${t.amountHint} · ${t.available}: ${money(remaining)}`} value={amount} onChange={e => { setAmount(e.currentTarget.value); setFormError(''); }} inputMode="decimal" dir="ltr" styles={{ input: { textAlign: 'start' } }} disabled={!doc} error={amount && !amountValid ? t.codes.CUSTODY_PAYMENT_AMOUNT_INVALID : undefined} />
-            <TextInput label={t.date} type="date" value={date} max={today} onChange={e => { setDate(e.currentTarget.value); setFormError(''); }} dir="ltr" styles={{ input: { textAlign: 'start' } }} required />
+            <DateTextInput label={t.date} value={date} max={today} onChange={iso => { setDate(iso); setFormError(''); }} required />
             <TextInput label={t.note} value={note} onChange={e => setNote(e.currentTarget.value)} maxLength={500} />
             <Button type="submit" loading={busy} disabled={!doc || !amountValid || !date}>{t.submit}</Button>
           </div>
