@@ -4,6 +4,7 @@ import { Pool } from 'pg';
 import { DocumentFileCleanup } from '../src/modules/documents/document-file-cleanup';
 import { DocumentDeleteBlockedError, DocumentNotFoundError, DocumentService } from '../src/modules/documents/document.service';
 import type { StorageAdapter } from '../src/storage/storage.adapter';
+import { purgeAuditLog } from './helpers/audit-purge';
 
 // Delete & Void Phase 2 against a real, disposable PostgreSQL (DATABASE_URL). Skipped without it.
 const databaseUrl = process.env['DATABASE_URL'];
@@ -23,7 +24,7 @@ describeDatabase('document delete (PostgreSQL)', () => {
   });
   afterAll(async () => {
     await pool.query('DELETE FROM storage_deletion_queue WHERE company_id = ANY($1::uuid[])', [[companyA, companyB]]);
-    await pool.query('DELETE FROM audit_log WHERE entity_id = ANY($1::uuid[])', [created]);
+    await purgeAuditLog(pool, 'DELETE FROM audit_log WHERE entity_id = ANY($1::uuid[])', [created]);
     await pool.query('DELETE FROM invoice_source_links WHERE company_id = ANY($1::uuid[])', [[companyA, companyB]]);
     await pool.query('DELETE FROM invoices WHERE company_id = ANY($1::uuid[])', [[companyA, companyB]]);
     await pool.query('DELETE FROM document_vat_reviews WHERE company_id = ANY($1::uuid[])', [[companyA, companyB]]);

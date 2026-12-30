@@ -7,6 +7,7 @@ import {
   FiscalYearCloseBlockedError,
   getFiscalYearCloseReadiness,
 } from '../src/modules/fiscal-years/fiscal-year-close-readiness';
+import { purgeAuditLog } from './helpers/audit-purge';
 
 const databaseUrl = process.env['DATABASE_URL'];
 const describeDatabase = databaseUrl ? describe : describe.skip;
@@ -28,7 +29,7 @@ describeDatabase('Fiscal-year close readiness gate with PostgreSQL', () => {
     // Journal rows are protected from deletion by DB triggers, so company
     // cleanup is best-effort; the test database is disposable.
     try {
-      await pool.query('DELETE FROM audit_log WHERE company_id = ANY($1)', [companies]);
+      await purgeAuditLog(pool, 'DELETE FROM audit_log WHERE company_id = ANY($1)', [companies]);
       await pool.query('DELETE FROM companies WHERE id = ANY($1)', [companies]);
       await pool.query('DELETE FROM users WHERE id=$1', [userId]);
     } catch { /* best-effort cleanup */ }

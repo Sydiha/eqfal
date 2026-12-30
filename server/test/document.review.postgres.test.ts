@@ -4,6 +4,7 @@ import { Pool } from 'pg';
 import { DocumentRepository } from '../src/modules/documents/document.repository';
 import { DocumentReviewConflictError, DocumentService } from '../src/modules/documents/document.service';
 import type { StorageAdapter } from '../src/storage/storage.adapter';
+import { purgeAuditLog } from './helpers/audit-purge';
 
 const databaseUrl = process.env['DATABASE_URL'];
 const describeDatabase = databaseUrl ? describe : describe.skip;
@@ -42,7 +43,7 @@ describeDatabase('Document approval with PostgreSQL DATE values', () => {
 
   afterAll(async () => {
     if (documentIds.length) {
-      await pool.query("DELETE FROM audit_log WHERE entity_type = 'document' AND entity_id = ANY($1::uuid[])", [documentIds]);
+      await purgeAuditLog(pool, "DELETE FROM audit_log WHERE entity_type = 'document' AND entity_id = ANY($1::uuid[])", [documentIds]);
       await pool.query('DELETE FROM documents WHERE id = ANY($1::uuid[])', [documentIds]);
     }
     await pool.query('DELETE FROM counterparties WHERE company_id = $1', [companyId]);
