@@ -10,6 +10,7 @@ import { parseApiError } from '../api/apiError';
 import { apiFieldErrors, dateRangeErrors, focusFirstInvalid, type FieldErrors } from '../forms/apiFieldErrors';
 import { FieldError, fieldA11y } from './FieldError';
 import './AccessAdministration.css';
+import { DateInput } from './DateInput';
 
 export interface AuditEntry {
   id: string; created_at: string; actor_user_id: string; actor_email: string | null; action: string;
@@ -111,8 +112,8 @@ export function AuditLog({ canView, onUnauthorized }: { canView: boolean; onUnau
       <label>{t('auditLog.action')}<select value={draft.action} onChange={(e) => set('action')(e.target.value)}><option value="">{t('auditLog.allActions')}</option>{facets.actions.map((v) => <option key={v} value={v} title={v}>{auditActionLabel(v, lang)}</option>)}</select></label>
       <label>{t('auditLog.entityType')}<select value={draft.entity_type} onChange={(e) => set('entity_type')(e.target.value)}><option value="">{t('auditLog.allTypes')}</option>{facets.entity_types.map((v) => <option key={v} value={v}>{auditEntityLabel(v, lang)}</option>)}</select></label>
       <label>{t('auditLog.user')}<select value={draft.actor_user_id} onChange={(e) => set('actor_user_id')(e.target.value)}><option value="">{t('auditLog.allUsers')}</option>{facets.actors.map((a) => <option key={a.id} value={a.id}>{a.email ?? a.id}</option>)}</select></label>
-      <label>{t('auditLog.from')}<input type="date" value={draft.from} {...fieldA11y('audit-from', 'from' in fieldErrors)} onChange={(e) => set('from')(e.target.value)} />{fieldErrors['from'] && <FieldError id="audit-from-error">{fieldErrors['from']}</FieldError>}</label>
-      <label>{t('auditLog.to')}<input type="date" value={draft.to} {...fieldA11y('audit-to', 'to' in fieldErrors)} onChange={(e) => set('to')(e.target.value)} />{fieldErrors['to'] && <FieldError id="audit-to-error">{fieldErrors['to']}</FieldError>}</label>
+      <label>{t('auditLog.from')}<DateInput value={draft.from} {...fieldA11y('audit-from', 'from' in fieldErrors)} onChange={(iso)=>set('from')(iso)} />{fieldErrors['from'] && <FieldError id="audit-from-error">{fieldErrors['from']}</FieldError>}</label>
+      <label>{t('auditLog.to')}<DateInput value={draft.to} {...fieldA11y('audit-to', 'to' in fieldErrors)} onChange={(iso)=>set('to')(iso)} />{fieldErrors['to'] && <FieldError id="audit-to-error">{fieldErrors['to']}</FieldError>}</label>
       <div className="modal-actions"><button type="submit" className="acc-primary">{t('auditLog.apply')}</button>{filtered && <button type="button" className="acc-ghost" onClick={clear}>{t('auditLog.clear')}</button>}</div>
     </form>
     {errorKey && <WorkspaceState tone="error" action={<button onClick={() => void load()}>{t('auditLog.retry')}</button>}>{t(`auditLog.${errorKey}`)}</WorkspaceState>}

@@ -4,6 +4,7 @@ import { Dialog } from './Dialog';
 import { StatusBadge, WorkspaceState } from './SharedUI';
 import './PartnerTransactions.css';
 import { operationalToday } from '../operational-date';
+import { DateInput } from './DateInput';
 
 // In-year partner financial transactions: transactions list, per-partner ledger, and the accountant's account mappings.
 // Presentation only: every accounting rule (mapping validation, balanced journal, closed periods, idempotency) is enforced by the server.
@@ -252,7 +253,7 @@ function TxForm({ tx, partners, bankAccounts, initialPartner, busy, onClose, onS
         <span className="pt-note">{t(`partnerTx.typeHelp.${type}`)}</span>
       </label>
       <div className="pt-date-fields">
-        <label>{t('partnerTx.date')}<input type="date" value={date} required onChange={(e) => setDate(e.target.value)} /></label>
+        <label>{t('partnerTx.date')}<DateInput value={date} required onChange={(iso)=>setDate(iso)} /></label>
         <label>{t('partnerTx.amount')}<input inputMode="decimal" dir="ltr" value={amount} required placeholder="0.00" onChange={(e) => setAmount(e.target.value.trim())} /></label>
       </div>
       {NO_CASH.includes(type)
@@ -298,7 +299,7 @@ function ReverseDialog({ tx, busy, message, onClose, onConfirm }: { tx: Tx; busy
     <form className="pt-form" onSubmit={(e) => { e.preventDefault(); if (!busy && reason.trim()) onConfirm(date, reason.trim()).catch((err) => setProblem(message(err))); }}>
       {problem && <p className="pt-alert" role="alert">{problem}</p>}
       <p className="pt-close-text">{t('partnerTx.reverseText', { type: t(`partnerTx.types.${tx.transaction_type}`), amount: tx.amount, date: tx.transaction_date })}</p>
-      <label>{t('partnerTx.reversalDate')}<input type="date" min={tx.transaction_date} value={date} required onChange={(e) => setDate(e.target.value)} /></label>
+      <label>{t('partnerTx.reversalDate')}<DateInput min={tx.transaction_date} value={date} required onChange={(iso)=>setDate(iso)} /></label>
       <label>{t('partners.reason')}<textarea required maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
       <div className="modal-actions">
         <button type="button" className="pt-ghost" disabled={busy} onClick={onClose}>{t('common.cancel')}</button>
@@ -339,8 +340,8 @@ function LedgerTab({ partners, initial, onUnauthorized, message, typeLabel, mone
           {partners.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
       </label>
-      <label>{t('partnerTx.from')}<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-      <label>{t('partnerTx.to')}<input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></label>
+      <label>{t('partnerTx.from')}<DateInput value={from} onChange={(iso)=>setFrom(iso)} /></label>
+      <label>{t('partnerTx.to')}<DateInput value={to} min={from} onChange={(iso)=>setTo(iso)} /></label>
     </div>
     {!valid && <WorkspaceState>{t('partnerTx.ledgerChoose')}</WorkspaceState>}
     {state === 'error' && <WorkspaceState tone="error">{problem}</WorkspaceState>}

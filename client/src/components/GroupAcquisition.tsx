@@ -5,6 +5,7 @@ import { StatusBadge, WorkspaceState } from './SharedUI';
 import { Field, FieldErrors, focusFirstInvalid, hasErrors } from './GroupFields';
 import { Detail, GroupAccount, GroupApiError, groupApi, jsonInit } from './groupApi';
 import { ReasonDialog, useGroupError } from './GroupAccounting';
+import { DateInput } from './DateInput';
 
 type Tax = { id: string; group_company_id: string; effective_from: string; effective_to: string | null; deferred_tax_applicable: boolean; tax_rate: string; evidence_reference: string; status: string; version: number };
 type Line = { kind: 'equity' | 'fair_value'; group_account_id: string; book_amount: string; fair_value_amount: string | null; life_months: number | null; expense_group_account_id: string | null };
@@ -99,7 +100,7 @@ function TaxDialog({ companies, onClose, onSave }: { companies: Detail['companie
   return <Dialog title={t('groupAcquisition.tax.new')} onClose={onClose} className="ga-dialog"><form className="pt-form" noValidate onSubmit={(e) => run(e, compact({ co: req(t, co), from: req(t, from), rate: bad(t, rate, PCT), ev: req(t, ev) }), () => ({ group_company_id: co, effective_from: from, deferred_tax_applicable: applicable, tax_rate: rate.trim(), evidence_reference: ev.trim(), accountant_reference: ref.trim() || undefined }))}>
     {m && <WorkspaceState tone="error">{m}</WorkspaceState>}
     <Field label={t('groupAcquisition.tax.company')} error={fe['co']}>{(c) => <select {...c} value={co} onChange={(e) => setCo(e.target.value)}><option value="">{t('groupAcquisition.choose')}</option>{companies.map((x) => <option key={x.id} value={x.id}>{(ar && x.name_ar ? x.name_ar : x.name) ?? ''}</option>)}</select>}</Field>
-    <Field label={t('groupAcquisition.from')} error={fe['from']}>{(c) => <input {...c} type="date" value={from} onChange={(e) => setFrom(e.target.value)} />}</Field>
+    <Field label={t('groupAcquisition.from')} error={fe['from']}>{(c) => <DateInput {...c} value={from} onChange={(iso)=>setFrom(iso)} />}</Field>
     <Field label={t('groupAcquisition.tax.applicable')}>{(c) => <select {...c} value={applicable ? 'y' : 'n'} onChange={(e) => setApplicable(e.target.value === 'y')}><option value="y">{t('groupAcquisition.tax.yes')}</option><option value="n">{t('groupAcquisition.tax.no')}</option></select>}</Field>
     <Field label={t('groupAcquisition.tax.rate')} error={fe['rate']}>{(c) => <input {...c} dir="ltr" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />}</Field>
     <Field label={t('groupAcquisition.evidence')} error={fe['ev']}>{(c) => <input {...c} maxLength={500} value={ev} onChange={(e) => setEv(e.target.value)} />}</Field>
@@ -160,8 +161,8 @@ function InputDialog({ measurements, co, onClose, onSave }: { measurements: Meas
     () => ({ measurement_id: mid, period_start: s, period_end: e2, dividends_declared_total: div.trim(), goodwill_impairment: imp.trim(), contingent_change: chg.trim(), evidence_reference: ev.trim() }))}>
     {m && <WorkspaceState tone="error">{m}</WorkspaceState>}
     <Field label={t('groupAcquisition.meas.acquisition')} error={fe['mid']}>{(c) => <select {...c} value={mid} onChange={(e) => setMid(e.target.value)}><option value="">{t('groupAcquisition.choose')}</option>{measurements.map((x) => <option key={x.id} value={x.id}>{co(x.investee_group_company_id)} {x.acquisition_date}</option>)}</select>}</Field>
-    <Field label={t('groupAcquisition.inputs.periodStart')} error={fe['s']}>{(c) => <input {...c} type="date" value={s} onChange={(e) => setS(e.target.value)} />}</Field>
-    <Field label={t('groupAcquisition.inputs.periodEnd')} error={fe['e']}>{(c) => <input {...c} type="date" min={s || undefined} value={e2} onChange={(e) => setE(e.target.value)} />}</Field>
+    <Field label={t('groupAcquisition.inputs.periodStart')} error={fe['s']}>{(c) => <DateInput {...c} value={s} onChange={(iso)=>setS(iso)} />}</Field>
+    <Field label={t('groupAcquisition.inputs.periodEnd')} error={fe['e']}>{(c) => <DateInput {...c} min={s || undefined} value={e2} onChange={(iso)=>setE(iso)} />}</Field>
     <Field label={t('groupAcquisition.inputs.dividends')} error={fe['div']}>{(c) => <input {...c} dir="ltr" inputMode="decimal" value={div} onChange={(e) => setDiv(e.target.value)} />}</Field>
     <Field label={t('groupAcquisition.inputs.impairment')} error={fe['imp']}>{(c) => <input {...c} dir="ltr" inputMode="decimal" value={imp} onChange={(e) => setImp(e.target.value)} />}</Field>
     <Field label={t('groupAcquisition.inputs.contingentChange')} error={fe['chg']}>{(c) => <input {...c} dir="ltr" inputMode="decimal" value={chg} onChange={(e) => setChg(e.target.value)} />}</Field>

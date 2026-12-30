@@ -41,6 +41,7 @@ import {
   writeQueryParameters,
 } from "../navigation/queryState";
 import { destinationsFor } from "../navigation/pageDestinations";
+import { DateInput } from './DateInput';
 
 type Account = AccountResponse;
 type Year = { id: string; name: string; start_date: string; end_date: string };
@@ -1297,18 +1298,16 @@ export function Accounting({
                   </label>
                   <label className="ac-tab__field">
                     <span>{t("accounting.discovery.from")}</span>
-                    <input
-                      type="date"
+                    <DateInput
                       value={sourceFilters.from}
-                      onChange={(e) => updateSourceFilter("from", e.target.value)}
+                      onChange={(iso)=>updateSourceFilter("from", iso)}
                     />
                   </label>
                   <label className="ac-tab__field">
                     <span>{t("accounting.discovery.to")}</span>
-                    <input
-                      type="date"
+                    <DateInput
                       value={sourceFilters.to}
-                      onChange={(e) => updateSourceFilter("to", e.target.value)}
+                      onChange={(iso)=>updateSourceFilter("to", iso)}
                     />
                   </label>
                   <label className="ac-tab__field">
@@ -1482,7 +1481,7 @@ export function Accounting({
                 </label>
                 <label className="ac-tab__field">
                   <span>{t("accounting.date")}</span>
-                  <input name="accounting_date" type="date" required />
+                  <DateInput name="accounting_date" required />
                 </label>
                 <label className="ac-tab__field ac-tab__field--grow">
                   <span>{t("accounting.descriptionLabel")}</span>
@@ -1559,22 +1558,19 @@ export function Accounting({
                   </label>
                   <label className="ac-tab__field">
                     <span>{t("accounting.discovery.from")}</span>
-                    <input
-                      type="date"
+                    <DateInput
                       value={journalFilters.from}
                       aria-invalid={journalRangeInvalid && !!journalFilters.from ? true : undefined}
-                      onChange={(e) =>
-                        updateJournalFilter("from", e.target.value)
+                      onChange={(iso)=>updateJournalFilter("from", iso)
                       }
                     />
                   </label>
                   <label className="ac-tab__field">
                     <span>{t("accounting.discovery.to")}</span>
-                    <input
-                      type="date"
+                    <DateInput
                       value={journalFilters.to}
                       aria-invalid={journalRangeInvalid && !!journalFilters.to ? true : undefined}
-                      onChange={(e) => updateJournalFilter("to", e.target.value)}
+                      onChange={(iso)=>updateJournalFilter("to", iso)}
                     />
                   </label>
                 </>
@@ -2018,9 +2014,9 @@ export function Accounting({
             {reportScopePanel(tab)}
             {!globalReports && <>
             <label className="ac-tab__field ac-tab__field--year"><span>{t("accounting.fiscalYear")}</span><select name="fiscal_year_id" required {...fieldA11y("report-fiscal_year_id", "fiscal_year_id" in reportFieldErrors)} {...(tab === "changesInEquity" || tab === "cashFlow" ? { value: changesInEquityYear?.id ?? "", onChange: (event) => setChangesInEquityYearId(event.target.value) } : {})}>{years.map((y) => <option key={y.id} value={y.id}>{y.name}</option>)}</select></label>
-            {tab === "financialPosition" ? <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.statements.asOf")}</span><input name="as_of_date" type="date" {...fieldA11y("report-as_of_date", "as_of_date" in reportFieldErrors)} defaultValue={years[0]?.end_date} required /></label> : <>
-              <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.discovery.from")}</span><input key={`${tab}-${changesInEquityYear?.id}-start`} name="start_date" type="date" {...fieldA11y("report-start_date", "start_date" in reportFieldErrors)} defaultValue={tab === "changesInEquity" ? changesInEquityYear?.start_date : years[0]?.start_date} required /></label>
-              <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.discovery.to")}</span><input key={`${tab}-${changesInEquityYear?.id}-end`} name="end_date" type="date" {...fieldA11y("report-end_date", "end_date" in reportFieldErrors)} defaultValue={tab === "changesInEquity" ? changesInEquityYear?.end_date : years[0]?.end_date} required /></label>
+            {tab === "financialPosition" ? <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.statements.asOf")}</span><DateInput name="as_of_date" {...fieldA11y("report-as_of_date", "as_of_date" in reportFieldErrors)} defaultValue={years[0]?.end_date} required /></label> : <>
+              <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.discovery.from")}</span><DateInput key={`${tab}-${changesInEquityYear?.id}-start`} name="start_date" {...fieldA11y("report-start_date", "start_date" in reportFieldErrors)} defaultValue={tab === "changesInEquity" ? changesInEquityYear?.start_date : years[0]?.start_date} required /></label>
+              <label className="ac-tab__field ac-tab__field--date"><span>{t("accounting.discovery.to")}</span><DateInput key={`${tab}-${changesInEquityYear?.id}-end`} name="end_date" {...fieldA11y("report-end_date", "end_date" in reportFieldErrors)} defaultValue={tab === "changesInEquity" ? changesInEquityYear?.end_date : years[0]?.end_date} required /></label>
             </>}
               {Object.values(reportFieldErrors).some(Boolean) && <div className="ac-tab__field-errors">{Object.entries(reportFieldErrors).filter(([, m]) => m).map(([n, m]) => <FieldError key={n} id={`report-${n}-error`}>{m}</FieldError>)}</div>}
             </>}

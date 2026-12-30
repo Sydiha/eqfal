@@ -126,7 +126,7 @@ export function DateInput({ value, defaultValue, onChange, min, max, required, .
   return (
     <>
       <span className="date-input__row">
-        <input {...rest} {...inputProps} min={min} max={max} required={required} className={['date-input', rest.className].filter(Boolean).join(' ')} aria-describedby={error ? errorId : rest['aria-describedby']} />
+        <input {...rest} {...inputProps} min={min} max={max} required={required} className={['date-input', rest.className].filter(Boolean).join(' ')} aria-invalid={error ? true : rest['aria-invalid']} aria-describedby={[error ? errorId : '', rest['aria-describedby'] ?? ''].filter(Boolean).join(' ') || undefined} />
         {!rest.disabled && <CalendarPicker {...picker} />}
       </span>
       {error && <small className="date-input__error" aria-hidden="true">{error}</small>}

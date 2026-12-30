@@ -10,6 +10,7 @@ import type { ExportCell } from '../export/xlsx-builder';
 import { ExportButtons } from './ExportButtons';
 import { StatusBadge, WorkspaceState } from './SharedUI';
 import './ExternalAudit.css';
+import { DateInput } from './DateInput';
 
 type Year = { id: string; name: string; start_date: string; end_date: string; status: string; expires_at: string | null };
 type Section = { key: string; source: string; status: 'available' | 'unavailable'; completeness: 'complete' | 'incomplete' | 'unknown'; detail_level: 'full' | 'summary'; data: any; reason_code?: string };
@@ -256,7 +257,7 @@ function GrantAdministration({ onUnauthorized }: { onUnauthorized: () => void })
       <form className="ea-form" onSubmit={(e) => void submit(e)}>
         <label>{t('externalAudit.member')}<select required value={form.membership_id} onChange={(e) => setForm({ ...form, membership_id: e.target.value })}><option value="">{t('externalAudit.chooseMember')}</option>{options?.members.map((m) => <option key={m.membership_id} value={m.membership_id}>{m.display_name ? `${m.display_name} — ${m.email}` : m.email}</option>)}</select></label>
         <label>{t('externalAudit.year')}<select required value={form.fiscal_year_id} onChange={(e) => setForm({ ...form, fiscal_year_id: e.target.value })}><option value="">{t('externalAudit.chooseYear')}</option>{options?.fiscal_years.map((y) => <option key={y.id} value={y.id}>{y.name}</option>)}</select></label>
-        <label>{t('externalAudit.expiresOn')}<input type="date" value={form.expires} onChange={(e) => setForm({ ...form, expires: e.target.value })} /></label>
+        <label>{t('externalAudit.expiresOn')}<DateInput value={form.expires} onChange={(iso)=>setForm({ ...form, expires: iso })} /></label>
         <label>{t('externalAudit.note')}<input type="text" maxLength={500} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></label>
         <button type="submit" className="primary" disabled={busy}>{busy ? t('externalAudit.saving') : t('externalAudit.save')}</button>
       </form>}

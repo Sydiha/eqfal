@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { CutoverAccount } from './CutoverActivation';
 import { useTranslation } from 'react-i18next';
+import { FileField } from './FileField';
 
 type Call = (url: string, init?: RequestInit) => Promise<Record<string, unknown>>;
 type Mapping = { header_row: number; code: number; name?: number; debit?: number; credit?: number; balance?: number; currency?: number };
@@ -96,7 +97,7 @@ export function CutoverFileImport({ rangeId, accounts, call, tx, onApply }: {
   return <fieldset className="ca-acks ca-file" aria-label={t('cutoverFileImport.importTrialBalanceFromFile')}>
     <legend>{t('cutoverFileImport.importFromCsvXlsxFile')}</legend>
     <p className="sa-muted">{t('cutoverFileImport.theFileOnlyFillsThe')}</p>
-    <input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} aria-label={t('cutoverFileImport.trialBalanceFile')}
+    <FileField accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} aria-label={t('cutoverFileImport.trialBalanceFile')}
       onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); setResult(null); setError(null); setApplied(false); setDraftMap({}); if (f) void upload(f); }} />
     {busy && <p role="status">{t('cutoverFileImport.readingFile')}</p>}
     {error && <div className="sa-error" role="alert">{error}</div>}

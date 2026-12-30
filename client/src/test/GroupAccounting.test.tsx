@@ -77,7 +77,7 @@ describe.each([['en', 'The end date must be after the start date', 'Reporting ru
     mockApi();
     render(<CompanyProvider allowedCompanies={[{ id: 'c1', name: 'Parent Co' }]} initialCompanyId="c1"><GroupAccounting onUnauthorized={() => undefined} /></CompanyProvider>);
     fireEvent.click(await screen.findByRole('tab', { name: runsTab as string }));
-    const dates = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="date"]'));
+    const dates = Array.from(document.querySelectorAll<HTMLInputElement>('input.date-input'));
     fireEvent.change(dates[0]!, { target: { value: '2026-12-31' } });
     fireEvent.change(dates[1]!, { target: { value: '2026-01-01' } });
     const calls = () => (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));

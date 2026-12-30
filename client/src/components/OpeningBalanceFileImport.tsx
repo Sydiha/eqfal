@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ROLES, TB_MESSAGES } from './CutoverFileImport';
 import { useTranslation } from 'react-i18next';
+import { FileField } from './FileField';
 
 // T7.2: annual opening balances from a CSV / XLSX trial balance. The server parses with the cut-over parser (read-only preview);
 // the accountant chooses a category (and partner where required) for every row, confirms, and the rows are saved as DRAFT items only.
@@ -86,7 +87,7 @@ export function OpeningBalanceFileImport({ yearId, accounts, partners, categorie
   return <section className="ob-card ob-import" aria-labelledby="ob-import-title">
     <h3 id="ob-import-title">{t('openingBalanceFileImport.importFromExcelCsv')}</h3>
     <p className="ob-muted">{t('openingBalanceFileImport.uploadAnOpeningTrialBalance')}</p>
-    <input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} aria-label={t('openingBalanceFileImport.openingBalanceFile')}
+    <FileField accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} aria-label={t('openingBalanceFileImport.openingBalanceFile')}
       onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); setResult(null); setError(null); setDone(false); setDraftMap({}); if (f) void upload(f); }} />
     {busy && <p role="status">{t('openingBalanceFileImport.processing')}</p>}
     {error && <div className="ob-import__error" role="alert">{error}</div>}

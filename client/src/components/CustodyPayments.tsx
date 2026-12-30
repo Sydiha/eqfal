@@ -5,6 +5,7 @@ import { CustodyDocumentPicker, EligibleDocument } from './CustodyDocumentPicker
 import { formatMoney } from '../money-format';
 import { formatDisplayDateLtr } from '../date-format';
 import { operationalToday } from '../operational-date';
+import { DateInput } from './DateInput';
 
 /**
  * EQFAL-CUSTODY-UI-001: pay eligible expense obligations from a custody, and reverse or cancel those payments.
@@ -223,7 +224,7 @@ export function CustodyPayments({ custodyId, currency, language, open, remaining
           <form className="form-grid" onSubmit={confirm}>
             <p><strong><bdi dir="auto">{target.payment.original_filename}</bdi></strong><br /><span className="fin-amount">{money(target.payment.amount)}</span> <span dir="ltr">({formatDisplayDateLtr(target.payment.payment_date, language)})</span></p>
             <p>{target.kind === 'reverse' ? t.reverseHelp : t.cancelHelp}</p>
-            {target.kind === 'reverse' && <label>{t.reversalDate}<input type="date" required value={reversalDate} min={target.payment.payment_date} onChange={e => { setReversalDate(e.target.value); setDialogError(''); }} dir="ltr" /></label>}
+            {target.kind === 'reverse' && <label>{t.reversalDate}<DateInput required value={reversalDate} min={target.payment.payment_date} onChange={(iso)=>{ setReversalDate(iso); setDialogError(''); }} dir="ltr" /></label>}
             <label>{t.reason}<textarea required maxLength={500} value={reason} onChange={e => setReason(e.target.value)} /></label>
             {dialogError && <Alert color="red" role="alert">{dialogError}</Alert>}
             <div className="modal-actions">

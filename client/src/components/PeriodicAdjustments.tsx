@@ -12,6 +12,7 @@ import {useActiveCompanyName} from '../context/CompanyContext';
 import {accrualsExport,generatedStamp} from '../export/reportExport';
 import './PeriodicAdjustments.css';
 import { formatMoney, normalizeMoneyInput, sumMoney } from '../money-format';
+import { DateInput } from './DateInput';
 
 type AdjustmentType='accrued_expense'|'prepaid_expense'|'accrued_income'|'deferred_income';
 type Status='draft'|'in_review'|'approved'|'completed';
@@ -115,8 +116,8 @@ export function PeriodicAdjustments({canView,canCreate,canEdit,canSubmit,canRevi
   {showForm&&<section className="pa-card pa-form-card" aria-label={editing?l.update:l.newItem}><div className="pa-card__head"><h3>{editing?l.update:l.formTitle}</h3></div><p className="pa-muted">{l.accountHint}</p><form className="pa-form" onSubmit={submitForm}>
    <label>{l.type}<select value={form.type} onChange={e=>setForm({...form,type:e.target.value as AdjustmentType,balanceAccountId:'',pnlAccountId:''})}>{types.map(t=><option key={t} value={t}>{l[t]}</option>)}</select></label>
    <label>{l.amount}<input value={form.amount} onChange={e=>{setForm({...form,amount:e.target.value});setAmountError(false)}} inputMode="decimal" aria-invalid={amountError||undefined} aria-describedby={amountError?'pa-amount-error':undefined} required/></label>{amountError&&<span id="pa-amount-error" role="alert">{ar?'أدخل مبلغاً صحيحاً مع فواصل آلاف سليمة وبحد أقصى منزلتين عشريتين.':'Enter a valid amount with correctly grouped thousands separators and at most two decimal places.'}</span>}
-   <label>{l.start}<input type="date" value={form.start} onChange={e=>setForm({...form,start:e.target.value})} required/></label>
-   <label>{l.end}<input type="date" value={form.end} onChange={e=>setForm({...form,end:e.target.value})} required/></label>
+   <label>{l.start}<DateInput value={form.start} onChange={(iso)=>setForm({...form,start:iso})} required/></label>
+   <label>{l.end}<DateInput value={form.end} onChange={(iso)=>setForm({...form,end:iso})} required/></label>
    <label className="pa-form__wide">{l.descriptionLabel}<input value={form.description} onChange={e=>setForm({...form,description:e.target.value})} maxLength={500} required/></label>
    <label className="pa-form__wide">{l.reference}<input value={form.reference} onChange={e=>setForm({...form,reference:e.target.value})} maxLength={200}/></label>
    <label>{l.balanceAccount}<select value={form.balanceAccountId} onChange={e=>setForm({...form,balanceAccountId:e.target.value})} required><option value="">—</option>{balanceAccounts.map(a=><option key={a.id} value={a.id}>{a.code} — {localizedAccountName(a,i18n.language)}</option>)}</select></label>

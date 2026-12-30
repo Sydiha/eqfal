@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { CUTOVER_MESSAGES, CutoverAccount, CutoverActivation } from './CutoverActivation';
 import { CutoverSupplements } from './CutoverSupplements';
 import './SourceAuthority.css';
+import { DateInput } from './DateInput';
 
 interface Range { id: string; from_date: string; to_date: string; status: 'draft' | 'active' | 'voided'; reason: string; void_reason: string | null; created_at: string;
   cutover_journal_id?: string | null; activated_at?: string | null; activated_by?: string | null; tb_reference?: string | null; tb_prepared_by?: string | null; acknowledgements?: Record<string, boolean> | null }
@@ -127,7 +128,7 @@ export function SourceAuthority({ canManage, canActivate = false, canManageSuppl
               {years.map((y) => <option key={y.id} value={y.id}>{y.name} ({y.start_date} → {y.end_date})</option>)}
             </select></label>
           <label>{t('sourceAuthority.lastDayWhoseBooksStay')}
-            <input type="date" value={cutover} min={year?.start_date} max={year?.end_date} onChange={(e) => setCutover(e.target.value)} required /></label>
+            <DateInput value={cutover} min={year?.start_date} max={year?.end_date} onChange={(iso)=>setCutover(iso)} required /></label>
         </div>
         <label>{t('sourceAuthority.reasonRequired')}
           <textarea value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} required /></label>

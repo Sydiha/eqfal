@@ -46,3 +46,12 @@
 /* Shared PageHeader (company accounting profile and others) follows the same title scale. */
 .eqfal-workspace .shared-page-heading h2{font-size:24px;font-weight:800;line-height:1.35}
 @media(max-width:48em){.eqfal-workspace .shared-page-heading h2{font-size:21px}}
+
+/* Language-aware file picker (FileField): the real input covers the whole control, so click, drop and keyboard behave natively. */
+.file-field{position:relative;display:inline-flex;align-items:center;gap:10px;max-width:100%;min-height:40px;padding:4px;border:1px solid var(--border,#d5dbe1);border-radius:10px;background:var(--surface,#fff)}
+.file-field__input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.file-field__input:disabled{cursor:not-allowed}
+.file-field__button{flex:none;padding:6px 14px;border-radius:8px;background:var(--surface-subtle,#eef2f5);font-weight:700;font-size:.86rem;color:var(--text,#1f2933)}
+.file-field__name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted,#566474);font-size:.86rem}
+.file-field:focus-within{outline:2px solid var(--primary,#00785c);outline-offset:2px}
+.file-field.is-disabled{opacity:.55}

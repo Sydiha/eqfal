@@ -12,6 +12,7 @@ import {IndependentScopeNote} from './IndependentScopeNote';
 import {UUID_PATTERN} from './obligationSettlementLogic';
 import './SalesInvoices.css';
 import { formatMoney, normalizeMoneyInput, parseMoneyInput } from '../money-format';
+import { DateInput } from './DateInput';
 
 /**
  * One invoice workspace for both directions (sales and purchase). Amounts, numbering, VAT, obligations and journals are
@@ -289,8 +290,8 @@ export function InvoiceWorkspace({direction='sales',onNavigate,onUnauthorized,..
    <label>{t('invoiceWorkspace.filters.search')}<input type="search" value={searchText} maxLength={100} placeholder={t('invoiceWorkspace.filters.searchPlaceholder')} onChange={e=>setSearchText(e.target.value)}/></label>
    <label>{d('counterparty')}<select value={filters.party} onChange={e=>changeFilter({party:e.target.value})}><option value="">{d('allCounterparties')}</option>{parties.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
    <label>{t('salesInvoice.status')}<select value={filters.status} onChange={e=>changeFilter({status:e.target.value})}><option value="">{t('invoiceWorkspace.filters.allStatuses')}</option>{INVOICE_STATUSES.map(s=><option key={s} value={s}>{statusLabel(s)}</option>)}</select></label>
-   <label>{t('invoiceWorkspace.filters.from')}<input type="date" value={filters.from} onChange={e=>changeFilter({from:e.target.value})}/></label>
-   <label>{t('invoiceWorkspace.filters.to')}<input type="date" value={filters.to} onChange={e=>changeFilter({to:e.target.value})}/></label>
+   <label>{t('invoiceWorkspace.filters.from')}<DateInput value={filters.from} onChange={(iso)=>changeFilter({from:iso})}/></label>
+   <label>{t('invoiceWorkspace.filters.to')}<DateInput value={filters.to} onChange={(iso)=>changeFilter({to:iso})}/></label>
    {filtersActive&&<button type="button" className="sales-invoices__reset" onClick={resetFilters}>{t('invoiceWorkspace.filters.reset')}</button>}
   </div>}
   {rangeInvalid&&<p role="alert" className="sales-invoices__error">{t('invoiceWorkspace.filters.rangeInvalid')}</p>}
@@ -367,8 +368,8 @@ export function InvoiceWorkspace({direction='sales',onNavigate,onUnauthorized,..
   {form&&<Dialog size="wide" title={form.id?t('salesInvoice.editTitle'):d('newTitle')} busy={busy} onClose={()=>setForm(null)}>
    <form className="sales-invoices__form" onSubmit={e=>void save(e)}>
     <label>{d('counterparty')}<select required value={form.values.counterparty_id} onChange={e=>setValue({counterparty_id:e.target.value})}><option value="">{d('chooseCounterparty')}</option>{parties.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-    <div className="sales-invoices__row"><label>{t('salesInvoice.issueDate')}<input type="date" required value={form.values.issue_date} onChange={e=>setValue({issue_date:e.target.value})}/></label><label>{t('salesInvoice.dueDate')}<input type="date" value={form.values.due_date} onChange={e=>setValue({due_date:e.target.value})}/></label></div>
-    <div className="sales-invoices__row"><label>{t('salesInvoice.supplyDate')}<input type="date" value={form.values.supply_date} onChange={e=>setValue({supply_date:e.target.value})}/></label><label>{t('salesInvoice.taxPointDate')}<input type="date" value={form.values.tax_point_date} onChange={e=>setValue({tax_point_date:e.target.value})}/></label></div>
+    <div className="sales-invoices__row"><label>{t('salesInvoice.issueDate')}<DateInput required value={form.values.issue_date} onChange={(iso)=>setValue({issue_date:iso})}/></label><label>{t('salesInvoice.dueDate')}<DateInput value={form.values.due_date} onChange={(iso)=>setValue({due_date:iso})}/></label></div>
+    <div className="sales-invoices__row"><label>{t('salesInvoice.supplyDate')}<DateInput value={form.values.supply_date} onChange={(iso)=>setValue({supply_date:iso})}/></label><label>{t('salesInvoice.taxPointDate')}<DateInput value={form.values.tax_point_date} onChange={(iso)=>setValue({tax_point_date:iso})}/></label></div>
     {!isPurchase&&!form.values.tax_point_date&&<p className="sales-invoices__hint">{t('salesInvoice.rateProvisional')}</p>}
     {isPurchase&&!form.values.tax_point_date&&<p className="sales-invoices__hint">{t('purchaseInvoice.taxPointRequired')}</p>}
     <label>{t('salesInvoice.reference')}<input maxLength={100} value={form.values.external_reference} onChange={e=>setValue({external_reference:e.target.value})}/></label>
