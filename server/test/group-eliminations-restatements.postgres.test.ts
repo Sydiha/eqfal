@@ -362,7 +362,7 @@ describeDatabase('group eliminations, statements and restatements (PostgreSQL)',
     const appr = await f.c.req('POST', `/groups/${f.g}/runs/${r26.id}/approve`, { version: 1 });
     expect(appr.status).toBe(409);
     expect(appr.json.code).toMatch(/GROUP_RUN_(SOURCE|CONFIG)_DRIFT/);
-  });
+  }, 60000); // timed out at the 5s default on a CI runner (passed on rerun): builds two fiscal years for a 2-company group
 
   it('proves as-of intercompany loan amounts against captured trial balances across fiscal years and blocks unprovable proposals', async () => {
     async function scenario(label: string, withOpening: boolean) {
