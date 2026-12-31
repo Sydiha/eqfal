@@ -73,13 +73,16 @@ export class BankStatementService {
   /* ---------------- settings ---------------- */
   getSettings(companyId: string): Promise<ReconciliationSettings> { return loadReconciliationSettings(this.db, companyId); }
 
-  async updateSettings(companyId: string, actor: string, input: { mode: ReconciliationMode; enforceFrom: string | null; version: number }): Promise<ReconciliationSettings> {
+  async updateSettings(companyId: string, actor: string, input: { mode: ReconciliationMode; enforceFrom: string | null; version: number; reason?: string | null }): Promise<ReconciliationSettings> {
     if (input.mode === 'enforce' && !input.enforceFrom) throw invalid('Enforcement needs an effective date', 'BANK_RECON_ENFORCE_DATE_REQUIRED');
     if (input.mode === 'off' && input.enforceFrom !== null) throw invalid('An effective date applies only to warn or enforce', 'BANK_RECON_INVALID_SETTINGS');
     return this.tx(async client => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`bank-reconciliation-settings:${companyId}`]);
       const before = await loadReconciliationSettings(client, companyId);
       if (before.version !== input.version) throw conflict('BANK_RECON_SETTINGS_STALE', 'Settings changed; reload and retry');
+      // Mandatory reconciliation is the approved default. Relaxing it stays possible, so a company is never stuck, but only with a recorded reason.
+      const relaxed = before.mode === 'enforce' && (input.mode !== 'enforce' || input.enforceFrom! > before.enforce_from!);
+      if (relaxed && !input.reason) throw invalid('A reason is required to relax mandatory reconciliation', 'BANK_RECON_REASON_REQUIRED');
       await client.query(
         `INSERT INTO company_bank_reconciliation_settings(company_id,mode,enforce_from,version,updated_by,updated_at) VALUES($1,$2,$3,1,$4,NOW())
          ON CONFLICT (company_id) DO UPDATE SET mode=EXCLUDED.mode,enforce_from=EXCLUDED.enforce_from,version=company_bank_reconciliation_settings.version+1,updated_by=EXCLUDED.updated_by,updated_at=NOW()`,
@@ -88,7 +91,7 @@ export class BankStatementService {
       const after = await loadReconciliationSettings(client, companyId);
       await this.audit.logEvent({
         company_id: companyId, actor_user_id: actor, action: 'bank_reconciliation.settings', entity_type: 'bank_reconciliation_settings', entity_id: companyId,
-        before_data: { mode: before.mode, enforce_from: before.enforce_from }, after_data: { mode: after.mode, enforce_from: after.enforce_from },
+        before_data: { mode: before.mode, enforce_from: before.enforce_from }, after_data: { mode: after.mode, enforce_from: after.enforce_from }, reason: input.reason ?? null,
       }, client);
       return after;
     });

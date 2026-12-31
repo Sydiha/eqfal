@@ -6,7 +6,8 @@ import { SessionRepository } from '../src/modules/auth/session.repository';
 import { AuthService } from '../src/modules/users/auth.service';
 import { MembershipRepository } from '../src/modules/memberships/membership.repository';
 
-const pool = {} as Pool;
+// Direct queries of the service: MFA state (none enrolled) and sign-in events.
+const pool = { query: vi.fn(async () => ({ rows: [], rowCount: 0 })) } as unknown as Pool;
 
 const user = {
   id: 'user-1',
@@ -46,6 +47,7 @@ const activeSession = {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.mocked(pool.query).mockImplementation((async () => ({ rows: [], rowCount: 0 })) as never);
 });
 
 describe('SessionService', () => {

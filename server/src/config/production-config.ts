@@ -70,6 +70,9 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv): string[] {
     else if (!origin.startsWith('https://')) problems.push('APP_PUBLIC_ORIGINS must use https in production');
   }
 
+  if (!['', 'optional', 'privileged'].includes(env['MFA_REQUIRED'] ?? '')) problems.push('MFA_REQUIRED must be "privileged" or "optional"');
+  if (env['MFA_REQUIRED'] === 'privileged' && (env['SESSION_SECRET'] ?? '').length < 16) problems.push('SESSION_SECRET (16+ characters) is required when MFA_REQUIRED=privileged');
+
   const trust = env['TRUST_PROXY'];
   if (trust && isTrustAll(trust)) {
     problems.push('TRUST_PROXY must not trust every proxy in production; use a hop count (e.g. 1) or the proxy subnet');
@@ -89,6 +92,7 @@ export function productionConfigWarnings(env: NodeJS.ProcessEnv): string[] {
   if (trustsNoProxy(env['TRUST_PROXY'])) {
     warnings.push('TRUST_PROXY trusts no proxy: if a reverse proxy terminates TLS in front of this app, all clients share one IP for login rate limiting. Set TRUST_PROXY to the proxy hop count in that case');
   }
+  if (env['MFA_REQUIRED'] !== 'privileged') warnings.push('MFA_REQUIRED is not "privileged": managers can sign in without a second factor. Set it before exposing the app on a public address');
   return warnings;
 }
 

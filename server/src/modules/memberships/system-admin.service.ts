@@ -159,6 +159,27 @@ export class SystemAdminService {
     });
   }
 
+  /** Lost device: removes the second factor and ends the account's sessions. The next sign-in needs the password only. */
+  async resetMfa(userId: string, actorUserId: string): Promise<boolean> {
+    return this.transaction(async (client) => {
+      if (!(await SystemAdminService.isActiveSystemAdmin(client, actorUserId))) throw new AccessPolicyError('Only an active System Admin can reset a second factor', 'ACCESS_SYSTEM_ADMIN_REQUIRED');
+      const removed = (await client.query('DELETE FROM user_mfa WHERE user_id=$1', [userId])).rowCount ?? 0;
+      if (removed === 0) return false;
+      await client.query('DELETE FROM sessions WHERE user_id=$1 AND user_id<>$2', [userId, actorUserId]);
+      await this.log(client, { actor: actorUserId, action: 'auth.mfa.reset', target: userId, before: { mfa_enabled: true }, after: { mfa_enabled: false } });
+      return true;
+    });
+  }
+
+  /** Latest sign-in events, newest first. Read only; rows are append-only in the database. */
+  async listSignInEvents(limit: number, before: string | null): Promise<Array<{ id: string; action: string; email: string | null; ip: string | null; created_at: string }>> {
+    return (await this.pool.query(
+      `SELECT l.id, l.action, u.email, l.after_data->>'ip' AS ip, l.created_at
+         FROM system_audit_log l LEFT JOIN users u ON u.id=l.target_user_id
+        WHERE l.action LIKE 'auth.%' AND ($2::timestamptz IS NULL OR l.created_at<$2::timestamptz)
+        ORDER BY l.created_at DESC, l.id DESC LIMIT $1`, [limit, before])).rows;
+  }
+
   /** Grants or revokes global System Admin. Only callable by an active System Admin (checked by the router and again here). */
   async setSystemAdmin(userId: string, value: boolean, actorUserId: string): Promise<AdminUser> {
     return this.transaction(async (client) => {

@@ -16,6 +16,7 @@ describeDatabase('annual package: real availability of the cash flow statement (
   const section = (list: any[], name: string) => list.find((x) => x.section === name);
   const live = async (co: LedgerCompany) => ok(await co.req('GET', `/annual-closing/${co.fy}/package`), 200).live;
   async function closeMonths(co: LedgerCompany) {
+    await h.q('DELETE FROM company_bank_reconciliation_settings WHERE company_id=$1', [co.id]); // statements are not the subject of this suite
     for (let m = 1; m <= 12; m += 1) {
       const start = `2026-${String(m).padStart(2, '0')}-01`, end = new Date(Date.UTC(2026, m, 0)).toISOString().slice(0, 10);
       const period = ok(await co.req('POST', '/monthly-close-periods', { fiscal_year_id: co.fy, period_start: start, period_end: end }));

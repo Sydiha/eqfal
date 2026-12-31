@@ -21,6 +21,7 @@ database('privileged financial authority (PostgreSQL)', () => {
       const policyRole = role === 'system_admin' ? undefined : (await h.q<{id: string}>(
         'SELECT id FROM roles WHERE company_id=$1 AND authorization_policy_key=$2', [company, role]))[0]!;
       if (policyRole) {
+        await h.q('UPDATE roles SET authorization_policy_version=0 WHERE id=$1', [policyRole.id]); // a role created before the policy was the default
         await h.q('INSERT INTO memberships(user_id,company_id,role_id) VALUES($1,$2,$3)', [actor.id, company, policyRole.id]);
       } else {
         await h.q('UPDATE users SET is_system_admin=TRUE WHERE id=$1', [actor.id]);

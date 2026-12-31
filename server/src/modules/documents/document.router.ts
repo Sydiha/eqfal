@@ -10,6 +10,7 @@ import {
   requireAuth,
   requireCapability,
 } from '../auth/auth.middleware';
+import { allowSameOriginPreview } from '../../shared/security-headers';
 import { requireSameOrigin } from '../auth/origin.middleware';
 import { AuthSessionContext } from '../auth/session.service';
 import { DocumentRepository } from './document.repository';
@@ -428,6 +429,7 @@ documentRouter.get(
       throw err;
     }
 
+    allowSameOriginPreview(res);
     res.setHeader('Content-Type', document.mime_type);
     res.setHeader('Content-Length', String(data.length));
     res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(document.original_filename)}`);

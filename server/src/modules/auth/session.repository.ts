@@ -8,13 +8,22 @@ export interface SessionRow {
   expires_at: Date;
   created_at: Date;
   updated_at: Date;
+  last_activity_at: Date;
+  mfa_pending: boolean;
 }
+
+/** A session without any request for this long is ended (Owner decision, 2026-12-31). */
+export const IDLE_TIMEOUT_MINUTES = 30;
 
 export interface ActiveSessionRow extends SessionRow {
   user_email: string;
   user_is_system_admin: boolean;
   user_must_change_password: boolean;
   user_display_name: string | null;
+  /** No request for IDLE_TIMEOUT_MINUTES: the session has ended and must not be used. */
+  idle?: boolean;
+  /** The inactivity clock is written at most once a minute per session. */
+  touch_due?: boolean;
 }
 
 export class SessionRepository {
@@ -25,28 +34,37 @@ export class SessionRepository {
     tokenHash: string;
     activeCompanyId: string | null;
     expiresAt: Date;
+    mfaPending?: boolean;
   }, client?: PoolClient): Promise<SessionRow> {
     const { rows } = await (client ?? this.pool).query<SessionRow>(
-      `INSERT INTO sessions (user_id, token_hash, active_company_id, expires_at)
-       VALUES ($1, $2, $3, $4)
+      `INSERT INTO sessions (user_id, token_hash, active_company_id, expires_at, mfa_pending)
+       VALUES ($1, $2, $3, $4, $5)
        RETURNING *`,
-      [input.userId, input.tokenHash, input.activeCompanyId, input.expiresAt],
+      [input.userId, input.tokenHash, input.activeCompanyId, input.expiresAt, input.mfaPending === true],
     );
     return rows[0] as SessionRow;
   }
 
+  /** Unexpired session of an active user. The caller must refuse a row marked `idle` (SessionService.liveSession). */
   async findActiveByTokenHash(tokenHash: string): Promise<ActiveSessionRow | null> {
     const { rows } = await this.pool.query<ActiveSessionRow>(
       `SELECT s.*, u.email AS user_email, u.is_system_admin AS user_is_system_admin,
-              u.must_change_password AS user_must_change_password, u.display_name AS user_display_name
+              u.must_change_password AS user_must_change_password, u.display_name AS user_display_name,
+              s.last_activity_at <= NOW() - make_interval(mins => $2) AS idle,
+              s.last_activity_at < NOW() - INTERVAL '1 minute' AS touch_due
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = $1
          AND s.expires_at > NOW()
          AND u.is_active = TRUE`,
-      [tokenHash],
+      [tokenHash, IDLE_TIMEOUT_MINUTES],
     );
     return rows[0] ?? null;
+  }
+
+  /** Restarts the inactivity clock. */
+  async touch(sessionId: string): Promise<void> {
+    await this.pool.query("UPDATE sessions SET last_activity_at = NOW() WHERE id = $1", [sessionId]);
   }
 
   async updateActiveCompany(sessionId: string, companyId: string | null): Promise<void> {
@@ -58,8 +76,9 @@ export class SessionRepository {
     );
   }
 
-  async deleteByTokenHash(tokenHash: string): Promise<void> {
-    await this.pool.query('DELETE FROM sessions WHERE token_hash = $1', [tokenHash]);
+  async deleteByTokenHash(tokenHash: string): Promise<string | null> {
+    const { rows } = await this.pool.query<{ user_id: string }>('DELETE FROM sessions WHERE token_hash = $1 RETURNING user_id', [tokenHash]);
+    return rows[0]?.user_id ?? null;
   }
 
   /** Housekeeping: removes this user's expired sessions so the table cannot grow without bound. Never touches live sessions. */

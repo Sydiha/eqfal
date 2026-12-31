@@ -11,6 +11,8 @@ const good = {
   DATABASE_URL: 'postgres://u:p@db/x',
   APP_PUBLIC_ORIGINS: 'https://app.example.com',
   TRUST_PROXY: '1',
+  MFA_REQUIRED: 'privileged',
+  SESSION_SECRET: 'a-long-enough-test-secret',
 };
 
 describe('validateProductionConfig', () => {
@@ -66,7 +68,10 @@ describe('validateProductionConfig', () => {
   it('warns (without failing) when production trusts no proxy', () => {
     expect(productionConfigWarnings({ ...good, TRUST_PROXY: undefined })).toHaveLength(1);
     expect(productionConfigWarnings({ ...good, TRUST_PROXY: '1' })).toEqual([]);
+    expect(productionConfigWarnings({ ...good, MFA_REQUIRED: undefined })).toHaveLength(1);
     expect(productionConfigWarnings({ NODE_ENV: 'development' })).toEqual([]);
+    expect(validateProductionConfig({ ...good, MFA_REQUIRED: 'priviledged' })).toHaveLength(1);
+    expect(validateProductionConfig({ ...good, SESSION_SECRET: '' })).toHaveLength(1);
   });
   it('never echoes secret values in messages', () => {
     const msg = validateProductionConfig({ NODE_ENV: 'production', DATABASE_URL: '', APP_PUBLIC_ORIGINS: 'http://secret-host', TRUST_PROXY: 'true' }).join(' ');

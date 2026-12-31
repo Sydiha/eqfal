@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
 import { runMigrations } from '../src/db/migrate';
-import { documentedRollback, migrationsDir } from './helpers/migration-rollback';
+import { documentedRollback, migrationsDir, rollbackThrough } from './helpers/migration-rollback';
 
 // Upgrade path 151 -> 152 on a database that already holds VAT mappings, closed months and a posted journal; the documented rollback, its limit, and a second upgrade.
 // Creates and drops its own temporary database; runs only against an explicitly approved disposable PostgreSQL instance.
@@ -59,7 +59,7 @@ describeDatabase('VAT close and settlement controls migration 152 (PostgreSQL)',
     // Work of the new version that the rollback removes: the settlement account and the revalidation stamp. Nothing else is lost.
     await db.query('INSERT INTO invoice_account_mappings(company_id,mapping_key,account_id,updated_by_user_id) VALUES($1,$2,$3,$4)', [co, 'vat_settlement', settlement, user]);
     await db.query('UPDATE monthly_close_periods SET revalidated_at=NOW(),revalidated_by=$2 WHERE id=$1', [month, user]);
-    await db.query(documentedRollback(FILE));
+    for (const sql of rollbackThrough(FILE)) await db.query(sql);
     expect(await schema()).toEqual(structure); expect(await snapshot()).toEqual(rows);
     await runMigrations(db); await upgraded();
 

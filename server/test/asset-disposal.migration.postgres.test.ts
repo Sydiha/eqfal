@@ -4,7 +4,7 @@ import { fileURLToPath } from 'url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
 import { runMigrations } from '../src/db/migrate';
-import { documentedRollback } from './helpers/migration-rollback';
+import { rollbackThrough } from './helpers/migration-rollback';
 
 // Upgrade path 150 -> 151 on a database that already holds disposals, posted depreciation and a closed year, then the documented rollback and a second upgrade.
 // Creates and drops its own temporary database; runs only against an explicitly approved disposable PostgreSQL instance.
@@ -78,7 +78,7 @@ describeDatabase('asset disposal and cost corrections migration 151 (PostgreSQL)
 
     // The rollback written in the header of the migration is executable as it stands.
     // A later migration is rolled back first.
-    for (const file of ['152_vat_close_and_settlement_controls.sql', FILE]) await db.query(documentedRollback(file));
+    for (const sql of rollbackThrough(FILE)) await db.query(sql);
     expect(await schema()).toEqual(structure);
     expect(await snapshot()).toEqual(rows);
     await runMigrations(db);
