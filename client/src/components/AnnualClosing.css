@@ -111,3 +111,4 @@
  .annual-closing-view .table-wrap.ac-stack td.ac-next .ac-link{display:flex;width:100%;min-height:36px;align-items:center;justify-content:center;border:1px solid var(--ac-green);border-radius:8px;background:#ecfdf5;color:var(--ac-green)}
  .annual-closing-view .ac-card{padding:10px}
 }
+.annual-closing-view .ac-finding{display:block;margin-top:2px;color:var(--ac-muted);font-size:11px;line-height:1.7}

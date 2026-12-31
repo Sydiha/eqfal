@@ -77,6 +77,8 @@ const vatLedger = {
 } as const satisfies Record<string, Pair>;
 
 const subledger = {
+  tab: ['Match with ledger', 'مطابقة الدفاتر'],
+  run: ['Compare', 'مطابقة'],
   title: ['Receivables and payables against the ledger', 'مطابقة الذمم مع الدفاتر'],
   help: ['Compares open balances in Obligations with the receivable and payable accounts on one date.', 'تقارن الأرصدة المفتوحة في الذمم بحسابات العملاء والموردين في تاريخ واحد.'],
   temporary: ['A difference is only a warning for now and does not block closing. It must be explained and resolved before real accounting operations; closing with it does not mean the books are ready for them.', 'الفرق تنبيه مؤقت ولا يمنع الإقفال. يجب تفسيره ومعالجته قبل التشغيل المحاسبي الفعلي، والإقفال مع وجوده لا يعني جاهزية الدفاتر له.'],
@@ -106,7 +108,7 @@ const subledger = {
 } as const satisfies Record<string, Pair>;
 
 const monthlyClose = {
-  payroll: ['Payroll', 'الرواتب'],
+  payroll: ['Payroll not posted or corrections pending', 'رواتب غير مرحّلة أو تصحيحات معلّقة'],
   revalidation: ['Earlier months to revalidate', 'أشهر سابقة تحتاج إعادة تحقق'],
   needsRevalidation: ['The opening entry of this year was posted after this month was closed. Revalidate the month: later months and the year cannot be closed before that.', 'رُحّل القيد الافتتاحي لهذه السنة بعد إقفال هذا الشهر. أعد التحقق منه، ولا يمكن إقفال الأشهر التالية ولا السنة قبل ذلك.'],
   needsRevalidationShort: ['Needs revalidation', 'يحتاج إعادة تحقق'],
@@ -119,6 +121,11 @@ const monthlyClose = {
   warning_bank_reconciliation: ['Bank accounts without a completed reconciliation ({{count}}).', 'حسابات بنكية دون مطابقة مكتملة ({{count}}).'],
 } as const satisfies Record<string, Pair>;
 
+const annual = {
+  payroll: ['Payroll', 'الرواتب'],
+  openPayroll: ['View payroll', 'عرض الرواتب'],
+} as const satisfies Record<string, Pair>;
+
 const payroll = {
   restore: ['Restore', 'استعادة'],
   restoreConfirm: ['Restore this cancelled payroll as a draft? It must be reviewed and approved again.', 'هل تريد استعادة هذا المسير الملغى كمسودة؟ يلزم مراجعته واعتماده من جديد.'],
@@ -128,6 +135,7 @@ const payroll = {
 const mapping = {
   section: ['VAT', 'الضريبة'],
   settlement: ['VAT settlement with the authority', 'تسوية الضريبة مع الهيئة'],
+  settlementMissing: ['Needed by a VAT-registered company: its VAT periods cannot be closed before this account is set.', 'تحتاجه الشركة المسجلة في الضريبة: لا يمكن إقفال فتراتها الضريبية قبل تحديده.'],
   mistake: ['The current account was chosen by mistake and never was a VAT account.', 'اختير الحساب الحالي بالخطأ ولم يكن حساب ضريبة.'],
   mistakeHint: ['Leave this empty when you move to a new VAT account: the former account stays in the VAT check.', 'اتركه فارغاً عند الانتقال إلى حساب ضريبة جديد، لأن الحساب السابق يبقى ضمن مطابقة الضريبة.'],
 } as const satisfies Record<string, Pair>;
@@ -180,7 +188,7 @@ const warnings = {
   payable_subledger_difference: ['Payables differ from the ledger. This does not block closing now, but the books are not ready for real accounting operations until it is resolved.', 'أرصدة الموردين تختلف عن الدفاتر. لا يمنع ذلك الإقفال حالياً، لكن الدفاتر غير جاهزة للتشغيل المحاسبي الفعلي حتى يُعالج.'],
 } as const satisfies Record<string, Pair>;
 const pick = (source: Record<string, Pair>, i: 0 | 1) => Object.fromEntries(Object.entries(source).map(([key, value]) => [key, value[i]]));
-const build = (i: 0 | 1) => ({ vatLedger: pick(vatLedger, i), subledger: pick(subledger, i), closingMonth: pick(monthlyClose, i), payrollRestore: pick(payroll, i), vatMapping: pick(mapping, i) });
+const build = (i: 0 | 1) => ({ vatLedger: pick(vatLedger, i), subledger: pick(subledger, i), closingMonth: pick(monthlyClose, i), payrollRestore: pick(payroll, i), closingYear: pick(annual, i), vatMapping: pick(mapping, i) });
 export const CLOSING_ERROR_CODES = Object.keys(errors);
 export const CLOSING_BLOCKER_CODES = Object.keys(blockers) as (keyof typeof blockers)[];
 export const CLOSING_WARNING_CODES = Object.keys(warnings) as (keyof typeof warnings)[];

@@ -24,6 +24,7 @@ const ACTIONS: Record<string, Pair> = {
   'payroll.advance_recovery.correction.post': ['Post salary advance recovery correction', 'ترحيل تصحيح استرداد سلفة راتب'],
   'payroll.draft.return_to_draft': ['Return payroll to draft', 'إرجاع مسير الرواتب إلى المسودة'],
   'payroll.draft.cancel': ['Cancel payroll draft', 'إلغاء مسودة الرواتب'],
+  'payroll.draft.restore': ['Restore payroll as draft', 'استعادة مسير الرواتب كمسودة'],
   'payroll.draft.invalidate': ['Invalidate payroll approval', 'إبطال اعتماد الرواتب'],
   'document_settlement.delete': ['Delete document settlement', 'حذف تسوية مستند'], 'journal.post': ['Post journal entry', 'ترحيل قيد يومية'],
   'journal.create': ['Create journal entry', 'إنشاء قيد يومية'], 'journal.update': ['Update journal entry', 'تعديل قيد يومية'],
@@ -51,6 +52,7 @@ const ACTIONS: Record<string, Pair> = {
   'custody.document.allocate': ['Allocate document to custody', 'تخصيص مستند لعهدة'], 'custody.document.remove': ['Remove document from custody', 'إزالة مستند من عهدة'],
   'custody.return.link': ['Link custody return', 'ربط إرجاع عهدة'], 'custody.return.unlink': ['Unlink custody return', 'فك ربط إرجاع عهدة'],
   'document_vat_review.create': ['Create document VAT review', 'إنشاء مراجعة ضريبة مستند'], 'document_vat_review.update': ['Update document VAT review', 'تعديل مراجعة ضريبة مستند'],
+  'vat.correction.post': ['Post VAT correction entry', 'ترحيل قيد تصحيح ضريبة'], 'monthly_close.revalidate': ['Revalidate month', 'إعادة التحقق من شهر'],
   'monthly_close.close': ['Close month', 'إغلاق شهر'], 'monthly_close.create': ['Create monthly close', 'إنشاء إقفال شهري'], 'monthly_close.reopen': ['Reopen month', 'إعادة فتح شهر'],
   'obligation.create': ['Create obligation', 'إنشاء التزام'], 'obligation_settlement.create': ['Create obligation settlement', 'إنشاء تسوية التزام'], 'obligation_settlement.remove': ['Remove obligation settlement', 'إزالة تسوية التزام'],
   'opening_balance.approve': ['Approve opening balances', 'اعتماد الأرصدة الافتتاحية'], 'opening_balance.create': ['Create opening balance review', 'إنشاء مراجعة الأرصدة الافتتاحية'],
@@ -109,7 +111,7 @@ const ENTITIES: Record<string, Pair> = {
   opening_balance_review: ['Opening balance review', 'مراجعة أرصدة افتتاحية'], partner: ['Partner', 'شريك'], partner_ownership: ['Partner ownership', 'ملكية شريك'], partner_transaction: ['Partner transaction', 'معاملة شريك'], personal_payment: ['Personal payment', 'دفعة شخصية'], personal_payer: ['Personal payer', 'دافع شخصي'],
   periodic_adjustment: ['Periodic adjustment', 'تسوية دورية'], periodic_adjustment_schedule: ['Adjustment schedule', 'جدول تسوية'], tax_working_paper: ['Tax working paper', 'ورقة عمل ضريبية'],
   tax_working_paper_adjustment: ['Tax working paper adjustment', 'تعديل ورقة عمل ضريبية'], vat_adjustment: ['VAT adjustment', 'تعديل ضريبة القيمة المضافة'], vat_period: ['VAT period', 'فترة ضريبية'],
-  vat_return: ['VAT return', 'إقرار ضريبي'], wht_review: ['Withholding tax review', 'مراجعة ضريبة مقتطعة'],
+  vat_correction: ['VAT correction', 'تصحيح ضريبة'], vat_return: ['VAT return', 'إقرار ضريبي'], wht_review: ['Withholding tax review', 'مراجعة ضريبة مقتطعة'],
 };
 const FIELDS: Record<string, Pair> = {
   status: ['Status', 'الحالة'], name: ['Name', 'الاسم'], email: ['Email', 'البريد الإلكتروني'], version: ['Version', 'الإصدار'], capabilities: ['Permissions', 'الصلاحيات'],

@@ -14,11 +14,13 @@ import { generatedStamp, monthlyCloseExport } from '../export/reportExport';
 import './MonthlyClose.css';
 import { DateInput } from './DateInput';
 
-type Blockers={documents:number;obligations:number;bank_transactions:number;vat:number;ledger:number;assets:number;opening_balances:number;periodic_adjustments:number;bank_reconciliation:number};
-type Period={id:string;fiscal_year_id:string;period_start:string;period_end:string;status:'open'|'closed';ready:boolean;external_period?:boolean;blockers:Partial<Blockers>;disclosed_total:number;has_hidden_blockers:boolean;warnings?:{prior_years_not_carried_forward?:number}};
+type Blockers={documents:number;obligations:number;bank_transactions:number;vat:number;ledger:number;assets:number;opening_balances:number;periodic_adjustments:number;bank_reconciliation:number;payroll:number;revalidation:number};
+type Period={id:string;fiscal_year_id:string;period_start:string;period_end:string;status:'open'|'closed';ready:boolean;external_period?:boolean;blockers:Partial<Blockers>;disclosed_total:number;has_hidden_blockers:boolean;warnings?:Record<string,number>;needs_revalidation?:boolean};
 type FiscalYear={id:string;name:string;start_date:string;end_date:string};
-type DestinationPage='documents'|'banks'|'obligations'|'vat'|'accounting'|'assets'|'openingBalances'|'periodicAdjustments';
-interface Props{canView:boolean;canViewFiscalYears:boolean;canCreate:boolean;canClose:boolean;canReopen:boolean;viewCapabilities:{documents:boolean;obligations:boolean;bank:boolean;vat:boolean;accounting:boolean;assets:boolean;openingBalances:boolean;periodicAdjustments:boolean};onNavigate?:(page:DestinationPage,parameters:Record<string,string>)=>void;onUnauthorized:()=>void}
+type DestinationPage='documents'|'banks'|'obligations'|'vat'|'accounting'|'assets'|'openingBalances'|'periodicAdjustments'|'monthlyPayroll';
+// Notices of the server that never block the month; the carry-forward notice keeps its own text above them.
+const WARNINGS=['vat_timing_difference','draft_invoices','undated_documents','employees_without_payroll','bank_reconciliation'] as const;
+interface Props{canView:boolean;canViewFiscalYears:boolean;canCreate:boolean;canClose:boolean;canReopen:boolean;viewCapabilities:{documents:boolean;obligations:boolean;bank:boolean;vat:boolean;accounting:boolean;assets:boolean;openingBalances:boolean;periodicAdjustments:boolean;payroll?:boolean};onNavigate?:(page:DestinationPage,parameters:Record<string,string>)=>void;onUnauthorized:()=>void}
 async function api(url:string,options:RequestInit,onUnauthorized:()=>void){const response=await fetch(url,{credentials:'same-origin',...options});if(response.status===401)onUnauthorized();if(!response.ok)throw await parseApiError(response);return response;}
 
 // Presentation-only icons (Lucide geometry, matching the Figma icon layers).
@@ -64,6 +66,8 @@ export function MonthlyClose({canView,canViewFiscalYears,canCreate,canClose,canR
  const drill=(page:DestinationPage,parameters:Record<string,string>)=>selected&&onNavigate(page,parameters);
  const create=async(event:FormEvent<HTMLFormElement>)=>{event.preventDefault();const data=new FormData(event.currentTarget);const local=periodFormErrors({fiscal_year_id:String(data.get('fiscal_year_id')??''),period_start:String(data.get('period_start')??''),period_end:String(data.get('period_end')??'')},t);setCreateErrors(local);if(Object.keys(local).length){focusFirstInvalid(createRef.current);return;}setSaving(true);setError(false);setFailure(null);try{await api('/api/monthly-close-periods',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({fiscal_year_id:data.get('fiscal_year_id'),period_start:data.get('period_start'),period_end:data.get('period_end')})},onUnauthorized);setCreating(false);setCreateErrors({});await load()}catch(reason){const named=reason instanceof ApiError&&reason.status===400?apiFieldErrors(reason,t):null;if(named){setCreateErrors({...Object.fromEntries(named.invalid.map(n=>[n,''])),...named.messages});setError(false);focusFirstInvalid(createRef.current);}else{setFailure(toApiError(reason));setError(true)}}finally{setSaving(false)}};
  const close=async(period:Period)=>{setSaving(true);setError(false);setFailure(null);try{await api(`/api/monthly-close-periods/${period.id}/close`,{method:'POST',headers:{'content-type':'application/json'},body:'{}'},onUnauthorized);await load()}catch(reason){setFailure(toApiError(reason));setError(true)}finally{setSaving(false)}};
+ // Checks a month closed before the opening entry again, with the same rules as closing it; a month that fails is reopened by the user.
+ const revalidate=async(period:Period)=>{setSaving(true);setError(false);setFailure(null);try{await api(`/api/monthly-close-periods/${period.id}/revalidate`,{method:'POST',headers:{'content-type':'application/json'},body:'{}'},onUnauthorized);await load()}catch(reason){setFailure(toApiError(reason));setError(true)}finally{setSaving(false)}};
  const submitReopen=async(event:FormEvent<HTMLFormElement>)=>{event.preventDefault();if(!reopen)return;const reason=String(new FormData(event.currentTarget).get('reason')??'').trim();if(!reason)return;setSaving(true);setError(false);setFailure(null);try{await api(`/api/monthly-close-periods/${reopen.id}/reopen`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({reason})},onUnauthorized);setReopen(null);await load()}catch(reason){setFailure(toApiError(reason));setError(true)}finally{setSaving(false)}};
  const monthLabel=(iso:string)=>{const m=/^(\d{4})-(\d{2})/.exec(iso);if(!m)return iso;return new Intl.DateTimeFormat(i18n.language.startsWith('ar')?'ar-SA-u-ca-gregory-nu-latn':'en-GB',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(Number(m[1]),Number(m[2])-1,1)))};
  // The range runs LTR so start reads before end; each date is isolated with its own (locale) direction so its digits are not reordered.
@@ -80,12 +84,16 @@ export function MonthlyClose({canView,canViewFiscalYears,canCreate,canClose,canR
   {key:'openingBalances',allowed:viewCapabilities.openingBalances,label:t('monthlyClose.openingBalances'),count:selected.blockers.opening_balances,icon:<IcKey/>,go:()=>drill('openingBalances',{fiscalYear:selected.fiscal_year_id})},
   {key:'periodicAdjustments',allowed:viewCapabilities.periodicAdjustments,label:t('monthlyClose.periodicAdjustments'),count:selected.blockers.periodic_adjustments,icon:<IcCalendar/>,go:()=>drill('periodicAdjustments',{adjustmentFrom:selected.period_start,adjustmentTo:selected.period_end})},
   {key:'ledger',allowed:viewCapabilities.accounting,label:`${t('accounting.title')} / ${t('accounting.tabs.ledger')}`,count:selected.blockers.ledger,icon:<IcBook/>,go:()=>drill('accounting',{accountingTab:'sources',sourceFrom:selected.period_start,sourceTo:selected.period_end})},
+  {key:'payroll',allowed:!!viewCapabilities.payroll,label:t('closingMonth.payroll'),count:selected.blockers.payroll,icon:<IcUsers/>,go:()=>drill('monthlyPayroll',{})},
+  // Earlier months of the year that were closed before the opening entry: opens the first of them.
+  {key:'revalidation',allowed:true,label:t('closingMonth.revalidation'),count:selected.blockers.revalidation,icon:<IcCalendar/>,go:()=>{const first=periods.filter(period=>period.fiscal_year_id===selected.fiscal_year_id&&period.needs_revalidation).sort((a,b)=>a.period_start.localeCompare(b.period_start))[0];if(first)selectPeriod(first.id)}},
  ].filter(domain=>domain.allowed&&domain.count!==undefined):[];
+ const notices=selected?WARNINGS.filter(key=>(selected.warnings?.[key]??0)>0):[];
  const selectedHistorical=!!selected?.external_period;
  const arabic=i18n.language.startsWith('ar');
  const exportDoc=selected&&!loading&&!error?monthlyCloseExport({ar:arabic,company,generatedAt:generatedStamp(),fiscalYear:years.find(y=>y.id===selected.fiscal_year_id)?.name??'—',periodStart:selected.period_start.slice(0,10),periodEnd:selected.period_end.slice(0,10),statusLabel:t(`monthlyClose.${selected.status}`),readinessLabel:selectedHistorical?t('monthlyClose.gridState.historical'):selected.status==='closed'?t('monthlyClose.closed'):selected.ready?t('monthlyClose.ready'):t('monthlyClose.notReady'),hiddenBlockers:selected.has_hidden_blockers,domains:domains.map(d=>({label:d.label,count:d.count as number})),labels:{domain:t('monthlyClose.colDomain'),status:t('monthlyClose.colStatus'),count:t('monthlyClose.colCount'),needsAction:t('monthlyClose.needsAction'),clear:t('monthlyClose.noBlockers'),total:arabic?'الإجمالي':'Total',hidden:t('monthlyClose.blockedHidden'),empty:arabic?'لا توجد مجالات متاحة للعرض':'No close areas available to view',title:t('monthlyClose.title'),fiscalYear:t('monthlyClose.fiscalYear'),period:arabic?'الفترة':'Period',periodStatus:t('monthlyClose.colStatus'),readiness:t('monthlyClose.readinessTitle')}}):null;
  const clearDomains=domains.filter(domain=>domain.count===0).length,actionDomains=domains.length-clearDomains;
- const showClose=!!selected&&canClose&&selected.status==='open',showReopen=!!selected&&canReopen&&selected.status==='closed';
+ const showClose=!!selected&&canClose&&selected.status==='open',showReopen=!!selected&&canReopen&&selected.status==='closed',showRevalidate=!!selected&&canClose&&selected.status==='closed'&&!!selected.needs_revalidation;
  return <section className="panel mc-view" aria-labelledby="monthly-close-title">
   <header className="mc-header"><h2 id="monthly-close-title">{t('monthlyClose.title')}</h2><p>{t('monthlyClose.description')}</p></header>
   {error&&<WorkspaceState tone="error" action={<button onClick={()=>void load()}>{t('common.retry')}</button>}>{(failure&&apiErrorMessage(failure,t))||t('monthlyClose.error')}</WorkspaceState>}
@@ -95,7 +103,7 @@ export function MonthlyClose({canView,canViewFiscalYears,canCreate,canClose,canR
      <div className="mc-periods__filter"><h3>{t('monthlyClose.periods')}</h3>{canViewFiscalYears&&<label><span>{t('monthlyClose.fiscalYear')}</span><select value={yearFilter} onChange={e=>selectYear(e.target.value)}><option value="">{t('monthlyClose.allYears')}</option>{years.map(year=><option key={year.id} value={year.id}>{year.name}</option>)}</select></label>}</div>
      {canCreate&&<button className="mc-primary" onClick={()=>setCreating(true)}><IcPlus/>{t('monthlyClose.create')}</button>}
     </div>
-    {periods.length===0?<p className="mc-empty">{t('monthlyClose.empty')}</p>:<ul className="mc-grid" aria-label={t('monthlyClose.selectPeriod')}>{availablePeriods.map(period=>{const isSelected=selectedId===period.id,state=gridState(period);return <li key={period.id}><button type="button" className={`mc-period mc-period--${state}${isSelected?' is-selected':''}`} aria-pressed={isSelected} onClick={()=>selectPeriod(period.id)}><span className="mc-period__top"><span className="mc-period__month">{monthLabel(period.period_start)}</span>{isSelected&&<span className="mc-period__selected"><IcCheck/>{t('monthlyClose.selectedMonth')}</span>}</span><span className="mc-period__dates">{rangeLabel(period)}</span><span className={`mc-state mc-state--${state}`}>{gridIcon[state]}<span>{t(`monthlyClose.gridState.${state}`)}</span></span>{state==='historical'&&<span className="mc-period__recorded">{t('monthlyClose.recordedStatus',{status:t(`monthlyClose.${period.status}`)})}</span>}</button></li>})}</ul>}
+    {periods.length===0?<p className="mc-empty">{t('monthlyClose.empty')}</p>:<ul className="mc-grid" aria-label={t('monthlyClose.selectPeriod')}>{availablePeriods.map(period=>{const isSelected=selectedId===period.id,state=gridState(period);return <li key={period.id}><button type="button" className={`mc-period mc-period--${state}${isSelected?' is-selected':''}`} aria-pressed={isSelected} onClick={()=>selectPeriod(period.id)}><span className="mc-period__top"><span className="mc-period__month">{monthLabel(period.period_start)}</span>{isSelected&&<span className="mc-period__selected"><IcCheck/>{t('monthlyClose.selectedMonth')}</span>}</span><span className="mc-period__dates">{rangeLabel(period)}</span><span className={`mc-state mc-state--${state}`}>{gridIcon[state]}<span>{t(`monthlyClose.gridState.${state}`)}</span></span>{period.needs_revalidation&&<span className="mc-period__recorded">{t('closingMonth.needsRevalidationShort')}</span>}{state==='historical'&&<span className="mc-period__recorded">{t('monthlyClose.recordedStatus',{status:t(`monthlyClose.${period.status}`)})}</span>}</button></li>})}</ul>}
    </section>
    {selected&&<>
     <section className={`mc-card mc-summary ${selected.status}`} aria-label={monthLabel(selected.period_start)}>
@@ -105,6 +113,8 @@ export function MonthlyClose({canView,canViewFiscalYears,canCreate,canClose,canR
      </div>
      {selectedHistorical&&<p className="mc-historical-note" role="note">{t('monthlyClose.historicalNote')}</p>}
      {!!selected.warnings?.prior_years_not_carried_forward&&<p className="mc-carryforward-note" role="note">{t('monthlyClose.priorYearsNotCarriedForward')}</p>}
+     {selected.needs_revalidation&&<p className="mc-carryforward-note" role="note">{t('closingMonth.needsRevalidation')}</p>}
+     {notices.length>0&&<div className="mc-notices" role="note"><strong>{t('closingMonth.warningsTitle')}</strong><ul>{notices.map(key=><li key={key}>{t(`closingMonth.warning_${key}`,{count:selected.warnings![key]})}</li>)}</ul></div>}
      <ExportButtons language={i18n.language} document={exportDoc} landscape={false}/>
      {!selected.ready&&!selectedHistorical&&<div className="mc-summary__metrics">
       <div className="mc-metric mc-metric--blockers"><strong>{selected.has_hidden_blockers?t('monthlyClose.blockedHidden'):t('monthlyClose.blocked',{count:selected.disclosed_total})}</strong>{!selected.has_hidden_blockers&&<span>{t('monthlyClose.domainsNeedAction',{count:actionDomains})}</span>}</div>
@@ -112,7 +122,7 @@ export function MonthlyClose({canView,canViewFiscalYears,canCreate,canClose,canR
       <div className="mc-metric mc-metric--next"><span>{t('monthlyClose.nextStep')}</span><strong>{t('monthlyClose.nextStepText')}</strong></div>
      </div>}
     </section>
-    {(!selected.ready||showClose||showReopen)&&<section className="mc-card mc-readiness" aria-label={t('monthlyClose.readinessTitle')}>
+    {(!selected.ready||showClose||showReopen||showRevalidate)&&<section className="mc-card mc-readiness" aria-label={t('monthlyClose.readinessTitle')}>
      {!selected.ready&&<>
       <div className="mc-readiness__head"><div><h3>{t('monthlyClose.readinessTitle')}</h3><p>{t('monthlyClose.readinessSubtitle',{period:monthLabel(selected.period_start)})}</p></div><span className="mc-muted">{t('monthlyClose.domainCount',{count:domains.length})}</span></div>
       <div className="mc-table"><table><thead><tr><th>{t('monthlyClose.colDomain')}</th><th>{t('monthlyClose.colStatus')}</th><th>{t('monthlyClose.colCount')}</th><th>{t('monthlyClose.colAction')}</th></tr></thead>
@@ -123,9 +133,10 @@ export function MonthlyClose({canView,canViewFiscalYears,canCreate,canClose,canR
         <td>{count>0?<button type="button" className="mc-link" aria-label={`${domain.label} ${count}`} onClick={domain.go}><span>{t('monthlyClose.viewItems')}</span><IcChevronLeft/></button>:<span className="mc-muted" aria-hidden="true">—</span>}</td>
        </tr>})}</tbody></table></div>
      </>}
-     {(showClose||showReopen)&&<div className="mc-readiness__foot">
+     {(showClose||showReopen||showRevalidate)&&<div className="mc-readiness__foot">
       {showClose&&!selected.ready&&!selectedHistorical&&<div className="mc-readiness__reason"><span>{selected.has_hidden_blockers?t('monthlyClose.closeUnavailableGeneric'):t('monthlyClose.closeUnavailable',{count:selected.disclosed_total})}</span><span>{t('monthlyClose.openNotClosed')}</span></div>}
       {showClose&&<button className={selected.ready?'mc-dark':'mc-disabled'} disabled={!selected.ready||saving} onClick={()=>void close(selected)}>{t('monthlyClose.close')}<IcLock/></button>}
+      {showRevalidate&&<button className="mc-dark" disabled={saving} onClick={()=>void revalidate(selected)}>{t('closingMonth.revalidate')}</button>}
       {showReopen&&<button className="mc-ghost" disabled={saving} onClick={()=>setReopen(selected)}>{t('monthlyClose.reopen')}</button>}
      </div>}
     </section>}

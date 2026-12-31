@@ -27,3 +27,10 @@
 .ob-aging__table tfoot th,.ob-aging__table tfoot td{padding-block:12px;border-block-start:2px solid var(--text,#0b1d3a);color:var(--text,#0b1d3a);font-size:.95rem;font-weight:800}
 .ob-aging__bucket--total dd{font-size:1.05rem}
 @media (max-width:48em){.ob-aging__table .ob-aging__amount{text-align:start}.ob-aging__table tfoot tr{display:flex;justify-content:space-between;gap:8px;border-block-start:2px solid var(--text,#0b1d3a)}.ob-aging__table tfoot th,.ob-aging__table tfoot td{border:0}}
+/* Register against the ledger */
+.ob-recon__side{display:flex;flex-direction:column;gap:8px;min-width:0}
+.ob-recon__head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.ob-recon__head h3{margin:0;font-size:1rem}
+.ob-recon__items summary{cursor:pointer;font-size:.9rem;font-weight:600;padding-block:6px}
+.ob-recon__items p{margin:8px 0 0;font-size:.9rem}
+.ob-recon__warning{margin:0;padding:10px 12px;border:1px solid #f0d58c;border-radius:8px;background:#fff9e8;color:#6b4e00;font-size:.88rem;line-height:1.7}

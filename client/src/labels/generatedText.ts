@@ -48,6 +48,7 @@ const RULES: Rule[] = [
   { test: /^Custody return: (.+)$/s, ar: (m) => `مرتجع عهدة: ${fsi(m[1])}` },
   { test: /^Asset depreciation: (.+)$/s, ar: (m) => `إهلاك أصل: ${fsi(m[1])}` },
   { test: /^Asset disposal: (.+)$/s, ar: (m) => `استبعاد أصل: ${fsi(m[1])}` },
+  { test: /^VAT correction: (.+)$/s, ar: (m) => `تصحيح ضريبة: ${fsi(m[1])}` },
   { test: /^Reversal of journal: (.+)$/s, ar: (m) => `عكس قيد: ${fsi(localizeJournalDescription(m[1]!, 'ar'))}` },
   { test: /^Personal payment reimbursement: (.+)$/s, ar: (m) => `استرداد دفعة شخصية: ${fsi(m[1])}` },
   { test: /^Personal payment: (.+)$/s, ar: (m) => `دفعة شخصية: ${fsi(m[1])}` },
@@ -105,7 +106,7 @@ const SOURCE_TYPE_AR: Record<string, string> = {
   obligation: 'ذمة', obligation_settlement: 'تسوية ذمة', document_settlement: 'تسوية مستند', invoice_adjustment: 'إشعار دائن أو مدين',
   custody_allocation: 'مستند عهدة', custody_funding: 'صرف عهدة', custody_return: 'مرتجع عهدة', employee_advance_funding: 'صرف سلفة موظف',
   asset_depreciation: 'إهلاك أصل', asset_disposal: 'استبعاد أصل', asset_depreciation_adjustment: 'تصحيح إهلاك أصل', periodic_adjustment: 'استحقاق أو مقدم', personal_payment: 'دفعة شخصية', personal_payment_reimbursement: 'استرداد دفعة شخصية',
-  partner_transaction: 'معاملة شريك', partner_transaction_reversal: 'عكس معاملة شريك', related_party_transaction: 'معاملة طرف ذي علاقة', related_party_transaction_reversal: 'عكس معاملة طرف ذي علاقة',
+  vat_correction: 'تصحيح ضريبة', partner_transaction: 'معاملة شريك', partner_transaction_reversal: 'عكس معاملة شريك', related_party_transaction: 'معاملة طرف ذي علاقة', related_party_transaction_reversal: 'عكس معاملة طرف ذي علاقة',
 };
 /** Label of an operational source type (Accounting > Operational Sources). */
 export function sourceTypeLabel(type: string, lang: TextLang): string {
