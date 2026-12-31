@@ -1,14 +1,16 @@
 -- Migration 151: EQFAL-REMEDIATION-001 PR-2 - asset disposal at its actual date, corrections of depreciation already posted, and corrections of a registered cost.
 --
--- Additive only. No existing row is read, changed or recalculated: every new column is NULL (or 0) on existing disposals, and the new tables start empty.
+-- Additive only. No existing row is changed or recalculated: every new column is NULL (or 0) on existing disposals, and the new tables start empty.
 --  * asset_disposals: `disposal_date` stays the actual date. `accounting_date` is set only when the period of the actual date is closed (NULL = disposal_date).
 --    Proceeds come from exactly one source: the linked sale document, a recognised receivable (an insurance claim, for example), or an unlinked cash account.
 --  * asset_depreciation_adjustments + lines: one posted journal each. The depreciation rows already posted are never edited; the effective depreciation of a row is its
 --    amount plus its adjustment lines (asset_effective_depreciation()).
 --  * asset_cost_corrections: the registered cost before and after, with the evidence checked against the general ledger.
+--  * cash_flow_presentation_exemptions: years already closed today keep the cash flow statement they were closed with. Collected proceeds of asset disposals are shown as
+--    investing in every other year.
 --  * asset_restatement_links: the approved restatement (migration 143) that carries the comparative figures of each closed year a MATERIAL prior-period error affects.
 -- Rollback (only while asset_depreciation_adjustments and asset_cost_corrections are empty; otherwise the register would no longer equal the ledger):
---   DROP TABLE asset_restatement_links, asset_depreciation_adjustment_lines, asset_depreciation_adjustments, asset_cost_corrections;
+--   DROP TABLE cash_flow_presentation_exemptions, asset_restatement_links, asset_depreciation_adjustment_lines, asset_depreciation_adjustments, asset_cost_corrections;
 --   DROP FUNCTION asset_effective_depreciation(UUID,UUID,DATE); DROP FUNCTION asset_correction_append_only();
 --   ALTER TABLE asset_disposals DROP COLUMN accounting_date, DROP COLUMN source_obligation_id, DROP COLUMN proceeds_cash_account_id, DROP COLUMN prior_period_materiality,
 --     DROP COLUMN prior_period_basis, DROP COLUMN retained_earnings_account_id;
@@ -121,3 +123,13 @@ CREATE FUNCTION asset_effective_depreciation(p_company UUID, p_asset UUID, p_thr
                      JOIN asset_depreciation_entries e ON e.id = l.depreciation_entry_id AND e.company_id = l.company_id
                     WHERE l.company_id = p_company AND e.asset_id = p_asset AND e.status = 'posted' AND (p_through IS NULL OR e.period_end <= p_through)), 0)
 $$;
+
+-- One row per fiscal year closed before the investing presentation of collected disposal proceeds existed: its statement stays exactly as it was closed.
+CREATE TABLE cash_flow_presentation_exemptions (
+  fiscal_year_id UUID        PRIMARY KEY,
+  company_id     UUID        NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  FOREIGN KEY (fiscal_year_id, company_id) REFERENCES fiscal_years(id, company_id) ON DELETE RESTRICT
+);
+INSERT INTO cash_flow_presentation_exemptions (fiscal_year_id, company_id) SELECT id, company_id FROM fiscal_years WHERE status = 'closed';
+CREATE TRIGGER cash_flow_presentation_exemptions_append_only BEFORE UPDATE OR DELETE ON cash_flow_presentation_exemptions FOR EACH ROW EXECUTE FUNCTION asset_correction_append_only();

@@ -4,6 +4,7 @@ import pool from '../../db/pool';
 import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import { getAuthenticatedContext, requireActiveCompany, requireAuth, requireCapability } from '../auth/auth.middleware';
 import { requireSameOrigin } from '../auth/origin.middleware';
+import { classificationEvidence, closedYearImpact, FirstClassificationIssue } from './closed-year-first-classification';
 
 export const accountClassificationRouter = Router();
 
@@ -69,6 +70,15 @@ export const CLASSIFICATION_CLOSED_YEAR_CODE='ACCOUNT_CLASSIFICATION_CLOSED_YEAR
 export class ClassificationClosedYearError extends Error{
   constructor(readonly fiscalYears:Array<{id:string;name:string}>){super('Account classification is locked by a closed fiscal year');}
 }
+/** The first category of an unmapped account with closed-year activity was refused; `details` carries the years and the reason. */
+export class FirstClassificationError extends Error{
+  constructor(readonly code:string,message:string,readonly details:Record<string,unknown>={}){super(message);}
+}
+const FIRST_CLASSIFICATION_MESSAGES:Record<FirstClassificationIssue['code'],string>={
+  ACCOUNT_FIRST_CLASSIFICATION_PACKAGE_APPROVED:'The annual package of a closed year that uses this account is approved',
+  ACCOUNT_FIRST_CLASSIFICATION_PACKAGE_FINALIZED:'The annual package of a closed year that uses this account is finalized and its cash flow is available',
+  ACCOUNT_FIRST_CLASSIFICATION_CHANGES_STATEMENT:'The classification would change a cash flow that is already available for a closed year',
+};
 
 /**
  * P2-F1/F2: closed-year statements are computed from the account's CURRENT classification, so a classification change on an account
@@ -211,6 +221,53 @@ export class AccountClassificationService{
       client.release();
     }
   }
+
+  /**
+   * Owner policy 6 (PR-2): the first cash flow category of an account that has none, although a closed year uses it. Everything else about the account stays locked, and an
+   * existing category can never be replaced here. The years are locked FOR UPDATE first, so a close or a package finalization cannot run beside it. Without `confirm` the
+   * whole transaction is rolled back and only its effect is returned.
+   */
+  async firstClosedYearCashFlow(companyId:string,actor:string,id:string,category:CashFlowCategory,reason:string|null,confirm:boolean){
+    const client=await this.db.connect();
+    try{
+      await client.query('BEGIN');
+      const before=(await client.query<AccountClassification>(
+        `SELECT id,company_id,code,name,name_ar,name_en,account_type,parent_account_id,is_active,statement_category,is_contra,cash_role,cash_flow_category,created_at,updated_at
+         FROM accounts WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+        [id,companyId],
+      )).rows[0];
+      if(!before)throw new ClassificationNotFoundError();
+      await client.query('SELECT id FROM fiscal_years WHERE company_id=$1 ORDER BY start_date,id FOR UPDATE',[companyId]);
+      const years=await closedYearsWithActivity(client,companyId,id);
+      if(!years.length)throw new FirstClassificationError('ACCOUNT_FIRST_CLASSIFICATION_NOT_NEEDED','No closed year uses this account; use the ordinary classification');
+      if(before.cash_flow_category!=='unmapped')throw new ClassificationClosedYearError(years);
+      let after=before;
+      const {impact,issues}=await closedYearImpact(client,companyId,years,async()=>{
+        after=(await client.query<AccountClassification>(
+          `UPDATE accounts SET cash_flow_category=$3,updated_at=NOW() WHERE id=$1 AND company_id=$2 AND cash_flow_category='unmapped'
+           RETURNING id,company_id,code,name,name_ar,name_en,account_type,parent_account_id,is_active,statement_category,is_contra,cash_role,cash_flow_category,created_at,updated_at`,
+          [id,companyId,category],
+        )).rows[0]!;
+      });
+      if(!confirm){
+        const evidence=await classificationEvidence(client,companyId,id);
+        await client.query('ROLLBACK');
+        return{account:before,cash_flow_category:category,fiscal_years:impact,issues,evidence,applied:false};
+      }
+      if(issues.length)throw new FirstClassificationError(issues[0]!.code,FIRST_CLASSIFICATION_MESSAGES[issues[0]!.code],{fiscal_years:issues[0]!.fiscal_years,impact});
+      await this.audit.logEvent({
+        company_id:companyId,actor_user_id:actor,action:'account.cash_flow.first_classification',entity_type:'account',entity_id:id,
+        before_data:before as never,after_data:{...after,closed_year_impact:impact} as never,reason:reason!,
+      },client);
+      await client.query('COMMIT');
+      return{account:after,cash_flow_category:category,fiscal_years:impact,issues,applied:true};
+    }catch(error){
+      await client.query('ROLLBACK');
+      throw error;
+    }finally{
+      client.release();
+    }
+  }
 }
 
 const service=(res:Response)=>{
@@ -223,6 +280,7 @@ const handle=(error:unknown,res:Response)=>{
   if(error instanceof ClassificationClosedYearError){
     res.status(409).json({error:error.message,code:CLASSIFICATION_CLOSED_YEAR_CODE,fiscal_years:error.fiscalYears});return;
   }
+  if(error instanceof FirstClassificationError){res.status(409).json({error:error.message,code:error.code,...error.details});return;}
   throw error;
 };
 
@@ -252,6 +310,24 @@ accountClassificationRouter.patch(
       if(!UUID.test(req.params.id)||!input)throw new ClassificationValidationError('Invalid request');
       const s=service(res);
       if(s)res.json(await s.update(context(req).activeCompanyId,context(req).user.id,req.params.id,input));
+    }catch(error){handle(error,res);}
+  }),
+);
+
+/** `confirm:false` returns the effect on each closed year and the entries to decide from; `confirm:true` needs a reason and applies it. */
+accountClassificationRouter.post(
+  '/accounts/:id/first-cash-flow-classification',
+  requireSameOrigin,
+  ...base,
+  requireCapability('accounting.chart.edit'),
+  requireCapability('fiscal_year.close'),
+  route(async(req,res)=>{
+    try{
+      const body=bodyObject(req.body),category=body?.cash_flow_category,confirm=body?.confirm,reason=typeof body?.reason==='string'?body.reason.trim():null;
+      if(!UUID.test(req.params.id)||!body||!Object.keys(body).every(key=>['cash_flow_category','confirm','reason'].includes(key))||!isCashFlowCategory(category)||category==='unmapped'
+        ||typeof confirm!=='boolean'||(confirm&&!reason)||(reason?.length??0)>2000)throw new ClassificationValidationError('Invalid request');
+      const s=service(res);
+      if(s)res.json(await s.firstClosedYearCashFlow(context(req).activeCompanyId,context(req).user.id,req.params.id,category,reason,confirm));
     }catch(error){handle(error,res);}
   }),
 );

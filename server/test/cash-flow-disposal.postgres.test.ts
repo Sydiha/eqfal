@@ -57,6 +57,20 @@ describeDatabase('cash flow of asset disposals (PostgreSQL)', () => {
     expect((await co.trialBalance())['REV']).toBe(-1500);
   });
 
+  it('a year already closed when the presentation was introduced keeps the statement it was closed with', async () => {
+    const { co, fx, asset } = await company('cfd5');
+    const sale = await fx.sale('2026-01-20', '1000.00', '0.00');
+    ok(await sale.recognise(), 200);
+    ok(await fx.dispose(asset, { disposal_type: 'sale', disposal_date: '2026-01-20', disposal_proceeds: '1000.00', source_sale_document_id: sale.document }));
+    ok(await fx.post(asset, { result_account_id: co.a.loss }), 200);
+    await fx.collect(sale.obligation, '1000.00', '2026-02-01');
+    await h.q("UPDATE fiscal_years SET status='closed' WHERE id=$1", [co.fy]);
+    expect(await flows(co)).toEqual({ ...base, 'investing:FA:asset_disposal': 1000 });
+    await h.q('INSERT INTO cash_flow_presentation_exemptions(fiscal_year_id,company_id) VALUES($1,$2)', [co.fy, co.id]);
+    expect(await flows(co)).toEqual({ ...base, 'operating:AR': 1000 });
+    await expect(h.q('DELETE FROM cash_flow_presentation_exemptions WHERE fiscal_year_id=$1', [co.fy])).rejects.toThrow('append-only');
+  });
+
   it('insurance claims and cash disposals are investing too, whatever the category of the gain account', async () => {
     const { co, fx, asset } = await company('cfd3');
     const claim = (await h.q<{ id: string }>("INSERT INTO obligations(company_id,direction,counterparty_id,original_amount,recognized_on,verification_status,source_type,created_by_user_id) VALUES($1,'receivable',$2,900,'2026-01-20','confirmed','manual',$3) RETURNING id", [co.id, co.customer, co.owner.id]))[0]!.id;

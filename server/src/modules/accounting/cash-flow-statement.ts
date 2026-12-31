@@ -78,8 +78,8 @@ export async function computeCashFlowStatement(db:QueryRunner,companyId:string,f
 
 class CashFlowEngine{
   async compute(client:QueryRunner,companyId:string,fiscalYearId:string,start?:string,end?:string){
-    const year=(await client.query<{start_date:string;end_date:string}&CutoverBounds>(
-      `SELECT start_date::text,end_date::text,${CUTOVER_BOUNDS_SQL} FROM fiscal_years WHERE id=$1 AND company_id=$2`,
+    const year=(await client.query<{start_date:string;end_date:string;disposals_exempt:boolean}&CutoverBounds>(
+      `SELECT start_date::text,end_date::text,status='closed' AND EXISTS(SELECT 1 FROM cash_flow_presentation_exemptions x WHERE x.fiscal_year_id=fiscal_years.id) disposals_exempt,${CUTOVER_BOUNDS_SQL} FROM fiscal_years WHERE id=$1 AND company_id=$2`,
       [fiscalYearId,companyId],
     )).rows[0];
     if(!year)throw new CashFlowNotFoundError();
@@ -106,7 +106,8 @@ class CashFlowEngine{
     const grouped:Record<Exclude<CashFlowCategory,'unmapped'>,Map<string,CashFlowRow>>={operating:new Map(),investing:new Map(),financing:new Map()};
     const blockers:CashFlowBlocker[]=[];
     const investingShares=await this.investingShares(client,companyId,[...journals.values()]);
-    const disposals=await this.disposalProceeds(client,companyId,[...journals.values()],to);
+    // A year closed before this presentation existed keeps the statement it was closed with.
+    const disposals=await this.disposalProceeds(client,companyId,year.disposals_exempt?[]:[...journals.values()],to);
     for(const [id,shares] of disposals.settlements)investingShares.set(id,[...(investingShares.get(id)??[]),...shares]);
     const excluded=this.reversedPairs(journals,investingShares,disposals.direct);
     for(const [id,journal] of journals)if(!excluded.has(id))this.classify(journal,grouped,blockers,investingShares.get(id),disposals.direct.get(id));
@@ -259,7 +260,7 @@ class CashFlowEngine{
            SELECT settled.*,COALESCE(SUM(amount) OVER (PARTITION BY COALESCE(obligation_id,document_id) ORDER BY transaction_date,created_at,id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) paid_before FROM settled
          )
          SELECT j.id settlement_journal_id,s.amount::text payment,s.paid_before::text,
-                COALESCE((SELECT o.original_amount+obligation_adjustment_net(o.id,o.company_id,NULL) FROM obligations o WHERE o.id=s.obligation_id AND o.company_id=$1),(SELECT d.total_amount FROM documents d WHERE d.id=s.document_id AND d.company_id=$1))::numeric(18,2)::text gross,
+                COALESCE((SELECT o.original_amount+obligation_adjustment_net(o.id,o.company_id,$3::date) FROM obligations o WHERE o.id=s.obligation_id AND o.company_id=$1),(SELECT d.total_amount FROM documents d WHERE d.id=s.document_id AND d.company_id=$1))::numeric(18,2)::text gross,
                 x.account_id,x.code,x.name,x.name_ar,x.name_en,SUM(x.proceeds)::numeric(18,2)::text total
            FROM journal_entries j JOIN ordered s ON s.id=j.source_id AND s.source_type=j.source_type
            JOIN sold x ON CASE WHEN s.obligation_id IS NOT NULL THEN x.obligation_id=s.obligation_id ELSE x.obligation_id IS NULL AND x.document_id=s.document_id END
