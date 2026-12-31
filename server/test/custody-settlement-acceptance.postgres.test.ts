@@ -50,6 +50,7 @@ describeDatabase('custody and multi-obligation settlement: financial cycle accep
     const cp = async (name: string, type: string) => (await h.q<{ id: string }>('INSERT INTO counterparties(company_id,name,type,created_by_user_id) VALUES($1,$2,$3,$4) RETURNING id', [id, name, type, owner.id]))[0]!.id;
     const co = { id, owner, holder, fy, a, bank, batch, supplier: await cp('Supplier', 'supplier'), otherSupplier: await cp('Other supplier', 'supplier'), customer: await cp('Customer', 'customer') };
     await req(co, 'PUT', '/custody/account-mapping', { account_id: a.custody }).then((r) => ok(r, 200));
+    await h.mapVat(id, owner.id, { output: a.vatOut, input: a.vatIn });
     return co;
   }
   type Co = Awaited<ReturnType<typeof setup>>;
@@ -115,6 +116,13 @@ describeDatabase('custody and multi-obligation settlement: financial cycle accep
         await journal(co, date, lines, { source_type: 'custody_allocation', source_id: allocationId });
         return allocationId;
       };
+      // VAT treatment: reviewed input VAT of the two taxable documents, none for the third (a document is posted only after its VAT review)
+      const review = (document: string, date: string, taxable: string, vat: string, treatment = 'standard') => req(co, 'PUT', `/documents/${document}/vat-review`, vat === '0.00'
+        ? { tax_date: date, treatment, taxable_amount: taxable, vat_amount: vat, review_status: 'reviewed', recoverability_status: 'fully_recoverable', recoverable_vat_amount: '0.00' }
+        : { tax_date: date, treatment, taxable_amount: taxable, vat_amount: vat, review_status: 'reviewed', recoverability_status: 'fully_recoverable', recoverable_vat_amount: vat });
+      ok(await review(docs.a, '2026-01-20', '1000.00', '150.00'), 200);
+      ok(await review(docs.b, '2026-01-22', '500.00', '75.00'), 200);
+      ok(await review(docs.c, '2026-01-25', `${C_PART}.00`, '0.00', 'out_of_scope'), 200);
       await alloc(docs.a, `${A}.00`, '2026-01-20', [[co.a.expense, '1000.00', '0'], [co.a.vatIn, '150.00', '0', 'VAT_INPUT'], [co.a.custody, '0', `${A}.00`]]);
       await alloc(docs.b, `${B}.00`, '2026-01-22', [[co.a.expense, '500.00', '0'], [co.a.vatIn, '75.00', '0', 'VAT_INPUT'], [co.a.custody, '0', `${B}.00`]]);
       const cAlloc = await alloc(docs.c, `${C_PART}.00`, '2026-01-25', [[co.a.expense, `${C_PART}.00`, '0'], [co.a.custody, '0', `${C_PART}.00`]]);
@@ -132,13 +140,7 @@ describeDatabase('custody and multi-obligation settlement: financial cycle accep
       ok(await req(co, 'POST', `/custodies/${custody}/returns`, { bank_transaction_id: back }));
       await journal(co, '2026-02-05', [[co.a.bank, `${RETURNED}.00`, '0'], [co.a.custody, '0', `${RETURNED}.00`]], { source_type: 'custody_return', source_id: await matchOf(back, 'custody_return') });
 
-      // VAT treatment: reviewed input VAT of the two taxable documents, none for the third; the quarter's VAT report must agree with the ledger input VAT account
-      const review = (document: string, date: string, taxable: string, vat: string, treatment = 'standard') => req(co, 'PUT', `/documents/${document}/vat-review`, vat === '0.00'
-        ? { tax_date: date, treatment, taxable_amount: taxable, vat_amount: vat, review_status: 'reviewed', recoverability_status: 'fully_recoverable', recoverable_vat_amount: '0.00' }
-        : { tax_date: date, treatment, taxable_amount: taxable, vat_amount: vat, review_status: 'reviewed', recoverability_status: 'fully_recoverable', recoverable_vat_amount: vat });
-      ok(await review(docs.a, '2026-01-20', '1000.00', '150.00'), 200);
-      ok(await review(docs.b, '2026-01-22', '500.00', '75.00'), 200);
-      ok(await review(docs.c, '2026-01-25', `${C_PART}.00`, '0.00', 'out_of_scope'), 200);
+      // The quarter's VAT report must agree with the ledger input VAT account.
       const q1 = ok(await req(co, 'POST', '/vat-periods', { fiscal_year_id: co.fy, period_start: '2026-01-01', period_end: '2026-03-31' }));
       ok(await req(co, 'POST', `/vat-periods/${q1.id}/close`, {}), 200);
       const vatReport = ok(await req(co, 'GET', `/vat-periods/${q1.id}/report`), 200);

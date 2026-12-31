@@ -25,6 +25,7 @@ describeDatabase('monthly close with partially recoverable VAT (PostgreSQL)', ()
       ar: await h.account(id, 'AR', 'asset', 'current_asset'), ap: await h.account(id, 'AP', 'liability', 'current_liability'), vatIn: await h.account(id, 'VATIN', 'asset', 'current_asset'),
       vatOut: await h.account(id, 'VATOUT', 'liability', 'current_liability'), revenue: await h.account(id, 'REV', 'revenue', 'revenue'), expense: await h.account(id, 'EXP', 'expense', 'operating_expense'),
     };
+    await h.mapVat(id, owner.id, { output: a.vatOut, input: a.vatIn });
     const party = async (type: string) => (await h.q<{ id: string }>('INSERT INTO counterparties(company_id,name,type,created_by_user_id) VALUES($1,$2,$2,$3) RETURNING id', [id, type, owner.id]))[0]!.id;
     return { id, owner, req, fy, a, supplier: await party('supplier'), customer: await party('customer') };
   }
@@ -32,7 +33,7 @@ describeDatabase('monthly close with partially recoverable VAT (PostgreSQL)', ()
   type Line = [account: string, debit: string, credit: string, memo?: string];
 
   /** One approved 1,150 document (1,000 + VAT 150), reviewed, recognised and posted through the real routes. */
-  async function document(co: Co, type: 'sale' | 'purchase' | 'expense', month: string, recoverability: { status: string; amount: string } | null, lines: Line[]) {
+  async function document(co: Co, type: 'sale' | 'purchase' | 'expense', month: string, recoverability: { status: string; amount: string } | null, lines: Line[], refused?: string) {
     const date = `2026-${month}-10`; const party = type === 'sale' ? co.customer : co.supplier;
     const doc = (await h.q<{ id: string }>("INSERT INTO documents(company_id,uploaded_by_user_id,original_filename,mime_type,size_bytes,storage_key,sha256,status,document_type,document_date,total_amount,counterparty_id) VALUES($1,$2,'d.pdf','application/pdf',10,$3,$4,'approved',$5,$6,1150,$7) RETURNING id",
       [co.id, co.owner.id, `k-${randomUUID()}`, randomUUID().replace(/-/g, '').padEnd(64, '0'), type, date, party]))[0]!.id;
@@ -41,7 +42,8 @@ describeDatabase('monthly close with partially recoverable VAT (PostgreSQL)', ()
     const obligation = ok(await co.req('POST', '/obligations', { direction: type === 'sale' ? 'receivable' : 'payable', counterparty_id: party, document_id: doc, original_amount: '1150.00', recognized_on: date, verification_status: 'confirmed', source_type: 'document' }));
     const journal = ok(await co.req('POST', '/journals', { fiscal_year_id: co.fy, accounting_date: date, description: 'Recognition', source_type: 'obligation', source_id: obligation.id }));
     ok(await co.req('PUT', `/journals/${journal.id}/lines`, { lines: lines.map(([account_id, debit, credit, memo]) => ({ account_id, debit, credit, memo: memo ?? null })) }, { 'if-match': String(journal.version ?? 1) }), 200);
-    ok(await co.req('POST', `/journals/${journal.id}/post`, {}), 200);
+    const posted = await co.req('POST', `/journals/${journal.id}/post`, {});
+    if (refused) expect({ status: posted.status, code: posted.json.code }).toEqual({ status: 400, code: refused }); else ok(posted, 200);
     return doc;
   }
   async function month(co: Co, m: string) {
@@ -63,15 +65,16 @@ describeDatabase('monthly close with partially recoverable VAT (PostgreSQL)', ()
     expect.soft(await month(co, '03'), 'non-recoverable').toEqual(closes);
   });
 
+  // Since migration 152 the wrong entry is refused when it is posted, not only when the month closes; the unposted document still keeps the month open.
   it('keeps the month open while recoverability is undecided', async () => {
     const co = await setup('undecided');
-    await document(co, 'purchase', '01', null, [[co.a.expense, '1000.00', '0'], [co.a.vatIn, '150.00', '0'], [co.a.ap, '0', '1150.00']]);
+    await document(co, 'purchase', '01', null, [[co.a.expense, '1000.00', '0'], [co.a.vatIn, '150.00', '0'], [co.a.ap, '0', '1150.00']], 'VAT_RECOVERABILITY_REQUIRED');
     expect(await month(co, '01')).toEqual({ ledger: 1, vat: 1, ready: false, close: 409 });
   });
 
   it('refuses a ledger that claims VAT the review marked as not recoverable', async () => {
     const co = await setup('overclaim');
-    await document(co, 'purchase', '01', { status: 'non_recoverable', amount: '0.00' }, [[co.a.expense, '1000.00', '0'], [co.a.vatIn, '150.00', '0', 'VAT_INPUT'], [co.a.ap, '0', '1150.00']]);
+    await document(co, 'purchase', '01', { status: 'non_recoverable', amount: '0.00' }, [[co.a.expense, '1000.00', '0'], [co.a.vatIn, '150.00', '0', 'VAT_INPUT'], [co.a.ap, '0', '1150.00']], 'VAT_LINE_MISMATCH');
     expect(await month(co, '01')).toMatchObject({ ledger: 1, ready: false, close: 409 });
   });
 

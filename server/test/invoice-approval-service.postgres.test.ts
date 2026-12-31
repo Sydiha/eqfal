@@ -340,7 +340,7 @@ describeDatabase('invoice approval + account mappings (PostgreSQL)', () => {
     beforeAll(async () => { F = await company('f'); });
     it('starts empty (nothing invented) and reports every key missing', async () => {
       expect(await mappings.list(F.id)).toEqual([]);
-      expect(await mappings.missingKeys(F.id)).toHaveLength(6);
+      expect(await mappings.missingKeys(F.id)).toHaveLength(7);
     });
     it('rejects an account of the wrong type for the key', async () => {
       await expect(mappings.set(F.id, approver, 'sales_revenue', F.acct)).rejects.toMatchObject({ code: 'INVOICE_VALIDATION' });

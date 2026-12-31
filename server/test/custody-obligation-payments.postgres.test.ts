@@ -48,6 +48,7 @@ describeDatabase('custody obligation payments and reversal (PostgreSQL)', () => 
     const cp = async (name: string, type: string) => (await h.q<{ id: string }>('INSERT INTO counterparties(company_id,name,type,created_by_user_id) VALUES($1,$2,$3,$4) RETURNING id', [id, name, type, owner.id]))[0]!.id;
     const co = { id, owner, holder, fy, a, bank, batch, supplier: await cp('Supplier', 'supplier'), otherSupplier: await cp('Other supplier', 'supplier'), customer: await cp('Customer', 'customer') };
     await req(co, 'PUT', '/custody/account-mapping', { account_id: a.custody }).then((r) => ok(r, 200));
+    await h.mapVat(id, owner.id, { output: a.vatOut, input: a.vatIn });
     return co;
   }
   type Co = Awaited<ReturnType<typeof setup>>;
@@ -100,6 +101,8 @@ describeDatabase('custody obligation payments and reversal (PostgreSQL)', () => 
     const doc = await vatExpenseDoc(co, total, date);
     if (num(vat) > 0) {
       ok(await req(co, 'PUT', `/documents/${doc}/vat-review`, { tax_date: date, treatment: 'standard', taxable_amount: net, vat_amount: vat, review_status: 'reviewed', recoverability_status: 'fully_recoverable', recoverable_vat_amount: vat }), 200);
+    } else {
+      ok(await req(co, 'PUT', `/documents/${doc}/vat-review`, { tax_date: date, treatment: 'exempt', taxable_amount: net, vat_amount: '0.00', review_status: 'reviewed' }), 200);
     }
     const ob = ok(await req(co, 'POST', '/obligations', { direction: 'payable', counterparty_id: co.supplier, document_id: doc, original_amount: total, recognized_on: date, verification_status: 'confirmed', source_type: 'document' })).id as string;
     const lines: Array<[string, string, string] | [string, string, string, string]> = [[debitAccount, net, '0']];
@@ -673,6 +676,7 @@ describeDatabase('custody obligation payments and reversal (PostgreSQL)', () => 
     expect([bal(rows, co.a.ap), bal(rows, payer.payable), bal(rows, co.a.custody)]).toEqual([0, -1000, 2000]);
     // an expense recognised directly by an approved personal payment is fully paid too: it is not offered to the bank as an open candidate
     const direct = await vatExpenseDoc(co, '70.00', '2026-01-10');
+    ok(await req(co, 'PUT', `/documents/${direct}/vat-review`, { tax_date: '2026-01-10', treatment: 'exempt', taxable_amount: '70.00', vat_amount: '0.00', review_status: 'reviewed' }), 200);
     const listed = async () => (ok(await req(co, 'GET', `/bank-transactions/${await bankTx(co, '2026-03-01', '-70.00')}/match-candidates`), 200).documents as any[]).some((d) => d.id === direct);
     expect(await listed()).toBe(true);
     const id = ok(await req(co, 'POST', '/personal-payments', { payer_id: payer.id, treatment: 'new_expense', payment_date: '2026-01-10', amount: '70.00', purpose: 'Fuel', document_id: direct, expense_account_id: co.a.expense })).payment.id as string;

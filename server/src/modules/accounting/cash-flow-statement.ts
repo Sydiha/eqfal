@@ -54,8 +54,8 @@ export class CashFlowStatementService{
  * the report itself is refused. Runs on the caller's pool or transaction client; anything other than a statement refusal is a real failure and is rethrown.
  */
 export type CashFlowAvailability={available:boolean;blockers:Array<{code:string;count:number}>};
-export async function cashFlowAvailability(db:QueryRunner,companyId:string,fiscalYearId:string):Promise<CashFlowAvailability>{
-  try{await computeCashFlowStatement(db,companyId,fiscalYearId);return{available:true,blockers:[]};}
+export async function cashFlowAvailability(db:QueryRunner,companyId:string,fiscalYearId:string,start?:string):Promise<CashFlowAvailability>{
+  try{await computeCashFlowStatement(db,companyId,fiscalYearId,start);return{available:true,blockers:[]};}
   catch(error){
     if(error instanceof CashFlowClassificationError){
       const count=(test:(blocker:CashFlowBlocker)=>boolean)=>new Set(error.blockers.filter(test).map(blocker=>blocker.journal_id)).size;

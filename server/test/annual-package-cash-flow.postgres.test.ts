@@ -55,16 +55,24 @@ describeDatabase('annual package: real availability of the cash flow statement (
     expect((again.json.blockers ?? []).filter((b: string) => b.startsWith('cash_flow'))).toEqual([]);
   });
 
-  it('a journal mixing activities is reported as ambiguous, and does not stop the fiscal-year close', async () => {
+  // Owner decision 2026-12-31 (G-15, PR-3): a refused cash flow statement blocks the year close; the way out is to reverse the mixed journal and post one journal per activity.
+  it('a journal mixing activities is reported as ambiguous and blocks the fiscal-year close until it is split', async () => {
     const co = await ledgerCompany(h, 'g21b');
     ok(await co.journal('2026-01-01', [[co.a.bank, '50000.00', '0'], [co.a.capital, '0', '50000.00']]), 200);
-    ok(await co.journal('2026-02-10', [[co.a.bank, '5000.00', '0'], [co.a.expense, '3000.00', '0'], [co.a.fa, '0', '8000.00']]), 200);
+    const mixed = ok(await co.journal('2026-02-10', [[co.a.bank, '5000.00', '0'], [co.a.expense, '3000.00', '0'], [co.a.fa, '0', '8000.00']]), 200);
     const r = await readiness(co);
     expect(r.cash_flow_statement).toEqual({ status: 'blocked', blocker_count: 1, blockers: ['cash_flow_ambiguous_journals'] });
+    const cashFindings = async (client: Awaited<ReturnType<typeof h.db.connect>>) => {
+      const close = await getFiscalYearCloseReadiness(client, co.id, { id: co.fy, start_date: '2026-01-01', end_date: '2026-12-31' });
+      return close.blockers.filter((finding) => finding.code.includes('cash_flow'));
+    };
     const client = await h.db.connect();
     try {
-      const close = await getFiscalYearCloseReadiness(client, co.id, { id: co.fy, start_date: '2026-01-01', end_date: '2026-12-31' });
-      expect([...close.blockers, ...close.warnings].map((finding) => finding.code).filter((code) => code.includes('cash_flow'))).toEqual([]);
+      expect(await cashFindings(client)).toEqual([{ code: 'cash_flow_ambiguous_journals', count: 1 }]);
+      ok(await co.req('POST', `/journals/${mixed.id}/reverse`, { accounting_date: '2026-02-28', reason: 'Mixed activities' }));
+      ok(await co.journal('2026-02-10', [[co.a.bank, '8000.00', '0'], [co.a.fa, '0', '8000.00']]), 200);
+      ok(await co.journal('2026-02-10', [[co.a.expense, '3000.00', '0'], [co.a.bank, '0', '3000.00']]), 200);
+      expect(await cashFindings(client)).toEqual([]);
     } finally { client.release(); }
   });
 

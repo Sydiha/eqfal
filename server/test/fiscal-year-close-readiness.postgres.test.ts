@@ -311,6 +311,8 @@ describeDatabase('Fiscal-year close readiness gate with PostgreSQL', () => {
       await pool.query(
         "INSERT INTO opening_balance_reviews(company_id,fiscal_year_id,prepared_by,status,submitted_by,submitted_at,approved_by,approved_at,journal_entry_id) VALUES($1,$2,$3,'approved',$3,NOW(),$3,NOW(),$4)",
         [w.company, w.fy, userId, opening]);
+      // The months of this fixture were closed on top of that opening balance (a month closed before it must be revalidated: monthly-revalidation.postgres.test.ts).
+      await pool.query('UPDATE monthly_close_periods SET updated_at=clock_timestamp() WHERE fiscal_year_id=$1', [w.fy]);
     }
 
     it('first live year: an approved historical opening balance still suffices, even with an earlier open year', async () => {

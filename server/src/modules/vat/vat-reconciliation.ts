@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
-import { halalasToNumber, loadInvoiceVatReconciliation, toHalalas, VatInvoiceReconciliationRow } from './vat-invoice';
+import { fromHalalas, halalasToNumber, loadInvoiceVatReconciliation, toHalalas, VatInvoiceReconciliationRow } from './vat-invoice';
+import { VatIntegrityView, VatLedgerIntegrity, integrityView, loadVatLedgerIntegrity } from './vat-ledger-integrity';
 import { adjustmentSign, loadInvoiceAdjustmentVat, VatInvoiceAdjustmentRow } from './vat-invoice-adjustment';
 
 type QueryRunner = Pick<Pool, 'query'>;
@@ -20,6 +21,8 @@ export interface VatReconciliation {
   invoices?:VatInvoiceReconciliationRow[];
   /** Approved externally issued credit/debit notes dated in the period (F4): credit notes reduce, debit notes increase the figures above. Present only when there are any. */
   invoice_adjustments?:VatInvoiceAdjustmentRow[];
+  /** VAT-registered companies (G-04): the statuses and ledger figures above come from the VAT accounts, and every difference and timing item is listed here. */
+  integrity?:VatIntegrityView;
 }
 
 /** Unresolved recoverability is deliberately excluded: readiness reports that control separately. */
@@ -83,7 +86,7 @@ async function loadDocumentVatReconciliation(db:QueryRunner,companyId:string,per
  * recoverable and, in V2 always zero, non-recoverable). With no reviewed invoice in the period the result is exactly the
  * document-only result. Invoice figures are exact (halalas) and count towards the same totals and counts.
  */
-export async function loadVatReconciliation(db:QueryRunner,companyId:string,periodStart:string,periodEnd:string):Promise<VatReconciliation>{
+async function loadMemoVatReconciliation(db:QueryRunner,companyId:string,periodStart:string,periodEnd:string):Promise<VatReconciliation>{
  const base=await loadDocumentVatReconciliation(db,companyId,periodStart,periodEnd);
  const invoices=await loadInvoiceVatReconciliation(db,companyId,periodStart,periodEnd,'tax_date');
  const notes=await loadInvoiceAdjustmentVat(db,companyId,periodStart,periodEnd);
@@ -111,4 +114,29 @@ export async function loadVatReconciliation(db:QueryRunner,companyId:string,peri
   totals:{...base.totals,reviewed_output_vat:output,ledger_output_vat:ledgerOutput,output_difference:plus(base.totals.output_difference,reviewed-ledger),...input},
   counts:{total_in_scope:base.counts.total_in_scope+invoices.length+notes.length,reconciled:base.counts.reconciled+reconciled,unreconciled:base.counts.unreconciled+invoices.length+notes.length-reconciled},
   ...(invoices.length?{invoices}:{}),...(notes.length?{invoice_adjustments:notes}:{})};
+}
+
+/** Memo-based result, replaced item by item by the ledger check of the VAT accounts where that check applies. */
+export async function loadVatReconciliation(db:QueryRunner,companyId:string,periodStart:string,periodEnd:string):Promise<VatReconciliation>{
+ const base=await loadMemoVatReconciliation(db,companyId,periodStart,periodEnd);
+ const integrity=await loadVatLedgerIntegrity(db,companyId,periodStart,periodEnd);
+ return integrity?withLedgerIntegrity(base,integrity):base;
+}
+
+function withLedgerIntegrity(base:VatReconciliation,integrity:VatLedgerIntegrity):VatReconciliation{
+ const byId=new Map(integrity.items.map(item=>[`${item.subject_type}:${item.subject_id}`,item]));
+ const overlay=<T extends {journal_entry_id:string|null;ledger_vat_amount:string|null;reconciliation_status:VatReconciliationStatus}>(row:T,key:string,output:boolean,sign=1n):T=>{
+  const item=byId.get(key);if(!item)return row;
+  const posted=toHalalas(output?item.posted_output:item.posted_input)*sign;
+  const status:VatReconciliationStatus=item.status==='reconciled'||item.status==='timing_difference'?'reconciled':item.status==='not_recognised'?'missing_posted_journal':'vat_amount_mismatch';
+  return{...row,ledger_vat_amount:row.journal_entry_id===null&&posted===0n?null:fromHalalas(posted),reconciliation_status:status};
+ };
+ const t=integrity.totals,n=(value:string)=>halalasToNumber(toHalalas(value)),difference=(side:'output'|'input')=>halalasToNumber(toHalalas(t[`reported_${side}`])-toHalalas(t[`posted_${side}`]));
+ const ok=integrity.items.length-integrity.unresolved.length;
+ return{...base,
+  documents:base.documents.map(d=>overlay(d,`document:${d.document_id}`,d.document_type==='sale')),
+  ...(base.invoices?{invoices:base.invoices.map(i=>overlay(i,`invoice:${i.invoice_id}`,i.direction!=='purchase'))}:{}),
+  ...(base.invoice_adjustments?{invoice_adjustments:base.invoice_adjustments.map(a=>overlay(a,`invoice_adjustment:${a.adjustment_id}`,a.direction!=='purchase',adjustmentSign(a.adjustment_type)))}:{}),
+  totals:{reviewed_output_vat:n(t.reported_output),reviewed_input_vat:n(t.gross_input),gross_reviewed_input_vat:n(t.gross_input),recoverable_input_vat:n(t.reported_input),non_recoverable_input_vat:halalasToNumber(toHalalas(t.gross_input)-toHalalas(t.reported_input)),ledger_output_vat:n(t.posted_output),ledger_input_vat:n(t.posted_input),output_difference:difference('output'),input_difference:difference('input')},
+  counts:{total_in_scope:integrity.items.length,reconciled:ok,unreconciled:integrity.unresolved.length},integrity:integrityView(integrity)};
 }

@@ -7,6 +7,9 @@ import { CashFlowAvailability, cashFlowAvailability } from '../accounting/cash-f
 import { AnnualClosingDomain, AnnualClosingResponse, ReadinessState } from './annual-closing.types';
 import { expectedMonthlyPeriods } from '../../shared/expected-monthly-periods';
 import { CompanyReconciliation, UNRESOLVED_BANK_TRANSACTION_SQL, evaluateCompanyBankReconciliation } from '../banking/bank-reconciliation-core';
+import { loadCloseCompleteness, monthsToRevalidate } from '../monthly-close/close-completeness';
+import { loadVatLedgerIntegrity } from '../vat/vat-ledger-integrity';
+import { loadVatCoverage, periodList } from '../vat/vat-period-coverage';
 import { TaxWorkpaperService } from '../tax-working-papers/tax-working-paper.service';
 import { ZakatWorksheetService } from '../zakat-worksheets/zakat-worksheet.service';
 
@@ -106,6 +109,31 @@ export function withCashFlowAvailability(response: AnnualClosingResponse, cashFl
     ...response, package_manifest,
     financial_statements_readiness: cashFlow.available ? response.financial_statements_readiness : { ...response.financial_statements_readiness, status: 'needs_review' },
     cash_flow_statement: { status, blocker_count: blockerCount, blockers: cashFlow.blockers.map(blocker => blocker.code) },
+  };
+}
+
+/**
+ * G-04, G-05, G-06, G-15: what an OPEN year must settle before it closes, beyond the older checks. Only counts above zero reach the domain summaries, so the summary of a
+ * year that is ready does not change when it closes. A year that is already closed is never evaluated with these rules: its closing and its approved package stay as they are.
+ */
+async function openYearControls(db: Pool | PoolClient, companyId: string, year: FiscalYear, nativeStart: string) {
+  const end = year.end_date;
+  const some = (values: Record<string, number>) => Object.fromEntries(Object.entries(values).filter(([, count]) => count > 0));
+  const total = (values: Record<string, number>) => Object.values(values).reduce((sum, count) => sum + count, 0);
+  if (year.status !== 'open' || nativeStart > end) return { vat: {}, vatCount: 0, payroll: {}, payrollCount: 0, documents: {}, documentsCount: 0, revalidation: {}, revalidationCount: 0 };
+  const coverage = await loadVatCoverage(db, companyId, nativeStart, end), integrity = await loadVatLedgerIntegrity(db, companyId, nativeStart, end);
+  const needsReview = (await db.query(`SELECT 1 FROM company_accounting_profiles WHERE company_id=$1 AND workflow_status='approved' AND vat_status='needs_review' AND effective_from<=$3::date
+    AND (effective_to IS NULL OR effective_to>=$2::date) LIMIT 1`, [companyId, nativeStart, end])).rowCount ? 1 : 0;
+  // Periods inside the year are counted by the older check; one that crosses into another year is counted here, for both years.
+  const crossing = (coverage?.incomplete ?? []).filter((p) => p.start < year.start_date || p.end > end);
+  const vat = some({ missing_periods: coverage?.missing.length ?? 0, crossing_periods_incomplete: crossing.length, ledger_differences: integrity?.unresolved.length ?? 0, vat_accounts_missing: integrity?.missing_accounts.length ?? 0, vat_status_needs_review: needsReview });
+  const c = await loadCloseCompleteness(db, companyId, nativeStart, end);
+  const payroll = some({ unposted_payroll_runs: c.unposted_payroll_runs, pending_payroll_corrections: c.pending_payroll_corrections });
+  const documents = some({ submitted_invoices: c.submitted_invoices, undated_documents: c.undated_documents });
+  const months = await monthsToRevalidate(db, companyId, year.id);
+  return {
+    vat: { ...vat, ...(coverage?.missing.length ? { missing_period_dates: periodList(coverage.missing) } : {}), ...(crossing.length ? { crossing_period_dates: periodList(crossing) } : {}) }, vatCount: total(vat),
+    payroll, payrollCount: total(payroll), documents, documentsCount: total(documents), revalidation: months.length ? { months_to_revalidate: months.length, revalidation_months: months.join(',') } : {}, revalidationCount: months.length,
   };
 }
 
@@ -226,15 +254,16 @@ export class AnnualClosingService {
     const taxPath=profile?({zakat_applicable:'zakat',income_tax_applicable:'income_tax',mixed:'mixed',needs_review:'needs_review'}[profile.tax_treatment]??'needs_review'):'needs_review';
     // Optional policy: open/missing months are reported (never hidden) but are not blockers. Individually closed months stay protected by the period guard.
     const monthlyBlockers = fiscalYear.monthly_close_policy === 'optional' ? 0 : missingPeriods + openPeriods;
-    const financialBlockers=monthlyBlockers+Number(ledger.draft_journals)+unpostedSources+unbalanced+Number(general.documents)+Number(general.pending_depreciation)+Number(general.draft_assets)+Number(general.adjustments)+Number(general.opening_balances);
+    const controls = await openYearControls(this.db, companyId, fiscalYear, nativeStart);
+    const financialBlockers=monthlyBlockers+controls.revalidationCount+controls.documentsCount+Number(ledger.draft_journals)+unpostedSources+unbalanced+Number(general.documents)+Number(general.pending_depreciation)+Number(general.draft_assets)+Number(general.adjustments)+Number(general.opening_balances);
 
     const domains: Record<string, AnnualClosingDomain> = {
       // The policy key is present only for 'optional': a 'required' summary stays byte-identical to the pre-102 one, so existing package fingerprints do not drift.
-      monthly_close: domain(monthlyBlockers, { ...(fiscalYear.monthly_close_policy === 'optional' ? { monthly_close_policy: 'optional' } : {}), expected_periods: periods.length, missing_periods: missingPeriods, open_periods: openPeriods, closed_periods: periods.length - missingPeriods - openPeriods, ...(cut ? { external_periods: allPeriods.length - periods.length, cutover_date: cut.to_date } : {}) }),
+      monthly_close: domain(monthlyBlockers + controls.revalidationCount, { ...(fiscalYear.monthly_close_policy === 'optional' ? { monthly_close_policy: 'optional' } : {}), expected_periods: periods.length, missing_periods: missingPeriods, open_periods: openPeriods, closed_periods: periods.length - missingPeriods - openPeriods, ...(controls.revalidation as Record<string, string | number>), ...(cut ? { external_periods: allPeriods.length - periods.length, cutover_date: cut.to_date } : {}) }),
       ledger: domain(Number(ledger.draft_journals) + unpostedSources + unbalanced, { draft_journals: Number(ledger.draft_journals), unposted_operational_sources: unpostedSources, trial_balance_unbalanced: Boolean(unbalanced), ...(cut ? { external_unposted_sources: externalUnposted } : {}) }),
-      vat: domain(Number(vat.incomplete), { incomplete_periods: Number(vat.incomplete), boundary_review_periods: Number(vat.boundary) }, Number(vat.boundary) > 0),
+      vat: domain(Number(vat.incomplete) + controls.vatCount, { incomplete_periods: Number(vat.incomplete), boundary_review_periods: Number(vat.boundary), ...controls.vat }, Number(vat.boundary) > 0),
       banking: domain(Number(general.banking) + reconciliation.blockers, { unresolved_transactions: Number(general.banking), reconciliation_mode: reconciliation.effective_mode, reconciliation_blockers: reconciliation.blockers, reconciliation_warnings: reconciliation.warnings, ...(externalGeneral ? { external_unresolved_transactions: Number(externalGeneral.banking) } : {}) }),
-      documents: domain(Number(general.documents), { unresolved_documents: Number(general.documents), ...(externalGeneral ? { external_unresolved_documents: Number(externalGeneral.documents) } : {}) }),
+      documents: domain(Number(general.documents) + controls.documentsCount, { unresolved_documents: Number(general.documents), ...controls.documents, ...(externalGeneral ? { external_unresolved_documents: Number(externalGeneral.documents) } : {}) }),
       receivables_payables: domain(Number(general.obligations), { unconfirmed_obligations: Number(general.obligations), ...(externalGeneral ? { external_unconfirmed_obligations: Number(externalGeneral.obligations) } : {}), open_receivable_balance: general.open_receivables, open_payable_balance: general.open_payables }),
       partners: domain(Number(general.partner_unconfirmed) + Number(general.partner_overlaps) + Number(general.partner_draft_transactions) + Number(general.related_party_draft_transactions), { unconfirmed_ownership_periods: Number(general.partner_unconfirmed), overlapping_ownership_periods: Number(general.partner_overlaps), ownership_gaps_needing_review: Number(general.partner_missing), draft_partner_transactions: Number(general.partner_draft_transactions), draft_related_party_transactions: Number(general.related_party_draft_transactions) }, Number(general.partner_missing) > 0),
       assets: domain(Number(general.pending_depreciation) + Number(general.draft_assets), { pending_depreciation: Number(general.pending_depreciation), draft_assets: Number(general.draft_assets), ...(externalGeneral ? { external_pending_depreciation: Number(externalGeneral.pending_depreciation), external_draft_assets: Number(externalGeneral.draft_assets) } : {}) }),
@@ -242,6 +271,7 @@ export class AnnualClosingService {
       opening_balances: domain(Number(general.opening_balances), { unresolved_reviews: Number(general.opening_balances) }),
       zakat: taxReadiness(taxPath,profile?.id??null,workpaper?{...workpaper,unresolved:Number(workpaper.unresolved),source_drift:Boolean(liveTaxWorkpaper?.source_drift)}:null,financialBlockers,zakatWorksheet),
       wht: whtReadiness(start,end,whtProfiles,whtReviews),
+      ...(controls.payrollCount ? { payroll: domain(controls.payrollCount, controls.payroll) } : {}),
     };
     // S1: EQFAL holds no verified pre-cut-over history (cash flows, equity movements) yet, so a cut-over year's full-year statements package is
     // blocked. The fiscal-year ledger close reads only warnings from this domain (fiscal-year-close-readiness.ts).

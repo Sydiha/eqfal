@@ -72,7 +72,9 @@ describe('invoice account mapping routes: permissions', () => {
     const set = vi.spyOn(InvoiceAccountMappingService.prototype, 'set').mockResolvedValue(undefined);
     const clear = vi.spyOn(InvoiceAccountMappingService.prototype, 'clear').mockResolvedValue(undefined);
     expect((await call('put', '/api/invoice-account-mappings/receivable', { account_id: 'acc', company_id: 'company-b' })).status).toBe(200);
-    expect(set).toHaveBeenCalledWith('company-a', 'user', 'receivable', 'acc');
+    expect(set).toHaveBeenCalledWith('company-a', 'user', 'receivable', 'acc', false);
+    expect((await call('put', '/api/invoice-account-mappings/vat_output', { account_id: 'acc', former_account_mapped_by_mistake: true })).status).toBe(200);
+    expect(set).toHaveBeenLastCalledWith('company-a', 'user', 'vat_output', 'acc', true);
     expect((await call('delete', '/api/invoice-account-mappings/vat_input')).status).toBe(200);
     expect(clear).toHaveBeenCalledWith('company-a', 'user', 'vat_input');
     expect((await call('put', '/api/invoice-account-mappings/receivable', { account_id: 'acc' }, 'https://evil.example')).status).toBe(403);
@@ -80,7 +82,7 @@ describe('invoice account mapping routes: permissions', () => {
 });
 
 /** A scripted client: answers the service's SQL by pattern and records every statement. */
-function scriptedDb(account: { is_active: boolean; account_type: string } | null) {
+function scriptedDb(account: { is_active: boolean; account_type: string } | null, clash = { shared: false, vat: null as string | null, bank: false }) {
   const sql: string[] = [];
   const client = {
     query: vi.fn(async (text: string, params?: unknown[]) => {
@@ -89,6 +91,7 @@ function scriptedDb(account: { is_active: boolean; account_type: string } | null
         expect(params?.[1]).toBe('company-a'); // account lookup is always company scoped
         return { rows: account ? [account] : [] };
       }
+      if (/FROM vat_accounts v/.test(text)) return { rows: [clash] };
       if (/DELETE FROM invoice_account_mappings/.test(text)) return { rows: [{ account_id: 'old' }] };
       return { rows: [] };
     }),
@@ -101,7 +104,7 @@ describe('InvoiceAccountMappingService validation', () => {
   beforeEach(() => { vi.spyOn(AuditLogRepository.prototype, 'logEvent').mockResolvedValue(undefined as never); });
 
   it.each([
-    ['receivable', 'asset'], ['payable', 'liability'], ['sales_revenue', 'revenue'], ['purchase_expense', 'expense'], ['vat_output', 'liability'], ['vat_input', 'asset'],
+    ['receivable', 'asset'], ['payable', 'liability'], ['sales_revenue', 'revenue'], ['purchase_expense', 'expense'], ['vat_output', 'liability'], ['vat_input', 'asset'], ['vat_settlement', 'liability'],
   ])('accepts %s only with a %s account', async (key, type) => {
     const good = scriptedDb({ is_active: true, account_type: type });
     await new InvoiceAccountMappingService(good.db).set('company-a', 'user', key, 'acc');
@@ -118,6 +121,19 @@ describe('InvoiceAccountMappingService validation', () => {
       await expect(new InvoiceAccountMappingService(s.db).set('company-a', 'user', 'receivable', 'acc')).rejects.toMatchObject({ status: 400 });
       expect(s.sql.some((x) => /INSERT/.test(x))).toBe(false);
     }
+  });
+
+  it('a VAT account serves one VAT purpose only (G-04)', async () => {
+    const refused = async (key: string, clash: { shared: boolean; vat: string | null; bank: boolean }) => {
+      const s = scriptedDb({ is_active: true, account_type: key === 'vat_input' || key === 'receivable' ? 'asset' : 'liability' }, clash);
+      await expect(new InvoiceAccountMappingService(s.db).set('company-a', 'user', key, 'acc')).rejects.toMatchObject({ status: 409, code: 'VAT_ACCOUNT_SHARED' });
+      expect(s.sql.some((x) => /INSERT/.test(x))).toBe(false);
+    };
+    await refused('vat_input', { shared: true, vat: null, bank: false }); await refused('vat_input', { shared: false, vat: null, bank: true });
+    await refused('vat_settlement', { shared: false, vat: 'output', bank: false }); await refused('receivable', { shared: false, vat: 'input', bank: false });
+    const same = scriptedDb({ is_active: true, account_type: 'liability' }, { shared: false, vat: 'output', bank: false });
+    await new InvoiceAccountMappingService(same.db).set('company-a', 'user', 'vat_output', 'acc'); expect(same.sql.some((x) => /INSERT/.test(x))).toBe(true);
+    await expect(new InvoiceAccountMappingService(same.db).set('company-a', 'user', 'receivable', 'acc', true)).rejects.toMatchObject({ status: 400 });
   });
 
   it('rejects unknown keys and non-string account ids', async () => {

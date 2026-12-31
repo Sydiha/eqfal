@@ -2,6 +2,7 @@ import { NextFunction, Request, RequestHandler, Response, Router } from 'express
 import pool from '../../db/pool';
 import { getAuthenticatedContext, requireActiveCompany, requireAuth, requireCapability } from '../auth/auth.middleware';
 import { requireSameOrigin } from '../auth/origin.middleware';
+import { VatRecognitionIncompleteError } from '../accounting/vat-recognition';
 import { FiscalYearClosedError, JournalPostingConflictError, JournalPostingNotFoundError, JournalPostingValidationError, LedgerSourceAuthorityBlockedError } from '../accounting/journal-posting';
 import { AccountingPeriodClosedError } from '../monthly-close/accounting-period.guard';
 import { PaymentInput, PayerInput, PersonalPaymentError, PersonalPaymentService, Treatment, validDate } from './personal-payment.service';
@@ -29,6 +30,7 @@ function service(res: Response): PersonalPaymentService | null {
 }
 function handle(error: unknown, res: Response): boolean {
   if (error instanceof PersonalPaymentError) { res.status(error.status).json({ error: error.message, code: error.code }); return true; }
+  if (error instanceof VatRecognitionIncompleteError) { res.status(400).json({ error: error.message, code: error.code, ...(error.details ? { details: error.details } : {}) }); return true; }
   if (error instanceof JournalPostingValidationError) { res.status(400).json({ error: error.message, code: 'PERSONAL_PAYMENT_JOURNAL_INVALID' }); return true; }
   if (error instanceof JournalPostingNotFoundError) { res.status(404).json({ error: 'Not found', code: 'PERSONAL_PAYMENT_NOT_FOUND' }); return true; }
   if (error instanceof LedgerSourceAuthorityBlockedError) { res.status(409).json({ error: error.message, code: error.code }); return true; }

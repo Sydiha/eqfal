@@ -3,6 +3,10 @@ import type { CompanyReconciliation } from '../banking/bank-reconciliation-core'
 import { AnnualClosingService } from '../annual-closing/annual-closing.service';
 import { lockAccountingRange } from '../monthly-close/accounting-period.guard';
 import { lockVatPeriodScope } from '../vat/vat.router';
+import { loadVatLedgerIntegrity } from '../vat/vat-ledger-integrity';
+import { loadCloseCompleteness } from '../monthly-close/close-completeness';
+import { cashFlowAvailability } from '../accounting/cash-flow-statement';
+import { loadSubledgerReconciliation } from '../accounting/subledger-reconciliation';
 import { accountNets, carryforwardMismatches, expectedCarryforward } from './fiscal-year-carryforward';
 
 export interface CloseFinding {
@@ -59,6 +63,12 @@ export interface ApplicabilityProfile {
   vat_deregistered_from: string | null;
   first_live_accounting_date: string;
 }
+
+const nextDay = (date: string): string => {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+};
 
 const dayBefore = (date: string): string => {
   const d = new Date(`${date}T00:00:00Z`);
@@ -168,26 +178,44 @@ export async function getFiscalYearCloseReadiness(
   const cutover = typeof cutoverDate === 'string' ? { to_date: cutoverDate } : null;
 
   const openingRows = num(d.opening_balances!.summary.unresolved_reviews);
-  const blockerSpec: Array<[string, number]> = [
+  const blockerSpec: Array<[string, number, unknown?]> = [
     // Under the optional policy the monthly domain carries no blockers (it reports the open months instead); closed months stay protected by the guard.
     ['monthly_period_missing', d.monthly_close!.summary.monthly_close_policy === 'optional' ? 0 : num(d.monthly_close!.summary.missing_periods)],
     ['monthly_period_open', d.monthly_close!.summary.monthly_close_policy === 'optional' ? 0 : num(d.monthly_close!.summary.open_periods)],
+    // Also under the optional policy: a month the user did close must rest on the opening entry of its year.
+    ['monthly_revalidation_pending', num(d.monthly_close!.summary.months_to_revalidate), d.monthly_close!.summary.revalidation_months],
     ['draft_journals', num(d.ledger!.summary.draft_journals)],
     ['unposted_operational_sources', num(d.ledger!.summary.unposted_operational_sources)],
     ['trial_balance_unbalanced', d.ledger!.summary.trial_balance_unbalanced ? 1 : 0],
     ['unresolved_documents', num(d.documents!.summary.unresolved_documents)],
+    ['undated_documents', num(d.documents!.summary.undated_documents)],
+    ['submitted_invoices', num(d.documents!.summary.submitted_invoices)],
+    ['unposted_payroll_runs', num(d.payroll?.summary.unposted_payroll_runs)],
+    ['pending_payroll_corrections', num(d.payroll?.summary.pending_payroll_corrections)],
     ['unconfirmed_obligations', num(d.receivables_payables!.summary.unconfirmed_obligations)],
     ['unreconciled_bank_transactions', num(d.banking!.summary.unresolved_transactions)],
     ['bank_reconciliation_unresolved', num(d.banking!.summary.reconciliation_blockers)],
     ['pending_periodic_adjustments', num(d.adjustments!.summary.unresolved_adjustments)],
     ['pending_depreciation', num(d.assets!.summary.pending_depreciation)],
     ['draft_fixed_assets', num(d.assets!.summary.draft_assets)],
-    ['vat_incomplete', apply.vatApplicable ? num(d.vat!.summary.incomplete_periods) : 0],
+    ['vat_incomplete', (apply.vatApplicable ? num(d.vat!.summary.incomplete_periods) : 0) + num(d.vat!.summary.crossing_periods_incomplete), d.vat!.summary.crossing_period_dates],
+    ['vat_periods_missing', num(d.vat!.summary.missing_periods), d.vat!.summary.missing_period_dates],
+    ['vat_ledger_difference', num(d.vat!.summary.ledger_differences)],
+    ['vat_accounts_missing', num(d.vat!.summary.vat_accounts_missing)],
+    ['vat_status_needs_review', num(d.vat!.summary.vat_status_needs_review)],
     ['opening_balances_incomplete', apply.openingApplicable && !apply.openingApproved && !cutover ? Math.max(1, openingRows) : 0],
     ['partner_ownership_overlap', num(d.partners!.summary.overlapping_ownership_periods)],
     ['partner_transactions_draft', num(d.partners!.summary.draft_partner_transactions)],
+    ['related_party_transactions_draft', num(d.partners!.summary.draft_related_party_transactions)],
   ];
-  const blockers: CloseFinding[] = blockerSpec.filter(([, count]) => count > 0).map(([code, count]) => ({ code, count }));
+  const blockers: CloseFinding[] = blockerSpec.filter(([, count]) => count > 0).map(([code, count, detail]) => (detail ? { code, count, detail: String(detail) } : { code, count }));
+  // G-15: a year whose cash movements cannot be classified has no complete statements. Missing pre-cut-over history stays a warning (Owner decision 2026-10-21), so a
+  // cut-over year is checked from its first day in EQFAL.
+  const nativeStart = cutover ? nextDay(cutover.to_date) : year.start_date;
+  if (nativeStart <= year.end_date) {
+    const refused = (await cashFlowAvailability(client, companyId, year.id, cutover ? nativeStart : undefined)).blockers.filter((b) => b.code !== 'cash_flow_statement_unavailable');
+    blockers.push(...refused);
+  }
   // B2: existing exceptions only. A year that contains the authoritative first live accounting date follows the opening-balance rule
   // above (any approved opening balance); a year on the cut-over path is opened by its cut-over journal.
   const firstLiveYear = apply.hasProfile && apply.openingApplicable;
@@ -211,8 +239,17 @@ export async function getFiscalYearCloseReadiness(
   if (num(d.banking!.summary.reconciliation_warnings) > 0) warn('bank_reconciliation_attention', num(d.banking!.summary.reconciliation_warnings));
   const unconfirmedPartners = num(d.partners!.summary.unconfirmed_ownership_periods) + num(d.partners!.summary.ownership_gaps_needing_review);
   if (unconfirmedPartners > 0) warn('partner_ownership_unconfirmed', unconfirmedPartners);
-  if (apply.vatApplicable && num(d.vat!.summary.boundary_review_periods) > 0) warn('vat_boundary_review', num(d.vat!.summary.boundary_review_periods));
-  if (apply.vatRequiresResolution) warn('vat_profile_needs_review', 1);
+  const integrity = nativeStart <= year.end_date ? await loadVatLedgerIntegrity(client, companyId, nativeStart, year.end_date) : null;
+  if (integrity?.timing.length) warn('vat_timing_difference', integrity.timing.length);
+  // Where the VAT rules of G-05 apply, a period that crosses into another year is required above (closed and filed), not waived.
+  if (!integrity && apply.vatApplicable && num(d.vat!.summary.boundary_review_periods) > 0) warn('vat_boundary_review', num(d.vat!.summary.boundary_review_periods));
+  const completeness = await loadCloseCompleteness(client, companyId, nativeStart, year.end_date);
+  if (completeness.draft_invoices > 0) warn('draft_invoices', completeness.draft_invoices);
+  if (completeness.employees_without_payroll > 0) warn('employees_without_payroll', completeness.employees_without_payroll);
+  // G-07: visible and actionable, and never a statement that the books are ready for real accounting (policy 7; a blocker only with the corrections of package 3).
+  const subledger = await loadSubledgerReconciliation(client, companyId, year.end_date);
+  for (const kind of ['receivable', 'payable'] as const) if (subledger[kind].difference !== '0.00') warn(`${kind}_subledger_difference`, 1, subledger[kind].difference);
+  if (apply.vatRequiresResolution && !num(d.vat!.summary.vat_status_needs_review)) warn('vat_profile_needs_review', 1);
   if (cutover) {
     warn('cutover_account_level_only', 1, cutover.to_date);
     const external: Array<[string, unknown]> = [

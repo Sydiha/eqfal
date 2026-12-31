@@ -30,6 +30,7 @@ export async function ledgerCompany(h: Harness, label: string, options: { vat?: 
     fa: await account('FA', 'asset', 'non_current_asset', 'investing'), accdep: await account('ACCDEP', 'asset', 'non_current_asset', 'investing'), dep: await account('DEP', 'expense', 'operating_expense'),
   };
   await h.q("UPDATE accounts SET cash_role='cash' WHERE id=$1", [a.bank]);
+  if (vat) await h.mapVat(id, owner.id, { output: a.vatOut, input: a.vatIn });
   const bank = (await h.q<{ id: string }>("INSERT INTO bank_accounts(company_id,display_name,currency_code,created_by) VALUES($1,'Main','SAR',$2) RETURNING id", [id, owner.id]))[0]!.id;
   const batch = (await h.q<{ id: string }>("INSERT INTO bank_import_batches(company_id,bank_account_id,original_filename,mime_type,source_format,storage_key,file_sha256,status,created_by) VALUES($1,$2,'s.csv','text/csv','csv',$3,$3,'confirmed',$4) RETURNING id", [id, bank, `k-${randomUUID()}`, owner.id]))[0]!.id;
   await h.q('INSERT INTO bank_account_ledger_links(company_id,bank_account_id,account_id,valid_from,created_by) VALUES($1,$2,$3,$4,$5)', [id, bank, a.bank, '2025-01-01', owner.id]);

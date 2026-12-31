@@ -6,11 +6,11 @@ const migration = readFileSync(new URL('../migrations/109_physical_cash_verifica
 const overrideMigration = readFileSync(new URL('../migrations/111_cash_verification_admin_override.sql', import.meta.url), 'utf8');
 
 describe('physical cash verification boundaries', () => {
-  it('requires a dedicated capability and gates self-review behind active global System Admin authority', () => {
+  it('requires a dedicated capability and gates self-review behind the privileged financial authority (G-17)', () => {
     expect(router).toContain('requireCapability(CASH_VERIFY_CAPABILITY)');
     expect(router).toContain('capabilities.includes(CASH_VERIFY_CAPABILITY)');
     expect(router).toContain("review.prepared_by===actor");
-    expect(router).toContain('users WHERE id=$1 FOR SHARE');
+    expect(router).toContain('if(selfReview&&!await hasPrivilegedFinancialAuthority(c,companyId,actor))');
     expect(overrideMigration).toContain('NEW.verification_type');
   });
   it('checks the exact evidence again in the approval transaction', () => {

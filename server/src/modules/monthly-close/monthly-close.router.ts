@@ -8,19 +8,21 @@ import { requireSameOrigin } from '../auth/origin.middleware';
 import { lockAccountingRange } from './accounting-period.guard';
 import { VatService } from '../vat/vat.router';
 import { DOCUMENT_CARRIED_BY_APPROVED_INVOICE } from '../vat/vat-invoice';
+import { loadVatLedgerIntegrity, vatLedgerBlockers } from '../vat/vat-ledger-integrity';
+import { NEEDS_REVALIDATION_SQL, loadCloseCompleteness, monthsToRevalidate } from './close-completeness';
 import { loadOperationalSources } from '../accounting/operational-sources';
 import { CompanyReconciliation, UNRESOLVED_BANK_TRANSACTION_SQL, evaluateCompanyBankReconciliation, priorYearsNotCarriedForwardSql, recordReconciliationSnapshots } from '../banking/bank-reconciliation-core';
 
 export const monthlyCloseRouter = Router();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-type Period = { id:string; company_id:string; fiscal_year_id:string; period_start:string; period_end:string; status:'open'|'closed'; created_at:Date; updated_at:Date };
+type Period = { id:string; company_id:string; fiscal_year_id:string; period_start:string; period_end:string; status:'open'|'closed'; created_at:Date; updated_at:Date; revalidated_at?:Date|null; needs_revalidation?:boolean };
 type FiscalYearOption = { id:string; company_id:string; name:string; start_date:string; end_date:string; status:'open'|'closed'; created_at:Date; updated_at:Date };
-type BlockerCategory = 'documents'|'obligations'|'bank_transactions'|'vat'|'ledger'|'assets'|'opening_balances'|'periodic_adjustments'|'bank_reconciliation';
+type BlockerCategory = 'documents'|'obligations'|'bank_transactions'|'vat'|'ledger'|'assets'|'opening_balances'|'periodic_adjustments'|'bank_reconciliation'|'payroll'|'revalidation';
 /** `external_period`: the month lies inside an active cut-over range (books kept outside EQFAL). Its dated operational items are `warnings`, not blockers. */
-type Blockers = Record<Exclude<BlockerCategory,'bank_reconciliation'>,number> & { bank_reconciliation?:number; total:number; external_period?:boolean; warnings?:Record<string,number> };
+type Blockers = Record<Exclude<BlockerCategory,'bank_reconciliation'|'payroll'|'revalidation'>,number> & { bank_reconciliation?:number; payroll?:number; revalidation?:number; total:number; external_period?:boolean; warnings?:Record<string,number> };
 type RequirementRow={documents:string;obligations:string;bank_transactions:string;opening_balances:string;periodic_adjustments:string;vat_applicable?:string;invoice_vat_mismatches?:string;vat_requires_resolution?:string;opening_balances_applicable?:string;opening_balance_approved?:string;cutover_from?:string|null;cutover_to?:string|null;prior_years_linked?:string};
-const BLOCKER_CAPABILITIES:Record<BlockerCategory,string>={bank_reconciliation:'bank.view',documents:'document.view',obligations:'obligation.view',bank_transactions:'bank.view',vat:'vat.view',ledger:'accounting.view',assets:'asset.view',opening_balances:'opening_balance.view',periodic_adjustments:'periodic_adjustment.view'};
+const BLOCKER_CAPABILITIES:Record<BlockerCategory,string>={bank_reconciliation:'bank.view',documents:'document.view',obligations:'obligation.view',bank_transactions:'bank.view',vat:'vat.view',ledger:'accounting.view',assets:'asset.view',opening_balances:'opening_balance.view',periodic_adjustments:'periodic_adjustment.view',payroll:'payroll.view',revalidation:'monthly_close.view'};
 export class MonthlyCloseValidationError extends Error { constructor(message:string,readonly code?:string){super(message);} }
 export class MonthlyCloseNotFoundError extends Error {}
 export class MonthlyCloseConflictError extends Error { constructor(message='Conflict',readonly code?:string){super(message);} }
@@ -60,8 +62,9 @@ export class MonthlyCloseService {
   /**
    * VAT rule (Owner decision 2026-10-12, Option A): the ledger carries the full output VAT of a sale, but only the RECOVERABLE input VAT of a purchase or expense; the
    * rest belongs to the expense or asset. `expected_vat` is that amount. It stays NULL, and the document stays incomplete, until recoverability is decided.
+   * Where the VAT ledger check applies (a registered company, G-04) it covers every path and every VAT account, so the VAT part is reported once, under `vat`.
    */
-  private async incompleteMaterialDocuments(companyId:string,start:string,end:string,client:PoolClient|Pool){
+  private async incompleteMaterialDocuments(companyId:string,start:string,end:string,client:PoolClient|Pool,vatCheckedInLedger=false){
     const {rows}=await client.query<{id:string}>(`WITH material AS (
       SELECT d.id,d.document_type,d.document_date,d.total_amount,r.review_status,r.vat_amount,
        CASE WHEN d.document_type='sale' THEN r.vat_amount WHEN r.recoverability_status IN ('fully_recoverable','partially_recoverable','non_recoverable') THEN r.recoverable_vat_amount END expected_vat
@@ -98,7 +101,7 @@ export class MonthlyCloseService {
       FROM recognition r LEFT JOIN recognition_journals rj ON rj.document_id=r.id LEFT JOIN journal_lines l ON l.journal_entry_id=rj.journal_id AND l.company_id=$1 LEFT JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id GROUP BY r.id
     )
     SELECT r.id FROM recognition r LEFT JOIN vat_lines v ON v.document_id=r.id
-    WHERE NOT r.recognition_ok OR (r.review_status='reviewed' AND r.vat_amount>0 AND (r.expected_vat IS NULL OR v.vat_covered<>r.expected_vat OR v.invalid_lines<>0))`,[companyId,start,end]);
+    WHERE NOT r.recognition_ok OR (NOT $4::boolean AND r.review_status='reviewed' AND r.vat_amount>0 AND (r.expected_vat IS NULL OR v.vat_covered<>r.expected_vat OR v.invalid_lines<>0))`,[companyId,start,end,vatCheckedInLedger]);
     return new Set(rows.map(row=>row.id));
   }
   private async blockers(companyId:string,fiscalYearId:string,start:string,end:string,client:PoolClient|Pool=this.db,capture?:{reconciliation?:CompanyReconciliation}):Promise<Blockers>{
@@ -130,26 +133,25 @@ export class MonthlyCloseService {
             AND l.memo IN ('VAT_INPUT','VAT_OUTPUT') AND NOT (CASE WHEN r.direction='purchase'
               THEN l.memo='VAT_INPUT' AND a.account_type='asset' AND l.credit=0 AND l.debit>0
               ELSE l.memo='VAT_OUTPUT' AND a.account_type='liability' AND l.debit=0 AND l.credit>0 END))))::text invoice_vat_mismatches,
-      COALESCE((SELECT CASE
+      -- Every approved profile version that touches the month counts: a registration that starts (or ends) inside the month applies to its registered days.
+      COALESCE((SELECT BOOL_OR(CASE
         WHEN p.vat_status='not_registered' THEN FALSE
-        WHEN p.vat_status='registered' THEN p.vat_registered_from IS NULL OR $3::date>=p.vat_registered_from
-        WHEN p.vat_status='deregistered' THEN p.vat_deregistered_from IS NULL OR $2::date<p.vat_deregistered_from
-        ELSE TRUE END
-        FROM company_accounting_profiles p WHERE p.company_id=$1 AND p.workflow_status='approved' AND p.effective_from<=$2::date AND (p.effective_to IS NULL OR p.effective_to>=$3::date)
-        ORDER BY p.effective_from DESC,p.version_no DESC LIMIT 1),TRUE)::text vat_applicable,
-      COALESCE((SELECT p.vat_status='needs_review'
-        FROM company_accounting_profiles p WHERE p.company_id=$1 AND p.workflow_status='approved' AND p.effective_from<=$2::date AND (p.effective_to IS NULL OR p.effective_to>=$3::date)
-        ORDER BY p.effective_from DESC,p.version_no DESC LIMIT 1),TRUE)::text vat_requires_resolution,
+        WHEN p.vat_status='registered' THEN p.vat_registered_from IS NULL OR LEAST(COALESCE(p.effective_to,$3::date),$3::date)>=p.vat_registered_from
+        WHEN p.vat_status='deregistered' THEN p.vat_deregistered_from IS NULL OR GREATEST(p.effective_from,$2::date)<p.vat_deregistered_from
+        ELSE TRUE END)
+        FROM company_accounting_profiles p WHERE p.company_id=$1 AND p.workflow_status='approved' AND p.effective_from<=$3::date AND (p.effective_to IS NULL OR p.effective_to>=$2::date)),TRUE)::text vat_applicable,
+      (EXISTS(SELECT 1 FROM company_accounting_profiles p WHERE p.company_id=$1 AND p.workflow_status='approved' AND p.vat_status='needs_review' AND p.effective_from<=$3::date AND (p.effective_to IS NULL OR p.effective_to>=$2::date))
+        OR EXISTS(SELECT 1 FROM generate_series($2::date,$3::date,interval '1 day') d(day) WHERE NOT EXISTS(SELECT 1 FROM company_accounting_profiles p WHERE p.company_id=$1 AND p.workflow_status='approved' AND p.effective_from<=d.day::date AND (p.effective_to IS NULL OR p.effective_to>=d.day::date))))::text vat_requires_resolution,
       COALESCE((SELECT p.first_live_accounting_date BETWEEN fy.start_date AND fy.end_date
         FROM company_accounting_profiles p JOIN fiscal_years fy ON fy.id=$4 AND fy.company_id=p.company_id
-        WHERE p.company_id=$1 AND p.workflow_status='approved' AND p.effective_from<=$2::date AND (p.effective_to IS NULL OR p.effective_to>=$3::date)
+        WHERE p.company_id=$1 AND p.workflow_status='approved' AND p.effective_from<=$3::date AND (p.effective_to IS NULL OR p.effective_to>=$2::date)
         ORDER BY p.effective_from DESC,p.version_no DESC LIMIT 1),TRUE)::text opening_balances_applicable,
       EXISTS(SELECT 1 FROM opening_balance_reviews WHERE company_id=$1 AND fiscal_year_id=$4 AND status='approved')::text opening_balance_approved,
       (SELECT a.from_date::text FROM ledger_source_authority a JOIN fiscal_years fy ON fy.id=$4 AND fy.company_id=$1 WHERE a.company_id=$1 AND a.status='active' AND a.from_date<=fy.end_date AND a.to_date>=fy.start_date ORDER BY a.from_date LIMIT 1) cutover_from,
       (SELECT a.to_date::text FROM ledger_source_authority a JOIN fiscal_years fy ON fy.id=$4 AND fy.company_id=$1 WHERE a.company_id=$1 AND a.status='active' AND a.from_date<=fy.end_date AND a.to_date>=fy.start_date ORDER BY a.from_date LIMIT 1) cutover_to,
       ${priorYearsNotCarriedForwardSql('$3')}::text prior_years_linked`,[companyId,start,end,fiscalYearId]);
     const row=rows[0]!;
-    const documents=Number(row.documents),obligations=Number(row.obligations),bank_transactions=Number(row.bank_transactions),periodic_adjustments=Number(rows[0]!.periodic_adjustments);
+    const pendingDocuments=Number(row.documents),obligations=Number(row.obligations),bank_transactions=Number(row.bank_transactions),periodic_adjustments=Number(rows[0]!.periodic_adjustments);
     const vatApplicable=row.vat_applicable===undefined?true:row.vat_applicable==='true';
     const vatRequiresResolution=row.vat_requires_resolution===undefined?false:row.vat_requires_resolution==='true';
     const openingBalancesApplicable=row.opening_balances_applicable===undefined?false:row.opening_balances_applicable==='true';
@@ -159,8 +161,12 @@ export class MonthlyCloseService {
     const cut=row.cutover_from&&row.cutover_to?{from_date:row.cutover_from,to_date:row.cutover_to}:null;
     const external=!!cut&&start>=cut.from_date&&end<=cut.to_date;
     const opening_balances=cut?0:row.opening_balances_applicable===undefined?openingBalanceRows:(openingBalancesApplicable?(openingBalanceApproved?0:Math.max(1,openingBalanceRows)):0);
-    const vat=external?0:vatApplicable?(vatRequiresResolution?1:(await new VatService(this.db).readiness(companyId,start,end,client)).ready?0:1):0;
-    const incompleteDocuments=await this.incompleteMaterialDocuments(companyId,start,end,client);
+    // G-04: a registered (or formerly registered) company closes a month only when its VAT accounts equal the VAT it reports, item by item.
+    const integrity=external?null:await loadVatLedgerIntegrity(client,companyId,start,end);
+    const vat=external?0:vatApplicable?(vatRequiresResolution?1:(await new VatService(this.db).readiness(companyId,start,end,client)).ready?0:1):integrity&&vatLedgerBlockers(integrity)?1:0;
+    const incompleteDocuments=await this.incompleteMaterialDocuments(companyId,start,end,client,integrity!==null);
+    const completeness=await loadCloseCompleteness(client,companyId,start,end);
+    const payroll=completeness.unposted_payroll_runs+completeness.pending_payroll_corrections;
     const sources=(await loadOperationalSources(companyId,client)).filter(source=>source.accounting_date>=start&&source.accounting_date<=end);
     let unpostedSources=0;
     for(const source of sources){if(source.source_type==='periodic_adjustment')continue;const documentId=typeof source.context.document_id==='string'?source.context.document_id:null;if(documentId&&incompleteDocuments.has(documentId)&&(source.source_type==='obligation'||source.source_type==='custody_allocation'))continue;if(!(await client.query("SELECT 1 FROM journal_entries WHERE company_id=$1 AND source_type=$2 AND source_id=$3 AND status='posted'",[companyId,source.source_type,source.source_id])).rowCount)unpostedSources++;}
@@ -169,7 +175,8 @@ export class MonthlyCloseService {
     const independentDrafts=draftJournals.filter(journal=>!journal.source_type||!journal.source_id||!sourceKeys.has(`${journal.source_type}:${journal.source_id}`)).length;
     // Reviewed invoices (V1 sales, V2 purchases): a posted journal is already required above (their obligation is an operational source). Here the VAT lines
     // must also match the reviewed snapshot exactly; missing_posted_journal is not counted twice.
-    const invoiceVatMismatches=vatApplicable&&!external?Number(row.invoice_vat_mismatches??0):0;
+    const invoiceVatMismatches=vatApplicable&&!external&&!integrity?Number(row.invoice_vat_mismatches??0):0;
+    const documents=pendingDocuments+completeness.submitted_invoices;
     const ledger=incompleteDocuments.size+unpostedSources+independentDrafts+invoiceVatMismatches;
     const assetCounts=(await client.query<{pending:string;drafts:string}>(`SELECT
       (SELECT COUNT(*) FROM asset_depreciation_entries WHERE company_id=$1 AND status='pending' AND period_end BETWEEN $2 AND $3)::text pending,
@@ -178,25 +185,29 @@ export class MonthlyCloseService {
     if(external){
       // Externally maintained month: nothing dated here can be posted (the ledger refuses it), so open items are warnings. Stray DRAFT journals stay a blocker (they can be deleted).
       return{documents:0,obligations:0,bank_transactions:0,vat:0,ledger:independentDrafts,assets:0,opening_balances:0,periodic_adjustments:0,total:independentDrafts,external_period:true,
-        warnings:{documents,obligations,bank_transactions,periodic_adjustments,assets,ledger:incompleteDocuments.size+unpostedSources}};
+        warnings:{documents,obligations,bank_transactions,periodic_adjustments,assets,ledger:incompleteDocuments.size+unpostedSources,...(payroll?{payroll}:{})}};
     }
     // T2: statement-balance reconciliation. Off by default; a closing transaction (PoolClient) locks each bank account before reading its statement.
     const reconciliation=await evaluateCompanyBankReconciliation(client,companyId,start,end,{lock:'release' in client});
     if(capture)capture.reconciliation=reconciliation;
     const reconciliationBlockers=reconciliation.blockers;
     // Owner decision 10: a month may close before the prior year is carried forward. It is a visible notice, never a blocker.
-    const warnings={...(reconciliation.warnings?{bank_reconciliation:reconciliation.warnings}:{}),...(row.prior_years_linked==='true'?{prior_years_not_carried_forward:1}:{})};
-    return{documents,obligations,bank_transactions,vat,ledger,assets,opening_balances,periodic_adjustments,
+    const warnings={...(reconciliation.warnings?{bank_reconciliation:reconciliation.warnings}:{}),...(row.prior_years_linked==='true'?{prior_years_not_carried_forward:1}:{}),
+      ...(integrity?.timing.length?{vat_timing_difference:integrity.timing.length}:{}),...(completeness.draft_invoices?{draft_invoices:completeness.draft_invoices}:{}),
+      ...(completeness.undated_documents?{undated_documents:completeness.undated_documents}:{}),...(completeness.employees_without_payroll?{employees_without_payroll:completeness.employees_without_payroll}:{})};
+    // Earlier months closed before the opening entry of the year was posted must be checked again first.
+    const revalidation=(await monthsToRevalidate(client,companyId,fiscalYearId,start)).length;
+    return{documents,obligations,bank_transactions,vat,ledger,assets,opening_balances,periodic_adjustments,...(payroll?{payroll}:{}),...(revalidation?{revalidation}:{}),
       ...(reconciliation.effective_mode==='enforce'?{bank_reconciliation:reconciliationBlockers}:{}),
-      total:documents+obligations+bank_transactions+vat+ledger+assets+opening_balances+periodic_adjustments+reconciliationBlockers,
+      total:documents+obligations+bank_transactions+vat+ledger+assets+opening_balances+periodic_adjustments+reconciliationBlockers+payroll+revalidation,
       ...(Object.keys(warnings).length?{warnings}:{})};
   }
   async fiscalYears(companyId:string){const {rows}=await this.db.query<FiscalYearOption>(`SELECT id,company_id,name,to_char(start_date,'YYYY-MM-DD') start_date,to_char(end_date,'YYYY-MM-DD') end_date,status,created_at,updated_at FROM fiscal_years WHERE company_id=$1 ORDER BY fiscal_years.start_date`,[companyId]);return{fiscalYears:rows};}
   async list(companyId:string,capabilities:readonly string[]){
-    const {rows}=await this.db.query<Period>('SELECT *,period_start::text,period_end::text FROM monthly_close_periods WHERE company_id=$1 ORDER BY monthly_close_periods.period_start DESC',[companyId]);
+    const {rows}=await this.db.query<Period>(`SELECT m.*,m.period_start::text,m.period_end::text,(${NEEDS_REVALIDATION_SQL} AND f.status='open') needs_revalidation FROM monthly_close_periods m JOIN fiscal_years f ON f.id=m.fiscal_year_id AND f.company_id=m.company_id WHERE m.company_id=$1 ORDER BY m.period_start DESC`,[companyId]);
     return {periods:await Promise.all(rows.map(async period=>{
       const blockers=await this.blockers(companyId,period.fiscal_year_id,period.period_start,period.period_end);
-      const disclosed=Object.entries(BLOCKER_CAPABILITIES).filter(([,capability])=>capabilities.includes(capability)).reduce<Partial<Record<BlockerCategory,number>>>((result,[category])=>({...result,[category]:blockers[category as BlockerCategory]}),{});
+      const disclosed=Object.entries(BLOCKER_CAPABILITIES).filter(([,capability])=>capabilities.includes(capability)).reduce<Partial<Record<BlockerCategory,number>>>((result,[category])=>blockers[category as BlockerCategory]===undefined&&(category==='payroll'||category==='revalidation')?result:({...result,[category]:blockers[category as BlockerCategory]}),{});
       const disclosedTotal=Object.values(disclosed).reduce((total,count)=>total+(count??0),0);
       const hasHiddenBlockers=Object.entries(BLOCKER_CAPABILITIES).some(([category,capability])=>!capabilities.includes(capability)&&(blockers[category as BlockerCategory]??0)>0);
       return {...period,blockers:disclosed,disclosed_total:disclosedTotal,has_hidden_blockers:hasHiddenBlockers,ready:blockers.total===0&&!blockers.external_period,external_period:blockers.external_period===true,...(blockers.warnings?{warnings:blockers.warnings}:{})};
@@ -210,8 +221,27 @@ export class MonthlyCloseService {
     const period=(await client.query<Period>("INSERT INTO monthly_close_periods(company_id,fiscal_year_id,period_start,period_end,status) VALUES($1,$2,$3,$4,'open') RETURNING *,period_start::text,period_end::text",[companyId,fiscalYearId,start,end])).rows[0]!;
     await this.audit.logEvent({company_id:companyId,actor_user_id:actor,action:'monthly_close.create',entity_type:'monthly_close_period',entity_id:period.id,before_data:null,after_data:period as never},client);return period;
   });}
-  async close(companyId:string,actor:string,id:string){return this.tx(async client=>{const fy=await this.lockOpenFiscalYearForPeriod(companyId,id,client);const period=(await client.query<Period>('SELECT *,period_start::text,period_end::text FROM monthly_close_periods WHERE id=$1 AND company_id=$2 FOR UPDATE',[id,companyId])).rows[0];if(!period)throw new MonthlyCloseNotFoundError();this.assertPeriodBelongsToYear(period,fy.id);if(period.status!=='open')throw new MonthlyCloseConflictError('Period is not open','MONTHLY_CLOSE_PERIOD_NOT_OPEN');await lockAccountingRange(companyId,period.period_start,period.period_end,client);const gate:{reconciliation?:CompanyReconciliation}={};const blockers=await this.blockers(companyId,period.fiscal_year_id,period.period_start,period.period_end,client,gate);if(blockers.external_period)throw new MonthlyCloseConflictError('This month is maintained outside EQFAL and cannot be closed here','MONTHLY_CLOSE_EXTERNAL_PERIOD');if(blockers.total)throw new MonthlyCloseConflictError('Monthly close has blockers','MONTHLY_CLOSE_BLOCKED');if(gate.reconciliation)await recordReconciliationSnapshots(client,companyId,'monthly_close',id,gate.reconciliation,actor);const after=(await client.query<Period>("UPDATE monthly_close_periods SET status='closed',updated_at=NOW() WHERE id=$1 AND company_id=$2 RETURNING *,period_start::text,period_end::text",[id,companyId])).rows[0]!;await this.audit.logEvent({company_id:companyId,actor_user_id:actor,action:'monthly_close.close',entity_type:'monthly_close_period',entity_id:id,before_data:{status:'open'},after_data:{status:'closed',...(blockers.warnings?.prior_years_not_carried_forward?{prior_years_not_carried_forward:true}:{})}},client);return{...after,blockers,ready:true};});}
-  async reopen(companyId:string,actor:string,id:string,reason:string){return this.tx(async client=>{const fy=await this.lockOpenFiscalYearForPeriod(companyId,id,client);const period=(await client.query<Period>('SELECT *,period_start::text,period_end::text FROM monthly_close_periods WHERE id=$1 AND company_id=$2 FOR UPDATE',[id,companyId])).rows[0];if(!period)throw new MonthlyCloseNotFoundError();this.assertPeriodBelongsToYear(period,fy.id);if(period.status!=='closed')throw new MonthlyCloseConflictError('Period is not closed','MONTHLY_CLOSE_PERIOD_NOT_CLOSED');await lockAccountingRange(companyId,period.period_start,period.period_end,client);const after=(await client.query<Period>("UPDATE monthly_close_periods SET status='open',updated_at=NOW() WHERE id=$1 AND company_id=$2 RETURNING *,period_start::text,period_end::text",[id,companyId])).rows[0]!;await this.audit.logEvent({company_id:companyId,actor_user_id:actor,action:'monthly_close.reopen',entity_type:'monthly_close_period',entity_id:id,before_data:{status:'closed'},after_data:{status:'open'},reason},client);return after;});}
+  async close(companyId:string,actor:string,id:string){return this.tx(async client=>{const fy=await this.lockOpenFiscalYearForPeriod(companyId,id,client);const period=(await client.query<Period>('SELECT *,period_start::text,period_end::text FROM monthly_close_periods WHERE id=$1 AND company_id=$2 FOR UPDATE',[id,companyId])).rows[0];if(!period)throw new MonthlyCloseNotFoundError();this.assertPeriodBelongsToYear(period,fy.id);if(period.status!=='open')throw new MonthlyCloseConflictError('Period is not open','MONTHLY_CLOSE_PERIOD_NOT_OPEN');await lockAccountingRange(companyId,period.period_start,period.period_end,client);const gate:{reconciliation?:CompanyReconciliation}={};const blockers=await this.blockers(companyId,period.fiscal_year_id,period.period_start,period.period_end,client,gate);if(blockers.external_period)throw new MonthlyCloseConflictError('This month is maintained outside EQFAL and cannot be closed here','MONTHLY_CLOSE_EXTERNAL_PERIOD');if(blockers.total)throw new MonthlyCloseConflictError('Monthly close has blockers','MONTHLY_CLOSE_BLOCKED');if(gate.reconciliation)await recordReconciliationSnapshots(client,companyId,'monthly_close',id,gate.reconciliation,actor);const after=(await client.query<Period>("UPDATE monthly_close_periods SET status='closed',updated_at=clock_timestamp() WHERE id=$1 AND company_id=$2 RETURNING *,period_start::text,period_end::text",[id,companyId])).rows[0]!;await this.audit.logEvent({company_id:companyId,actor_user_id:actor,action:'monthly_close.close',entity_type:'monthly_close_period',entity_id:id,before_data:{status:'open'},after_data:{status:'closed',...(blockers.warnings?.prior_years_not_carried_forward?{prior_years_not_carried_forward:true}:{})}},client);return{...after,blockers,ready:true};});}
+  /**
+   * Mandatory check of a month that was closed before the opening entry of its year was posted: the same blockers as a close, on the current ledger, under the same locks.
+   * It never reopens the month. A month that fails is reopened by the user (with a reason), corrected and closed again.
+   */
+  async revalidate(companyId:string,actor:string,id:string){return this.tx(async client=>{
+    const fy=await this.lockOpenFiscalYearForPeriod(companyId,id,client);
+    const period=(await client.query<Period>(`SELECT m.*,m.period_start::text,m.period_end::text,${NEEDS_REVALIDATION_SQL} needs_revalidation FROM monthly_close_periods m WHERE m.id=$1 AND m.company_id=$2 FOR UPDATE`,[id,companyId])).rows[0];
+    if(!period)throw new MonthlyCloseNotFoundError();
+    this.assertPeriodBelongsToYear(period,fy.id);
+    if(period.status!=='closed')throw new MonthlyCloseConflictError('Period is not closed','MONTHLY_CLOSE_PERIOD_NOT_CLOSED');
+    if(!period.needs_revalidation)throw new MonthlyCloseConflictError('This month does not need revalidation','MONTHLY_CLOSE_REVALIDATION_NOT_NEEDED');
+    await lockAccountingRange(companyId,period.period_start,period.period_end,client);
+    const gate:{reconciliation?:CompanyReconciliation}={},blockers=await this.blockers(companyId,period.fiscal_year_id,period.period_start,period.period_end,client,gate);
+    if(blockers.total)throw new MonthlyCloseConflictError('The month no longer passes the closing checks; reopen it, correct it and close it again','MONTHLY_CLOSE_REVALIDATION_FAILED');
+    if(gate.reconciliation)await recordReconciliationSnapshots(client,companyId,'monthly_close',id,gate.reconciliation,actor);
+    const after=(await client.query<Period>("UPDATE monthly_close_periods SET revalidated_at=clock_timestamp(),revalidated_by=$3 WHERE id=$1 AND company_id=$2 RETURNING *,period_start::text,period_end::text",[id,companyId,actor])).rows[0]!;
+    await this.audit.logEvent({company_id:companyId,actor_user_id:actor,action:'monthly_close.revalidate',entity_type:'monthly_close_period',entity_id:id,before_data:{status:'closed',closed_at:period.updated_at,revalidated_at:period.revalidated_at??null},after_data:{status:'closed',revalidated_at:after.revalidated_at??null}} as never,client);
+    return{...after,needs_revalidation:false,blockers,ready:true};
+  });}
+  async reopen(companyId:string,actor:string,id:string,reason:string){return this.tx(async client=>{const fy=await this.lockOpenFiscalYearForPeriod(companyId,id,client);const period=(await client.query<Period>('SELECT *,period_start::text,period_end::text FROM monthly_close_periods WHERE id=$1 AND company_id=$2 FOR UPDATE',[id,companyId])).rows[0];if(!period)throw new MonthlyCloseNotFoundError();this.assertPeriodBelongsToYear(period,fy.id);if(period.status!=='closed')throw new MonthlyCloseConflictError('Period is not closed','MONTHLY_CLOSE_PERIOD_NOT_CLOSED');await lockAccountingRange(companyId,period.period_start,period.period_end,client);const after=(await client.query<Period>("UPDATE monthly_close_periods SET status='open',revalidated_at=NULL,revalidated_by=NULL,updated_at=NOW() WHERE id=$1 AND company_id=$2 RETURNING *,period_start::text,period_end::text",[id,companyId])).rows[0]!;await this.audit.logEvent({company_id:companyId,actor_user_id:actor,action:'monthly_close.reopen',entity_type:'monthly_close_period',entity_id:id,before_data:{status:'closed'},after_data:{status:'open'},reason},client);return after;});}
 }
 function service(res:Response){if(!pool){res.status(503).json({ error: 'Database unavailable', code: 'DB_UNAVAILABLE' });return null;}return new MonthlyCloseService(pool);}
 function handle(error:unknown,res:Response){if(error instanceof MonthlyCloseValidationError)res.status(400).json({error:error.message,...(error.code?{code:error.code}:{})});else if(error instanceof MonthlyCloseNotFoundError)res.status(404).json({error:'Not found'});else if(error instanceof MonthlyCloseConflictError)res.status(409).json({error:error.message,...(error.code?{code:error.code}:{})});else throw error;}
@@ -219,4 +249,5 @@ monthlyCloseRouter.get('/monthly-close-fiscal-years',requireAuth,requireActiveCo
 monthlyCloseRouter.get('/monthly-close-periods',requireAuth,requireActiveCompany,requireCapability('monthly_close.view'),route(async(req,res)=>{const value=service(res);if(value)res.json(await value.list(context(req).activeCompanyId,context(req).capabilities));}));
 monthlyCloseRouter.post('/monthly-close-periods',requireSameOrigin,requireAuth,requireActiveCompany,requireCapability('monthly_close.create'),route(async(req,res)=>{try{const body=parseCreate(req.body);if(!body){const issue=periodBodyIssues(req.body);if(issue){res.status(400).json(validationBody(issue.code,issue.fields,issue.message));return;}throw new MonthlyCloseValidationError('Invalid request');}const value=service(res);if(value)res.status(201).json(await value.create(context(req).activeCompanyId,context(req).user.id,body.fiscalYearId,body.start,body.end));}catch(error){handle(error,res);}}));
 monthlyCloseRouter.post('/monthly-close-periods/:id/close',requireSameOrigin,requireAuth,requireActiveCompany,requireCapability('monthly_close.close'),route(async(req,res)=>{try{if(!UUID.test(req.params.id)||Object.keys(req.body??{}).length)throw new MonthlyCloseValidationError('Invalid request');const value=service(res);if(value)res.json(await value.close(context(req).activeCompanyId,context(req).user.id,req.params.id));}catch(error){handle(error,res);}}));
+monthlyCloseRouter.post('/monthly-close-periods/:id/revalidate',requireSameOrigin,requireAuth,requireActiveCompany,requireCapability('monthly_close.close'),route(async(req,res)=>{try{if(!UUID.test(req.params.id)||Object.keys(req.body??{}).length)throw new MonthlyCloseValidationError('Invalid request');const value=service(res);if(value)res.json(await value.revalidate(context(req).activeCompanyId,context(req).user.id,req.params.id));}catch(error){handle(error,res);}}));
 monthlyCloseRouter.post('/monthly-close-periods/:id/reopen',requireSameOrigin,requireAuth,requireActiveCompany,requireCapability('monthly_close.reopen'),route(async(req,res)=>{try{const reason=parseReason(req.body);if(!UUID.test(req.params.id)||!reason)throw new MonthlyCloseValidationError('Reason is required');const value=service(res);if(value)res.json(await value.reopen(context(req).activeCompanyId,context(req).user.id,req.params.id,reason));}catch(error){handle(error,res);}}));

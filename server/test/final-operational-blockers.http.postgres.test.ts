@@ -36,6 +36,7 @@ describeDatabase('final operational blockers (PostgreSQL)', () => {
       custody: await acc('CUST', 'asset', 'current_asset', 'operating'),
     };
     await h.q("UPDATE accounts SET cash_role='cash' WHERE id=$1", [a.bank]);
+    if (vatStatus === 'registered') await h.mapVat(id, owner.id, { output: a.vatOut, input: a.vatIn });
     const bank = (await h.q<{ id: string }>("INSERT INTO bank_accounts(company_id,display_name,currency_code,created_by) VALUES($1,'Main','SAR',$2) RETURNING id", [id, owner.id]))[0]!.id;
     const batch = (await h.q<{ id: string }>(
       "INSERT INTO bank_import_batches(company_id,bank_account_id,original_filename,mime_type,source_format,storage_key,file_sha256,status,created_by) VALUES($1,$2,'s.csv','text/csv','csv',$3,$3,'confirmed',$4) RETURNING id",
