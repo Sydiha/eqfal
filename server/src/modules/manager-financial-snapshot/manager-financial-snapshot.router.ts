@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import pool from '../../db/pool';
 import { operationalDate } from '../../operational-date';
 import { getAuthenticatedContext, requireActiveCompany, requireAuth } from '../auth/auth.middleware';
+import { DOCUMENT_LINKED_TO_APPROVED_INVOICE } from '../vat/vat-invoice';
 
 export const managerFinancialSnapshotRouter = Router();
 
@@ -100,13 +101,25 @@ export class ManagerFinancialSnapshotService {
       payables = { state: 'available', amount: amounts.get('payable') ?? '0' };
     }
 
+    // Approved documents and invoices, VAT included. Invoices count on their issue date, less credit notes and plus debit notes on the note date.
+    // A document linked to an approved invoice or note is only its evidence, so the amount is counted once, from the invoice.
     if (capabilities.includes('document.view') && capabilities.includes('obligation.view')) {
-      const { rows } = await this.db.query<{ sales: string; purchases_expenses: string }>(`SELECT
-          COALESCE(SUM(total_amount) FILTER (WHERE document_type='sale'),0)::text sales,
-          COALESCE(SUM(total_amount) FILTER (WHERE document_type IN ('purchase','expense')),0)::text purchases_expenses
-        FROM documents
-        WHERE company_id=$1 AND status='approved' AND document_date >= $2 AND document_date < $3
-          AND document_type IN ('sale','purchase','expense')`, [companyId, start, next]);
+      const { rows } = await this.db.query<{ sales: string; purchases_expenses: string }>(`WITH amounts AS (
+          SELECT CASE WHEN d.document_type='sale' THEN 'sales' ELSE 'purchase' END direction,d.total_amount
+          FROM documents d
+          WHERE d.company_id=$1 AND d.status='approved' AND d.document_date >= $2 AND d.document_date < $3
+            AND d.document_type IN ('sale','purchase','expense') AND NOT ${DOCUMENT_LINKED_TO_APPROVED_INVOICE}
+          UNION ALL
+          SELECT i.direction,i.total_amount FROM invoices i
+          WHERE i.company_id=$1 AND i.status='approved' AND i.issue_date >= $2 AND i.issue_date < $3
+          UNION ALL
+          SELECT n.direction,CASE WHEN n.adjustment_type='credit' THEN -n.total_amount ELSE n.total_amount END
+          FROM invoice_adjustments n JOIN invoices i ON i.id=n.original_invoice_id AND i.company_id=n.company_id AND i.status='approved'
+          WHERE n.company_id=$1 AND n.status='approved' AND n.adjustment_date >= $2 AND n.adjustment_date < $3
+        )
+        SELECT COALESCE(SUM(total_amount) FILTER (WHERE direction='sales'),0)::text sales,
+          COALESCE(SUM(total_amount) FILTER (WHERE direction='purchase'),0)::text purchases_expenses
+        FROM amounts`, [companyId, start, next]);
       sales = { state: 'available', amount: rows[0]?.sales ?? '0' };
       purchasesExpenses = { state: 'available', amount: rows[0]?.purchases_expenses ?? '0' };
     }

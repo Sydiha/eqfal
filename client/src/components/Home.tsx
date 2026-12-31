@@ -578,8 +578,8 @@ export function Home({
   // Receivables/payables are all-time open balances; revenue/expenses follow the selected period. Other cards state no scope.
   const kpiScopeLabel = (key: string): string | null => {
     if (key === "amounts_to_collect" || key === "amounts_to_pay") return isArabic ? "كل الأرصدة المفتوحة" : "All open balances";
-    // Operational figures are totals of approved documents (VAT-inclusive); net profit is the ledger statement.
-    if (key === "current_month_sales" || key === "current_month_purchases_expenses") return `${monthYear} · ${isArabic ? "مستندات معتمدة شاملة الضريبة" : "approved documents, incl. VAT"}`;
+    // Operational figures are totals of approved documents and invoices (VAT-inclusive, net of credit/debit notes); net profit is the ledger statement.
+    if (key === "current_month_sales" || key === "current_month_purchases_expenses") return `${monthYear} · ${isArabic ? "مستندات وفواتير معتمدة شاملة الضريبة" : "approved documents and invoices, incl. VAT"}`;
     if (key === "net_profit") return `${monthYear} · ${isArabic ? "محاسبي (دفتر الأستاذ)" : "accounting (ledger)"}`;
     return null;
   };
@@ -894,7 +894,7 @@ export function Home({
             <div className="home__card-head">
               <div>
                 <h2 id="home-performance-title" className="home__card-title">{isArabic ? "الأداء المالي الشهري" : "Monthly Financial Performance"}</h2>
-                <p className="home__card-subtitle">{isArabic ? `مؤشرات تشغيلية: إجمالي المستندات المعتمدة شاملة الضريبة (${currency}) – ليست ربحاً محاسبياً` : `Operational indicators: approved document totals incl. VAT (${currency}) – not accounting profit`}</p>
+                <p className="home__card-subtitle">{isArabic ? `مؤشرات تشغيلية: إجمالي المستندات والفواتير المعتمدة شاملة الضريبة (${currency}) – ليست ربحاً محاسبياً` : `Operational indicators: approved document and invoice totals incl. VAT (${currency}) – not accounting profit`}</p>
               </div>
             </div>
             {chartView()}

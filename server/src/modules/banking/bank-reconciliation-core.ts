@@ -6,7 +6,8 @@ import { Pool, PoolClient } from 'pg';
  * `evaluateCompanyBankReconciliation`; nothing else computes a bank-versus-ledger difference.
  *
  *   adjusted bank balance = confirmed statement closing balance + net of EVIDENCED outstanding items
- *   adjusted GL balance   = every posted journal line (debit - credit) on the linked ledger account up to the period end
+ *   adjusted GL balance   = the ledger balance of the linked account at the period end: posted lines (debit - credit) from LEDGER_BASE_START_SQL on.
+ *                           An opening journal already holds the balance of every earlier year, so a year before it is never added again.
  *   difference            = adjusted bank balance - adjusted GL balance; the tolerance is exactly zero
  *
  * An outstanding item is a posted GL entry on the linked account that (a) is dated on or before the period end and (b) is tied by its
@@ -17,9 +18,24 @@ import { Pool, PoolClient } from 'pg';
 export type Queryable = Pool | PoolClient;
 export type ReconciliationMode = 'off' | 'warn' | 'enforce';
 export type AccountProblem = 'unmapped' | 'currency_unverified' | 'currency_mismatch' | 'statement_missing' | 'difference_unexplained';
-export type AccountWarning = 'outstanding_aged' | 'bank_only_items';
+export type AccountWarning = 'outstanding_aged' | 'bank_only_items' | 'prior_years_not_carried_forward';
 
 export const AGED_OUTSTANDING_DAYS = 10;
+
+/**
+ * First ledger date that counts in a balance at $2 (parameters: $1 company, $2 date): the start of the latest fiscal year, on or before that date, whose
+ * opening (or cut-over) journal is posted. Without any such year the ledger is read from its beginning, so years not yet carried forward stay linked.
+ */
+const LEDGER_BASE_START_SQL = `COALESCE((SELECT MAX(fy.start_date) FROM fiscal_years fy WHERE fy.company_id=$1 AND fy.start_date<=$2::date
+  AND EXISTS(SELECT 1 FROM journal_entries o WHERE o.company_id=fy.company_id AND o.fiscal_year_id=fy.id AND o.status='posted' AND o.entry_type IN ('opening_balance','cutover_balance'))),'-infinity'::date)`;
+
+/**
+ * SQL predicate (parameters: $1 company, `date` = parameter holding a date). True when that date's fiscal year has no posted opening (or cut-over) journal while an
+ * earlier period of the ledger has posted entries: the prior balances are still read through the linked years, not from an opening entry. A notice, never a blocker.
+ */
+export const priorYearsNotCarriedForwardSql = (date: string) => `EXISTS(SELECT 1 FROM journal_entries e JOIN fiscal_years cy ON cy.company_id=e.company_id AND ${date}::date BETWEEN cy.start_date AND cy.end_date AND e.accounting_date<cy.start_date
+  WHERE e.company_id=$1 AND e.status='posted'
+  AND NOT EXISTS(SELECT 1 FROM journal_entries o WHERE o.company_id=cy.company_id AND o.fiscal_year_id=cy.id AND o.status='posted' AND o.entry_type IN ('opening_balance','cutover_balance')))`;
 
 /**
  * One definition of an unresolved bank transaction, shared by the monthly and annual closing counts (alias `t` = bank_transactions).
@@ -174,10 +190,14 @@ async function evaluateAccount(db: Queryable, companyId: string, bank: Candidate
     };
   }
 
-  const glBalance = toCents((await db.query<{ bal: string }>(
-    `SELECT COALESCE(SUM(l.debit-l.credit),0)::text bal FROM journal_lines l JOIN journal_entries j ON j.id=l.journal_entry_id AND j.company_id=l.company_id
-      WHERE l.company_id=$1 AND l.account_id=$2 AND j.status='posted' AND j.accounting_date<=$3::date`, [companyId, link.account_id, periodEnd],
-  )).rows[0]!.bal);
+  const ledger = (await db.query<{ bal: string; linked: boolean }>(
+    `SELECT COALESCE(SUM(l.debit-l.credit),0)::text bal, ${priorYearsNotCarriedForwardSql('$2')} linked
+       FROM journal_lines l JOIN journal_entries j ON j.id=l.journal_entry_id AND j.company_id=l.company_id
+      WHERE l.company_id=$1 AND l.account_id=$3 AND j.status='posted' AND j.accounting_date<=$2::date AND j.accounting_date>=${LEDGER_BASE_START_SQL}`,
+    [companyId, periodEnd, link.account_id],
+  )).rows[0]!;
+  const glBalance = toCents(ledger.bal);
+  if (ledger.linked) warnings.push('prior_years_not_carried_forward');
 
   const items: OutstandingItem[] = [];
   const rejected: RejectedEvidence[] = [];
