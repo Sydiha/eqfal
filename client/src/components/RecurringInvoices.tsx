@@ -7,31 +7,32 @@ import {LtrValue} from './LtrValue';
 import './RecurringInvoices.css';
 import { formatMoney, normalizeMoneyInput, parseMoneyInput } from '../money-format';
 import { DateInput } from './DateInput';
+import { PurchaseAccountField, carriesVat, treatmentsFor, usePurchaseOptions } from './purchaseLines';
 
 /**
  * Recurring invoice schedules inside the invoice workspace. A schedule only ever produces DRAFT invoices: nothing here submits, approves,
  * posts, settles or sends. Dates, amounts, VAT and every rule are decided by the server; this component collects raw inputs and shows stored results.
  */
-type Line={description:string;quantity:string;unit_price:string;discount_amount:string;vat_rate:string;vat_treatment:string;vat_recoverability:string;vat_recoverable_percent:string};
+type Line={description:string;quantity:string;unit_price:string;discount_amount:string;vat_rate:string;vat_treatment:string;vat_recoverability:string;vat_recoverable_percent:string;account_id:string};
 type Template={id:string;direction:'sales'|'purchase';name:string;counterparty_id:string;counterparty_name:string;frequency:'monthly'|'quarterly'|'annual';start_date:string;end_date:string|null;next_run_date:string;status:'active'|'paused'|'ended';due_days:number|null;notes:string|null;last_generated_for:string|null;last_error_code:string|null;version:number;
  lines?:Array<Record<string,string|null>>;generated_invoices?:Array<{id:string;internal_number:string|null;status:string;occurrence_date:string;total_amount:string}>};
 type Form={id:string|null;version:number|null;locked:boolean;name:string;counterparty_id:string;frequency:string;start_date:string;end_date:string;due_days:string;notes:string;lines:Line[]};
 type Party={id:string;name:string};
-const TREATMENTS=['standard','zero_rated','exempt','out_of_scope'] as const;
 const FREQUENCIES=['monthly','quarterly','annual'] as const;
-const emptyLine=():Line=>({description:'',quantity:'1',unit_price:'',discount_amount:'',vat_rate:'',vat_treatment:'standard',vat_recoverability:'',vat_recoverable_percent:''});
+const emptyLine=():Line=>({description:'',quantity:'1',unit_price:'',discount_amount:'',vat_rate:'',vat_treatment:'standard',vat_recoverability:'',vat_recoverable_percent:'',account_id:''});
 const emptyForm=():Form=>({id:null,version:null,locked:false,name:'',counterparty_id:'',frequency:'monthly',start_date:'',end_date:'',due_days:'',notes:'',lines:[emptyLine()]});
 const fromTemplate=(x:Template):Form=>({id:x.id,version:x.version,locked:x.last_generated_for!==null,name:x.name,counterparty_id:x.counterparty_id,frequency:x.frequency,start_date:x.start_date,end_date:x.end_date??'',due_days:x.due_days==null?'':String(x.due_days),notes:x.notes??'',
- lines:(x.lines??[]).map(l=>({description:l.description??'',quantity:l.quantity??'1',unit_price:l.unit_price??'',discount_amount:l.discount_amount&&!/^0+(?:\.0+)?$/.test(l.discount_amount)?l.discount_amount:'',vat_rate:l.vat_rate??'',vat_treatment:l.vat_treatment??'standard',vat_recoverability:l.vat_recoverability??'',vat_recoverable_percent:l.vat_recoverable_percent??''}))});
+ lines:(x.lines??[]).map(l=>({description:l.description??'',quantity:l.quantity??'1',unit_price:l.unit_price??'',discount_amount:l.discount_amount&&!/^0+(?:\.0+)?$/.test(l.discount_amount)?l.discount_amount:'',vat_rate:l.vat_rate??'',vat_treatment:l.vat_treatment??'standard',vat_recoverability:l.vat_recoverability??'',vat_recoverable_percent:l.vat_recoverable_percent??'',account_id:l.account_id??''}))});
 const toPayload=(f:Form,purchase:boolean)=>({name:f.name.trim(),counterparty_id:f.counterparty_id,frequency:f.frequency,start_date:f.start_date,end_date:f.end_date||null,due_days:f.due_days.trim()===''?null:Number(f.due_days),notes:f.notes.trim()||null,
- lines:f.lines.map(l=>({description:l.description,quantity:l.quantity,unit_price:normalizeMoneyInput(l.unit_price)!,...(l.discount_amount.trim()?{discount_amount:normalizeMoneyInput(l.discount_amount)!}:{}),vat_rate:l.vat_treatment==='standard'?l.vat_rate:'0',vat_treatment:l.vat_treatment,
-  ...(purchase&&l.vat_treatment==='standard'&&l.vat_recoverability?{vat_recoverability:l.vat_recoverability,...(l.vat_recoverability==='partially_recoverable'?{vat_recoverable_percent:l.vat_recoverable_percent}:{})}:{})}))});
+ lines:f.lines.map(l=>({description:l.description,quantity:l.quantity,unit_price:normalizeMoneyInput(l.unit_price)!,...(l.discount_amount.trim()?{discount_amount:normalizeMoneyInput(l.discount_amount)!}:{}),vat_rate:carriesVat(l.vat_treatment)?l.vat_rate:'0',vat_treatment:l.vat_treatment,...(purchase&&l.account_id?{account_id:l.account_id}:{}),
+  ...(purchase&&carriesVat(l.vat_treatment)&&l.vat_recoverability?{vat_recoverability:l.vat_recoverability,...(l.vat_recoverability==='partially_recoverable'?{vat_recoverable_percent:l.vat_recoverable_percent}:{})}:{})}))});
 
 export function RecurringInvoices({direction,canManage,canGenerate,onChanged,onUnauthorized}:{direction:'sales'|'purchase';canManage:boolean;canGenerate:boolean;onChanged:()=>void;onUnauthorized:()=>void}){
  const{t,i18n}=useTranslation();
  const purchase=direction==='purchase';
  const[list,setList]=useState<Template[]|null>(null),[loadError,setLoadError]=useState(false),[detail,setDetail]=useState<Template|null>(null),[form,setForm]=useState<Form|null>(null),[parties,setParties]=useState<Party[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null),[confirmEnd,setConfirmEnd]=useState(false),[stdRate,setStdRate]=useState<string|null>(null);
- const errorText=(code?:string)=>{const key=`recurringInvoice.errors.${code}`;const text=t(key);if(code&&text!==key)return text;const shared=t(`salesInvoice.errors.${code}`);return code&&shared!==`salesInvoice.errors.${code}`?shared:t('recurringInvoice.errors.generic')};
+ const purchaseOptions=usePurchaseOptions(purchase&&!!form,onUnauthorized);
+ const errorText=(code?:string)=>{const key=`recurringInvoice.errors.${code}`;const text=t(key);if(code&&text!==key)return text;const shared=t(`salesInvoice.errors.${code}`);return code&&shared!==`salesInvoice.errors.${code}`?shared:code&&t(`errors.${code}`)!==`errors.${code}`?t(`errors.${code}`):t('recurringInvoice.errors.generic')};
  const call=useCallback(async(url:string,method:'GET'|'POST'|'PUT',body?:unknown)=>{
   const response=await fetch(url,{method,headers:body===undefined?undefined:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
   if(response.status===401){onUnauthorized();throw new Error('unauthorized');}
@@ -43,9 +44,9 @@ export function RecurringInvoices({direction,canManage,canGenerate,onChanged,onU
  },[call,direction]);
  useEffect(()=>{void load()},[load]);
  useEffect(()=>{if(!canManage)return;void call(`/api/invoices/customers?direction=${direction}`,'GET').then(r=>{if(r.ok)setParties(((purchase?r.payload.suppliers:r.payload.customers)??[]) as Party[])}).catch(()=>undefined)},[call,canManage,direction,purchase]);
- // Sales only: show the standard VAT rate effective on the start date as a convenience. The server re-checks the rate at every generation.
+ // Show the standard VAT rate effective on the start date as a convenience. The server re-checks the rate at every generation.
  const startDate=form?.start_date??'';
- useEffect(()=>{setStdRate(null);if(purchase||!/^\d{4}-\d{2}-\d{2}$/.test(startDate))return;let cancelled=false;void call(`/api/invoices/standard-rate?date=${startDate}`,'GET').then(r=>{if(!cancelled&&r.ok)setStdRate(String(r.payload.rate))}).catch(()=>undefined);return()=>{cancelled=true}},[call,purchase,startDate]);
+ useEffect(()=>{setStdRate(null);if(!/^\d{4}-\d{2}-\d{2}$/.test(startDate))return;let cancelled=false;void call(`/api/invoices/standard-rate?date=${startDate}`,'GET').then(r=>{if(!cancelled&&r.ok)setStdRate(String(r.payload.rate))}).catch(()=>undefined);return()=>{cancelled=true}},[call,startDate]);
  const act=async(url:string,method:'POST'|'PUT',body:unknown):Promise<Record<string,any>|null>=>{
   setBusy(true);setError(null);setNotice(null);
   try{const r=await call(url,method,body);if(!r.ok){setError(errorText(r.payload.code as string|undefined));return null;}await load();return r.payload;}
@@ -116,13 +117,14 @@ export function RecurringInvoices({direction,canManage,canGenerate,onChanged,onU
      <label>{t('salesInvoice.quantity')}<input required inputMode="decimal" dir="ltr" value={l.quantity} onChange={e=>setLine(i,{quantity:e.target.value})}/></label>
      <label>{t('salesInvoice.unitPrice')}<input required inputMode="decimal" dir="ltr" value={l.unit_price} onChange={e=>setLine(i,{unit_price:e.target.value})}/></label>
      <label>{t('salesInvoice.discount')}<input inputMode="decimal" dir="ltr" value={l.discount_amount} onChange={e=>setLine(i,{discount_amount:e.target.value})}/></label>
-     <label>{t('salesInvoice.vatTreatment')}<select value={l.vat_treatment} onChange={e=>setLine(i,{vat_treatment:e.target.value,...(e.target.value==='standard'&&!purchase&&!l.vat_rate&&stdRate?{vat_rate:stdRate}:{}),...(e.target.value!=='standard'?{vat_recoverability:'',vat_recoverable_percent:''}:{})})}>{TREATMENTS.map(x=><option key={x} value={x}>{t(`salesInvoice.treatments.${x}`)}</option>)}</select></label>
-     {l.vat_treatment==='standard'&&<label>{t('salesInvoice.vatRate')}<input required inputMode="decimal" dir="ltr" value={l.vat_rate} placeholder={stdRate??undefined} onChange={e=>setLine(i,{vat_rate:e.target.value})}/></label>}
-     {purchase&&l.vat_treatment==='standard'&&<><label>{t('purchaseInvoice.recoverability')}<select required value={l.vat_recoverability} onChange={e=>setLine(i,{vat_recoverability:e.target.value,...(e.target.value!=='partially_recoverable'?{vat_recoverable_percent:''}:{})})}><option value="">{t('purchaseInvoice.chooseRecoverability')}</option>{['fully_recoverable','partially_recoverable','non_recoverable'].map(x=><option key={x} value={x}>{t(`purchaseInvoice.recoverabilities.${x}`)}</option>)}</select></label>
+     <label>{t('salesInvoice.vatTreatment')}<select value={l.vat_treatment} onChange={e=>setLine(i,{vat_treatment:e.target.value,...(carriesVat(e.target.value)&&!l.vat_rate&&stdRate?{vat_rate:stdRate}:{}),...(!carriesVat(e.target.value)?{vat_recoverability:'',vat_recoverable_percent:''}:{})})}>{treatmentsFor(purchase).filter(x=>x!=='import').map(x=><option key={x} value={x}>{t(`salesInvoice.treatments.${x}`)}</option>)}</select></label>
+     {purchase&&<PurchaseAccountField options={purchaseOptions.options} failed={purchaseOptions.failed} accountId={l.account_id} categoryId="" allowAssets={false} onChange={value=>setLine(i,{account_id:value.account_id})}/>}
+     {carriesVat(l.vat_treatment)&&<label>{t('salesInvoice.vatRate')}<input required inputMode="decimal" dir="ltr" value={l.vat_rate} placeholder={stdRate??undefined} onChange={e=>setLine(i,{vat_rate:e.target.value})}/></label>}
+     {purchase&&carriesVat(l.vat_treatment)&&<><label>{t('purchaseInvoice.recoverability')}<select required value={l.vat_recoverability} onChange={e=>setLine(i,{vat_recoverability:e.target.value,...(e.target.value!=='partially_recoverable'?{vat_recoverable_percent:''}:{})})}><option value="">{t('purchaseInvoice.chooseRecoverability')}</option>{['fully_recoverable','partially_recoverable','non_recoverable'].map(x=><option key={x} value={x}>{t(`purchaseInvoice.recoverabilities.${x}`)}</option>)}</select></label>
       {l.vat_recoverability==='partially_recoverable'&&<label>{t('purchaseInvoice.recoverablePercent')}<input required inputMode="decimal" dir="ltr" value={l.vat_recoverable_percent} onChange={e=>setLine(i,{vat_recoverable_percent:e.target.value})}/></label>}</>}
      {form.lines.length>1&&<button type="button" onClick={()=>setForm({...form,lines:form.lines.filter((_,x)=>x!==i)})}>{t('salesInvoice.removeLine')}</button>}
     </div>)}<button type="button" onClick={()=>setForm({...form,lines:[...form.lines,emptyLine()]})}>{t('salesInvoice.addLine')}</button></fieldset>
-    {!purchase&&<p className="recurring-invoices__hint">{stdRate?t('recurringInvoice.rateHint',{rate:stdRate}):t('recurringInvoice.rateHintNone')}</p>}
+    <p className="recurring-invoices__hint">{stdRate?t('recurringInvoice.rateHint',{rate:stdRate}):t('recurringInvoice.rateHintNone')}</p>
     <p className="recurring-invoices__hint">{t('recurringInvoice.serverComputes')}</p>
     <label>{t('salesInvoice.notes')}<textarea maxLength={2000} value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})}/></label>
     {error&&<p role="alert" className="recurring-invoices__error">{error}</p>}

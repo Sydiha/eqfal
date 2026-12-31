@@ -21,7 +21,7 @@ type Correction = { id: string; accounting_date: string; output_vat_amount: stri
   offset_code: string | null; offset_name: string | null; offset_name_ar: string | null; offset_name_en: string | null };
 type Overview = { applicable: boolean; integrity: Integrity | null; corrections: Correction[] };
 type Amount = { debit: string; credit: string };
-type Preview = { item: Item; vat_lines: Array<Amount & { account: AccountRef }>; offset: Amount | null;
+type Preview = { item: Item; vat_lines: Array<Amount & { account: AccountRef }>; offset: Amount | null; offset_accounts?: Array<{ id: string }>;
   prior_period: null | { fiscal_year_id: string; name: string; material_needs_retained_earnings: boolean | null; required_restatements: RequiredRestatement[] } };
 type Coverage = { applicable: boolean; missing: Array<{ start: string; end: string }>; incomplete: Array<{ id: string; start: string; end: string; status: 'open' | 'closed'; return_status: string | null }> };
 type FiscalYear = { id: string; name: string; start_date: string; end_date: string };
@@ -127,7 +127,9 @@ function CorrectionDialog({ item, label, vat, onClose, onPosted }: { item: Item;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const choose = async (id: string) => { setOffset(id); setError(null); const refused = await load(id); if (refused) { setOffset(''); setError(refused); void load(''); } };
   const vatAccounts = new Set((preview?.vat_lines ?? []).map((line) => line.account?.id));
-  const choices = accounts.filter((x) => x.is_active && (!x.cash_role || x.cash_role === 'non_cash') && !vatAccounts.has(x.id));
+  // The accounts of the original entry, when it was posted; otherwise any account that can carry the VAT.
+  const original = new Set((preview?.offset_accounts ?? []).map((x) => x.id));
+  const choices = accounts.filter((x) => (original.size === 0 || original.has(x.id)) && x.is_active && (!x.cash_role || x.cash_role === 'non_cash') && !vatAccounts.has(x.id));
   const prior = preview?.prior_period ?? null, needsOffset = preview?.offset != null, chosen = accounts.find((x) => x.id === offset);
   const rows: JournalRow[] = preview ? [...preview.vat_lines, ...(preview.offset && chosen ? [{ ...preview.offset, account: chosen as unknown as AccountRef }] : [])] : [];
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -152,7 +154,7 @@ function CorrectionDialog({ item, label, vat, onClose, onPosted }: { item: Item;
     <p className="fa-note fa-span">{v('dialogHelp')}</p>
     {preview && <>
       {needsOffset && <label>{v('offset')}<select name="offset" required value={offset} onChange={(e) => void choose(e.target.value)} disabled={busy}><option value="">{v('choose')}</option>
-        {choices.map((x) => <option key={x.id} value={x.id}>{x.code} — {localizedAccountName(x, language)}</option>)}</select>{item.subject_type !== 'journal' && <small>{v('offsetHint')}</small>}</label>}
+        {choices.map((x) => <option key={x.id} value={x.id}>{x.code} — {localizedAccountName(x, language)}</option>)}</select>{(original.size > 0 || item.subject_type !== 'journal') && <small>{v(original.size > 0 ? 'offsetOriginal' : 'offsetHint')}</small>}</label>}
       <label>{v('date')}<DateInput name="accounting_date" required defaultValue={operationalToday()} max={operationalToday()} /></label>
       <div className="fa-span"><JournalTable label={v('entry')} rows={rows} /></div>
       {prior && <><p className="fa-note fa-span">{v('priorPeriod', { year: prior.name })}</p>

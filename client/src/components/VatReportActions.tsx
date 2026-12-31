@@ -16,9 +16,9 @@ const money=(v:number|string|null)=>formatMoney(v??0);
 export function VatReportActions({periodId,language,onError}:Props){
  const [busy,setBusy]=useState(false); const ar=language.startsWith('ar');
  const typeLabel=(value:string)=>({purchase:ar?'شراء':'Purchase',expense:ar?'مصروف':'Expense',sale:ar?'بيع':'Sale'}[value]??value);
- const treatmentLabel=(value:string)=>({standard:ar?'النسبة الأساسية':'Standard',zero_rated:ar?'نسبة صفر':'Zero rated',exempt:ar?'معفى':'Exempt',out_of_scope:ar?'خارج النطاق':'Out of scope'}[value]??value);
+ const treatmentLabel=(value:string)=>({standard:ar?'النسبة الأساسية':'Standard',zero_rated:ar?'نسبة صفر':'Zero rated',reverse_charge:ar?'احتساب عكسي':'Reverse charge',import:ar?'ضريبة استيراد':'Import VAT',exempt:ar?'معفى':'Exempt',out_of_scope:ar?'خارج النطاق':'Out of scope'}[value]??value);
  const print=async()=>{if(busy)return;const popup=window.open('','_blank');if(!popup){onError();return}setBusy(true);try{const response=await fetch(`/api/vat-periods/${periodId}/report`,{credentials:'same-origin'});if(!response.ok)throw new Error(String(response.status));const r=await response.json() as Report;const generatedAt=new Intl.DateTimeFormat(ar?'ar-SA-u-ca-gregory':'en-GB',{dateStyle:'medium',timeStyle:'short'}).format(new Date());
- const treatments=[['standard',treatmentLabel('standard')],['zero_rated',treatmentLabel('zero_rated')],['exempt',treatmentLabel('exempt')],['out_of_scope',treatmentLabel('out_of_scope')]];
+ const treatments=[['standard',treatmentLabel('standard')],['zero_rated',treatmentLabel('zero_rated')],['exempt',treatmentLabel('exempt')],['out_of_scope',treatmentLabel('out_of_scope')],...['reverse_charge','import'].filter(x=>r.treatments[x]).map(x=>[x,treatmentLabel(x)])];
  // The three cards are the figures after the adjustments, so output less recoverable input equals the net. The table shows how they were reached.
  const totals=r.totals,recoverable=totals.recoverable_input_vat??totals.input_vat;
  const finalOutput=totals.final_output_vat??totals.output_vat,finalRecoverable=totals.final_recoverable_input_vat??recoverable,finalNet=totals.final_net_vat??totals.base_net_vat??totals.net_vat;

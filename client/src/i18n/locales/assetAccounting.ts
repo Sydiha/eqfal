@@ -72,6 +72,10 @@ const text = {
 } as const satisfies Record<string, Pair>;
 const errors = {
   ASSET_COST_VAT_REVIEW_REQUIRED: ['Review the VAT of this document first. Recoverable VAT is not part of the asset cost.', 'راجع ضريبة هذا المستند أولاً. الضريبة القابلة للخصم ليست جزءاً من تكلفة الأصل.'],
+  ASSET_REGISTERED_FROM_INVOICE: ['The invoice of this document registers its assets itself. Use the draft assets it created.', 'فاتورة هذا المستند تسجل أصولها بنفسها. استخدم مسودات الأصول التي أنشأتها.'],
+  ASSET_INVOICE_DATE_FIXED: ['The acquisition date is the invoice date, {{expected_date}}.', 'تاريخ الاقتناء هو تاريخ الفاتورة {{expected_date}}.'],
+  ASSET_INVOICE_NEW_ASSET: ['An asset bought on an invoice has no earlier depreciation.', 'الأصل المشترى بفاتورة ليس له إهلاك سابق.'],
+  ASSET_INVOICE_ACCOUNT_MISMATCH: ['Choose a category with the asset account the invoice posted to.', 'اختر فئة لها حساب الأصل نفسه الذي رُحّلت عليه الفاتورة.'],
   ASSET_COST_INVOICE_MISMATCH: ['The document total differs from its approved invoice. Register the asset manually with its correct cost.', 'إجمالي المستند يختلف عن الفاتورة المعتمدة المرتبطة به. سجّل الأصل يدوياً بتكلفته الصحيحة.'],
   ASSET_COST_MISMATCH: ['The cost must be the document total without its recoverable VAT.', 'يجب أن تكون التكلفة إجمالي المستند دون الضريبة القابلة للخصم.'],
   ASSET_COST_POLICY_MISMATCH: ['The new cost must be {{expected_cost}}: the document total without its recoverable VAT.', 'يجب أن تكون التكلفة الجديدة {{expected_cost}}، أي إجمالي المستند دون الضريبة القابلة للخصم.'],

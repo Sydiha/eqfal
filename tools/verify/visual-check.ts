@@ -92,6 +92,8 @@ const SCREENS: Screen[] = [
     const month = `${operationalDate().slice(0, 4)}-10-01`;
     await page.evaluate(async (first: string) => { const w = globalThis as any; const periods = (await (await fetch('/api/monthly-close-periods')).json()).periods; const p = periods.find((x: any) => x.period_start === first); w.localStorage.setItem(`eqfal_periodMode_${p.company_id}`, 'specific'); w.localStorage.setItem(`eqfal_selectedPeriodId_${p.company_id}`, p.id); }, month);
     await page.reload(); await page.waitForTimeout(1500); } },
+  { name: 'purchase-detail', company: 'closing', query: 'page=purchases', open: async (page) => { await page.locator('.sales-invoices tr', { hasText: 'INV-7781' }).first().click({ timeout: 5000 }); await page.waitForTimeout(800); } },
+  { name: 'purchase-lines-form', company: 'closing', query: 'page=purchases', open: async (page, t) => { await page.locator('.sales-invoices tr', { hasText: 'INV-7781' }).first().click({ timeout: 5000 }); await page.getByRole('button', { name: t('تعديل', 'Edit'), exact: true }).click({ timeout: 5000 }); await page.waitForTimeout(800); await page.locator('.sales-invoices__line').nth(1).scrollIntoViewIfNeeded(); } },
   { name: 'closing-subledger', company: 'closing', query: 'page=obligations&obligationsView=ledger', open: press('مطابقة', 'Compare') },
   // EQFAL-REMEDIATION-002 batch B: advances and offsets, the advance form, and the correction of a posted entry.
   { name: 'advances', query: 'page=obligations&obligationsView=advances', open: async (page, t) => { await page.getByRole('button', { name: t('تسجيل دفعة مقدمة', 'Record an advance') }).click({ timeout: 5000 });

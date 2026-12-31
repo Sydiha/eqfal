@@ -60,6 +60,7 @@
 .sales-invoices__detail td{padding:.55rem .6rem;font-size:.85rem;text-align:start;border-bottom:1px solid var(--border,#e6ecee);vertical-align:top}
 .sales-invoices__detail .sales-invoices__num{text-align:end;font-variant-numeric:tabular-nums;white-space:nowrap}
 .sales-invoices__detail .sales-invoices__line-total{font-weight:700}
+.sales-invoices__line-wide{grid-column:1/-1;margin:0}
 .sales-invoices__line-note{display:block;margin-block-start:.15rem;font-size:.75rem;color:var(--muted,#667483)}
 .sales-invoices__summary-head{padding-block-end:var(--space-3,.75rem)}
 .sales-invoices__meta{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem 1rem;margin:0 0 var(--space-3,.75rem);color:var(--muted,#667483);font-size:.85rem}
