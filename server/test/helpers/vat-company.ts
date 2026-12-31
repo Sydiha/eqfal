@@ -1,11 +1,11 @@
 import { randomUUID } from 'crypto';
-import { expect } from 'vitest';
+import assert from 'assert/strict';
 import type { startHarness } from './http-pg';
 
 type Harness = Awaited<ReturnType<typeof startHarness>>;
 export type Reply = { status: number; json: any };
 export type LedgerLine = [account: string, debit: string, credit: string, memo?: string | null, bankTransaction?: string];
-export const reply = (r: Reply, status = 201) => { expect(r.status, JSON.stringify(r.json)).toBe(status); return r.json; };
+export const reply = (r: Reply, status = 201) => { assert.equal(r.status, status, `expected ${status}, got ${r.status}: ${JSON.stringify(r.json)}`); return r.json; };
 
 /** A company with an approved VAT-registered profile, mapped VAT accounts, one linked bank, custody, and helpers that work through the real routes. */
 export async function vatCompany(h: Harness, label: string, options: { year?: number; registeredFrom?: string; frequency?: 'monthly' | 'quarterly'; mapVat?: boolean; profile?: boolean; /** First day of real use; before the year = no opening balance is asked for. */ liveFrom?: string } = {}) {
@@ -86,7 +86,7 @@ export async function vatCompany(h: Harness, label: string, options: { year?: nu
   };
   /** Findings of the year-close gate, read from the real close (which must be refused). */
   const yearFindings = async (fiscalYear = fy) => {
-    const r = await req('POST', `/fiscal-years/${fiscalYear}/close`, {}); expect(r.status, JSON.stringify(r.json)).toBe(409);
+    const r = await req('POST', `/fiscal-years/${fiscalYear}/close`, {}); reply(r, 409);
     const find = (list: Array<{ code: string; count: number; detail?: string }>) => (code: string) => list.find((x) => x.code === code);
     return { blocker: find(r.json.blockers), warning: find(r.json.warnings), codes: (r.json.blockers as Array<{ code: string }>).map((x) => x.code) };
   };

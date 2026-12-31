@@ -41,14 +41,14 @@ export function SubledgerReconciliation({ asOf, onUnauthorized }: { asOf?: strin
   const row = (key: 'receivable' | 'payable') => {
     const side = report![key];
     return <section key={key} className="ob-recon__side" aria-label={s(key)}>
-      <div className="ob-recon__head"><h3>{s(key)}</h3><span className={`badge ${zero(side.difference) ? 'approved' : 'incomplete'}`}>{zero(side.difference) ? s('matched') : s('different', { amount: formatMoney(side.difference) })}</span></div>
-      {side.accounts.length === 0 ? <p className="ob-aging__note">{s('none')}</p> : <div className="table-wrap ob-aging__table"><table>
+      <div className="ob-recon__head"><h3>{s(key)}</h3>{side.accounts.length > 0 && <span className={`badge ${zero(side.difference) ? 'approved' : 'incomplete'}`}>{zero(side.difference) ? s('matched') : s('different', { amount: formatMoney(side.difference) })}</span>}</div>
+      {side.accounts.length === 0 ? <p className="ob-aging__note">{s('none')}</p> : <div className="table-wrap ob-aging__table ac-stack"><table>
         <thead><tr><th>{s('account')}</th><th className="ob-aging__amount">{s('register')}</th><th className="ob-aging__amount">{s('ledger')}</th><th className="ob-aging__amount">{s('difference')}</th></tr></thead>
         <tbody>{side.accounts.map((a) => <tr key={a.account?.id ?? 'none'}><td data-label={s('account')}>{a.account ? <span><bdi>{a.account.code}</bdi> — <bdi>{localizedAccountName(a.account, i18n.language)}</bdi></span> : s('noAccount')}</td>
           <td className="ob-aging__amount" data-label={s('register')}>{money(a.register_balance)}</td><td className="ob-aging__amount" data-label={s('ledger')}>{money(a.ledger_balance)}</td><td className="ob-aging__amount" data-label={s('difference')}>{money(a.difference)}</td></tr>)}</tbody></table></div>}
       {side.accounts.filter((a) => a.items.length > 0 || !zero(a.explained.unexplained)).map((a) => <details key={a.account?.id ?? 'none'} className="ob-recon__items" open={!zero(a.difference)}>
         <summary>{s('itemsTitle')}{a.account && <> · <bdi>{a.account.code}</bdi></>}</summary>
-        {a.items.length > 0 && <div className="table-wrap ob-aging__table"><table><thead><tr><th>{s('type')}</th><th>{s('date')}</th><th>{s('description')}</th><th className="ob-aging__amount">{s('amount')}</th></tr></thead>
+        {a.items.length > 0 && <div className="table-wrap ob-aging__table ac-stack"><table><thead><tr><th>{s('type')}</th><th>{s('date')}</th><th>{s('description')}</th><th className="ob-aging__amount">{s('amount')}</th></tr></thead>
           <tbody>{a.items.map((x) => <tr key={`${x.type}:${x.id}`}><td data-label={s('type')}>{s(`type_${x.type}`)}</td><td data-label={s('date')}><bdi>{formatDisplayDate(x.date, i18n.language)}</bdi></td>
             <td data-label={s('description')}><bdi dir="auto">{x.label ? localizeJournalDescription(x.label, lang) : '—'}</bdi></td><td className="ob-aging__amount" data-label={s('amount')}>{money(x.amount)}</td></tr>)}</tbody></table></div>}
         {a.items_total > a.items.length && <p className="ob-aging__note">{s('more', { shown: a.items.length, total: a.items_total })}</p>}

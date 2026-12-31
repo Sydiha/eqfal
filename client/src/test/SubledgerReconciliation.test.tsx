@@ -19,7 +19,8 @@ describe('Receivables and payables against the ledger', () => {
     expect(within(receivable).getByText('Difference 50.00')).toBeInTheDocument();
     expect(within(receivable).getByText('Manual entry on the account')).toBeInTheDocument();
     expect(screen.getByRole('note')).toHaveTextContent('closing with it does not mean the books are ready');
-    expect(within(screen.getByRole('region', { name: 'Payables' })).getByText('Matched')).toBeInTheDocument();
+    // No known payable account: nothing was compared, so the side is not called matched.
+    const payable = within(screen.getByRole('region', { name: 'Payables' })); expect(payable.getByText(/no known control account/)).toBeInTheDocument(); expect(payable.queryByText('Matched')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
     await waitFor(() => expect(f).toHaveBeenLastCalledWith('/api/subledger-reconciliation?as_of_date=2026-12-31', expect.anything()));
   });
@@ -27,7 +28,7 @@ describe('Receivables and payables against the ledger', () => {
     await i18n.changeLanguage('ar');
     const f = stub(report(side({ ledger_balance: '1100.00', difference: '0.00', accounts: [{ account, ledger_balance: '1100.00', register_balance: '1100.00', difference: '0.00', explained: { ...explained, manual_entries: '0.00' }, items: [], items_total: 0 }] })));
     render(<SubledgerReconciliation asOf="2026-12-31" onUnauthorized={vi.fn()} />);
-    expect(await screen.findAllByText('مطابق')).toHaveLength(2);
+    expect(await screen.findAllByText('مطابق')).toHaveLength(1);
     expect(f).toHaveBeenCalledWith('/api/subledger-reconciliation?as_of_date=2026-12-31', expect.anything());
     expect(screen.queryByRole('note')).toBeNull();
     expect(screen.queryByRole('button', { name: 'مطابقة' })).toBeNull();

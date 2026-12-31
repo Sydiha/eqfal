@@ -96,6 +96,8 @@
 /* VAT return and adjustments */
 .vat-view .vat-return{display:flex;flex-direction:column;gap:10px;padding:12px 16px}
 .vat-view .vat-return__head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.vat-view .vat-return__head .vat-filter span{white-space:nowrap}
+@media (max-width:48em){.vat-view .vat-return__head{flex-wrap:wrap}}
 .vat-view .vat-return__head h3{margin:0;font-size:15px;font-weight:700}
 .vat-view .vat-return__help{margin:0;font-size:12px;line-height:1.7;color:var(--vat-muted)}
 .vat-return__facts{display:flex;flex-wrap:wrap;gap:8px 32px;margin:0}

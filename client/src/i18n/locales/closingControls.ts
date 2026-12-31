@@ -94,7 +94,7 @@ const subledger = {
   register: ['Obligations', 'سجل الذمم'],
   ledger: ['Ledger', 'الدفاتر'],
   difference: ['Difference', 'الفرق'],
-  none: ['No balances on this date.', 'لا توجد أرصدة في هذا التاريخ.'],
+  none: ['Nothing to compare: no open balances and no known control account. If the company uses one, choose it in invoice account mapping.', 'لا يوجد ما يُطابَق: لا أرصدة مفتوحة ولا حساب ذمم معروف. إن كانت الشركة تستخدم حساباً فاختره في ربط حسابات الفواتير.'],
   itemsTitle: ['What explains the difference', 'ما يفسّر الفرق'],
   type: ['Type', 'النوع'],
   date: ['Date', 'التاريخ'],

@@ -16,13 +16,14 @@ import path from 'path';
 import { createRequire } from 'module';
 import { startHarness } from '../../server/test/helpers/http-pg';
 import { operationalDate } from '../../server/src/operational-date';
+import { seedClosing, seedOpeningCash } from './closing-fixture';
 
 const need = createRequire(__filename);
 const { assertDisposableConnection } = need('./disposable-db.js') as { assertDisposableConnection(url: string): Promise<void> };
 const REPO = path.resolve(__dirname, '../..');
 
 type Page = any; // Playwright is resolved at run time and is not a dependency of this repository.
-type Screen = { name: string; query: string; open?: (page: Page, t: (ar: string, en: string) => string) => Promise<void> };
+type Screen = { name: string; query: string; company?: 'closing' | 'opening'; open?: (page: Page, t: (ar: string, en: string) => string) => Promise<void> };
 
 /** Add a screen here when a task changes it. `open` brings up the form or dialog to capture. */
 const press = (ar: string, en: string): Screen['open'] => async (page, t) => { await page.getByRole('button', { name: t(ar, en) }).first().click({ timeout: 5000 }); };
@@ -34,6 +35,9 @@ const runCashFlow = async (page: Page, t: (ar: string, en: string) => string, en
   await dates.first().fill(`${end.slice(0, 4)}-01-01`); await dates.last().fill(end); await dates.last().press('Tab');
   await page.getByRole('button', { name: t('عرض التقرير', 'Run report') }).first().click({ timeout: 5000 }); await page.waitForTimeout(1000);
 };
+/** VAT page of the closing company on the third-quarter tax period. */
+const thirdQuarter = async (page: Page, t: (ar: string, en: string) => string) => { await page.getByRole('button', { name: t('عرض', 'Show'), exact: true }).first().click({ timeout: 5000 }); await page.waitForTimeout(1200); };
+const monthCard = async (page: Page, label: string) => { await page.locator('.mc-grid button', { hasText: label }).first().click({ timeout: 5000 }); await page.waitForTimeout(800); };
 const SCREENS: Screen[] = [
   { name: 'home', query: 'page=home' },
   { name: 'journals', query: 'page=accounting&accountingTab=journals', open: press('إنشاء قيد مسودة', 'Create journal') },
@@ -77,6 +81,19 @@ const SCREENS: Screen[] = [
   { name: 'cash-flow-disposal', query: 'page=accounting&accountingTab=cashFlow', open: (page, t) => runCashFlow(page, t, `${operationalDate().slice(0, 4)}-03-31`) },
   { name: 'cash-flow-first-classification', query: 'page=accounting&accountingTab=cashFlow', open: async (page, t) => { await runCashFlow(page, t, `${operationalDate().slice(0, 4)}-12-31`); await page.getByRole('button', { name: t('تصنيف الحساب 1250', 'Classify account 1250') }).first().click({ timeout: 5000 }); } },
   { name: 'companies', query: 'page=companies' },
+  // EQFAL-REMEDIATION-001 PR-3: VAT against the ledger, correction entry, tax period coverage, revalidation, payroll restore, sub-ledger comparison, opening cash count.
+  { name: 'closing-vat', company: 'closing', query: 'page=vat', open: thirdQuarter },
+  { name: 'closing-vat-correction', company: 'closing', query: 'page=vat', open: async (page, t) => { await thirdQuarter(page, t); await page.locator('#vat-ledger-check, .vat-ledger-check').getByRole('button', { name: t('تصحيح', 'Correct') }).first().click({ timeout: 5000 }); } },
+  { name: 'closing-mappings', company: 'closing', query: 'page=invoiceMappings' },
+  { name: 'closing-month', company: 'closing', query: 'page=monthlyClose', open: (page, t) => monthCard(page, t('فبراير', 'February')) },
+  { name: 'closing-month-notices', company: 'closing', query: 'page=monthlyClose', open: (page, t) => monthCard(page, t('سبتمبر', 'September')) },
+  { name: 'closing-year', company: 'closing', query: 'page=annualClosing&annualCloseTab=readiness' },
+  { name: 'closing-payroll', company: 'closing', query: 'page=monthlyPayroll', open: async (page) => { // October, whose run was cancelled
+    const month = `${operationalDate().slice(0, 4)}-10-01`;
+    await page.evaluate(async (first: string) => { const w = globalThis as any; const periods = (await (await fetch('/api/monthly-close-periods')).json()).periods; const p = periods.find((x: any) => x.period_start === first); w.localStorage.setItem(`eqfal_periodMode_${p.company_id}`, 'specific'); w.localStorage.setItem(`eqfal_selectedPeriodId_${p.company_id}`, p.id); }, month);
+    await page.reload(); await page.waitForTimeout(1500); } },
+  { name: 'closing-subledger', company: 'closing', query: 'page=obligations&obligationsView=ledger', open: press('مطابقة', 'Compare') },
+  { name: 'opening-cash', company: 'opening', query: 'page=openingBalances&openingBalanceTab=recon' },
   // EQFAL-UIUX-001 interactive flows: validation errors and the scope-note toggle.
   { name: 'flow-obligation-validation', query: 'page=obligations&obligationsView=register', open: async (page, t) => { await page.getByRole('button', { name: t('إنشاء ذمة', 'Create obligation') }).first().click({ timeout: 5000 }); await page.locator('[role=dialog] button[type=submit]').click({ timeout: 5000 }); } },
   { name: 'flow-audit-reversed-range', query: 'page=auditLog', open: async (page, t) => { const d = page.locator('input.date-input'); await d.nth(0).fill('2026-12-31'); await d.nth(1).fill('2026-01-01'); await page.getByRole('button', { name: t('تطبيق', 'Apply') }).click({ timeout: 5000 }); } },
@@ -333,6 +350,8 @@ async function main() {
 
   const h = await startHarness();
   const session = await seed(h);
+  const year = Number(operationalDate().slice(0, 4)), needs = (company: Screen['company']) => screens.some((s) => s.company === company);
+  const cookies = { closing: needs('closing') ? await seedClosing(h, year) : '', opening: needs('opening') ? await seedOpeningCash(h, year) : '' };
   fs.mkdirSync(out, { recursive: true });
   // The production bundle, built outside the repository and served from one origin with the API behind it.
   const { build, preview } = await import('vite');
@@ -403,8 +422,9 @@ async function main() {
       await page.evaluate(() => { const b = document.createElement('button'); b.id = 'planted-fault'; b.style.cssText = 'position:absolute;top:0;inset-inline-start:50px;width:3000px'; b.textContent = 'x'; document.body.append(b); });
       const planted: string[] = await inspect();
       if (!planted.some((i) => i.includes('planted-fault'))) throw new Error(`The layout detector missed a planted fault (${lang} ${viewport.name})`);
-      await context.addCookies([{ name, value, url: origin }]);
       for (const screen of screens) {
+        const cookie = (screen.company ? cookies[screen.company] : session.cookie).split('=') as [string, string];
+        await context.addCookies([{ name: cookie[0], value: cookie[1], url: origin }]);
         await capture(screen.name, async () => { await page.goto(`${origin}/?${screen.query}`); });
         if (screen.open) await capture(`${screen.name}-form`, () => screen.open!(page, (ar, en) => (lang === 'ar' ? ar : en)));
       }
