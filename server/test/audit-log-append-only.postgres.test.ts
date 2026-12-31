@@ -29,9 +29,11 @@ describeDatabase('audit_log append-only (migration 150)', () => {
     expect((await h.q<{ action: string }>('SELECT action FROM audit_log WHERE id=$1', [rowId]))[0]!.action).toBe('test.append');
   });
   it('refuses TRUNCATE, directly and through CASCADE from companies or users', async () => {
-    await expect(h.q('TRUNCATE audit_log')).rejects.toMatchObject({ code: '23514' });
-    await expect(h.q('TRUNCATE companies CASCADE')).rejects.toMatchObject({ code: '23514' });
-    await expect(h.q('TRUNCATE users CASCADE')).rejects.toMatchObject({ code: '23514' });
+    // The cascade locks nearly every table while other test files write to the same database, so PostgreSQL may pick it as a deadlock victim (40P01) before the trigger answers: ask again.
+    const refusal = async (sql: string) => { for (;;) { const code = await h.q(sql).then(() => 'accepted', (e: { code?: string }) => e.code); if (code !== '40P01') return code; } };
+    expect(await refusal('TRUNCATE audit_log')).toBe('23514');
+    expect(await refusal('TRUNCATE companies CASCADE')).toBe('23514');
+    expect(await refusal('TRUNCATE users CASCADE')).toBe('23514');
     expect(await h.count('SELECT COUNT(*) n FROM audit_log WHERE id=$1', [rowId])).toBe(1);
   });
   it('blocks deleting a company that has audit rows (no cascade path removes them)', async () => {
