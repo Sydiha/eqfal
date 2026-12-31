@@ -5,7 +5,7 @@
 **Branch:** main
 
 ## Current Baseline
-- **Reconciled against main:** `92cb6e598036830cb2a8ad34d036a0268a68a54f` (PR #683). Sections below that carry an older date are history from that date. Open old PRs #464 and #600 are untouched. GitHub `main` is the source of truth and may be ahead.
+- **Reconciled against main:** `4bd5bf4d7c9a00e2f6c993325af3cf9b83f254c7` (PR #684, squash of reviewed head `c69d9b4`; CI of the PR head green, main CI to be read on GitHub). Sections below that carry an older date are history from that date. Open old PRs #464 and #600 are untouched. GitHub `main` is the source of truth.
 - **Wave 02 (B1–B6): DEVELOPMENT-COMPLETE, CONDITIONALLY ACCEPTED by the Owner.** Merged: #633 B1, #634 B2, #635 B3, #636 B4, #638 B5, #639 B6, #637 (CI flake fixes), #640 (acceptance fixes #3 cut-over messages, #4 reversed journal range). Client-only; no server, schema, accounting, or permission change. Not deployed.
 - **Owner manual UAT (stated by Owner, not repository evidence):** reversed journal date-range validation; monthly P&L scope; VAT missing-match; VAT manual selection; VAT quarterly matching; company switch in VAT UI.
 - **Wave 01 (#632):** localization integrity merged. **ADVANCE-PLAN-01:** #626 (PR-A, mig 138), #627, #628, #629 (installments UI) merged.
@@ -15,9 +15,9 @@
 - Gap audit of `cc742d2` (2026-12-31): **NO-GO for real accounting**; experimental use continues. Accepted by the Owner.
 - Package 1 = three PRs, one after the other. **PR-1 = #682: merged, updated on Replit and accepted for the experimental environment (Owner).**
 - **PR-2 = #683, merged 2026-12-31 (migration 151), experimental operation only.** Policies and limits: `docs/FIXED_ASSETS_DISPOSAL_AND_CASH_FLOW.md`.
-- **PR-3 (PR open, migration 152, not merged):** VAT against the ledger and correction entries (G-04), tax period coverage (G-05), payroll and completeness (G-06, G-15), settlement accounts and sub-ledger comparison (G-07), self-review of privileged roles (G-17), revalidation after carry-forward. Policies and limits: `docs/VAT_AND_CLOSING_CONTROLS.md`. Independent review required before merge.
-- Replit stays on PR-1 until Package 1 is complete (Owner), then one update applies 151 and 152.
-- Open after Package 1: qualified accountant confirmation of every policy; depreciation of the disposal month; G-08; sub-ledger differences are still only a warning; reverse charge and import VAT (Package 3).
+- **PR-3 = #684, merged 2026-12-31 (migration 152) after independent review, experimental operation only; Package 1 is complete (PR-1 #682, PR-2 #683, PR-3 #684).** VAT against the ledger and correction entries (G-04), tax period coverage (G-05), payroll and completeness (G-06, G-15), settlement accounts and sub-ledger warning (G-07), self-review of privileged roles (G-17), revalidation after carry-forward. Policies and limits: `docs/VAT_AND_CLOSING_CONTROLS.md`.
+- **Replit stays on PR-1 (deferred by the Owner).** One later update applies 151 and 152; instructions: `docs/REPLIT_PACKAGE_1_UPDATE.md`. After it, VAT-registered companies must map the three VAT accounts, and existing VAT differences block closing until corrected.
+- **Qualified accountant confirmation of every policy is mandatory before real accounting operations.** Open after Package 1: depreciation of the disposal month; G-08 and reverse charge / import VAT (Package 3); VAT correction other-account restriction (Package 3: limit it to accounts used by the original entry); PostgreSQL test concurrency/deadlock risks (Package 4; audit-log test now isolated in its own database); mobile Arabic fiscal-year select shows a clipped label (next low-risk UI improvement); sub-ledger differences are still only a warning; VAT timing differences after year end are a warning, not a blocker. Package 2 not started.
 
 ## Phase Status (A–F)
 | Phase | Status |
@@ -48,7 +48,7 @@ Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical repor
 | 104–137 | Drafts, Zakat, bank/cash, employee cost, payroll, authorization, advances, bonuses | Unknown (files present) |
 | 138 | Employee advance installments (ADVANCE-PLAN-01 PR-A) | Current application status unverified; last historical report says not applied. |
 | 148–149 | Custody payments + reversal (148, #670); custody balance rule on every date (149, #671) | Applied on Replit (Owner, 2026-12-28). |
-| 150–152 | Audit log append-only (150, #679); asset disposal, cost corrections, cash flow exemptions (151, #683); VAT accounts and corrections, month revalidation (152, PR-3) | 150: not recorded here. 151–152: only on disposable local/CI databases. |
+| 150–152 | Audit log append-only (150, #679); asset disposal, cost corrections, cash flow exemptions (151, #683); VAT accounts and corrections, month revalidation (152, PR-3) | 150: not recorded here. 151–152: merged on main (#683, #684), NOT applied on Replit (deferred by the Owner); apply together later. |
 | 139–143 | Banking/partners/related parties (139–140), corrections (141), group reporting (142), eliminations/restatements (143) | Applied only on disposable local/CI databases; NOT applied on any shared environment. |
 Other environments (Production/Staging): Unknown for all. Server start applies pending migrations, so applying anywhere needs Owner approval. The historical 059/060 failure on an empty DB no longer occurs: all 146 files apply to an empty PostgreSQL 16 and re-run as a no-op (2026-12-25, `tools/verify/with-temp-postgres.js`).
 
@@ -82,7 +82,7 @@ Merge to main; applying any migration in any environment (incl. 138); Zakat poli
 14. Zakat preview and approval (no calculation).
 
 ## Next Exact Step
-- Independent review of PR-3, then the Owner's merge decision. Older Phase F note:
+- Package 1 is merged. Wait for the Owner's instruction: Replit update (`docs/REPLIT_PACKAGE_1_UPDATE.md`) when they choose, or the next package. Do not start Package 2 unasked. Older Phase F note:
 - Owner decides whether to approve applying migrations 104–138 to Replit TEST. After that, run UAT on Replit TEST at one SHA (payroll and bonuses first), together with the PostgreSQL verification and the Wave 02 AR/EN desktop/mobile and Cutover checks. No new features.
 
 ## CI and PostgreSQL coverage (read from `.github/workflows/ci.yml`)
