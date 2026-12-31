@@ -115,6 +115,10 @@ export async function loadSubledgerReconciliation(db: QueryRunner, companyId: st
   return { as_of_date: asOf, receivable: side('receivable'), payable: side('payable') };
 }
 
+/** Control accounts whose difference is not only made of items that still wait for their own entry. */
+export const subledgerDifferences = (r: SubledgerReconciliation): number => [...r.receivable.accounts, ...r.payable.accounts]
+  .filter(({ difference, explained: e }) => toHalalas(difference) !== toHalalas(e.unposted_recognitions) + toHalalas(e.unposted_settlements)).length;
+
 export const subledgerReconciliationRouter = Router();
 const route = (handler: (req: Request, res: Response) => Promise<void>): RequestHandler => (req, res, next: NextFunction) => void handler(req, res).catch(next);
 subledgerReconciliationRouter.get('/subledger-reconciliation', requireAuth, requireActiveCompany, requireCapability('obligation.view'), requireCapability('accounting.view'), route(async (req, res) => {

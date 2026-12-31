@@ -1,3 +1,5 @@
+import { loadVatSegments, segmentAt } from '../vat/vat-ledger-integrity';
+import { isBalanceAccount } from '../obligations/counterparty-balance.service';
 import { Pool, PoolClient } from 'pg';
 import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import { assertAccountingDateWritable, AccountingPeriodClosedError } from '../monthly-close/accounting-period.guard';
@@ -18,10 +20,9 @@ import { InvoiceError } from './invoice.service';
  * Supported (everything else is refused with a stable code, nothing is guessed):
  *   - original: an approved invoice of the same company, its journal POSTED, with a reviewed VAT snapshot;
  *   - every note line belongs to a (treatment, rate) group that EXISTS on the original invoice (no new VAT group, no rate guess);
- *   - credit notes never exceed what remains of the original group (net, VAT and, for purchases, recoverable VAT) nor the outstanding balance
- *     (so no credit balance / refund case can arise);
- *   - the note date and the original tax point date lie in the SAME, EXISTING, OPEN VAT period (otherwise the VAT period of the correction is
- *     ambiguous or a filed return would need amending: refused);
+ *   - credit notes never exceed what remains of the original group (net, VAT and, for purchases, recoverable VAT). The part above what is still owed (a paid
+ *     invoice) becomes an open balance of the counterparty with its own entry, refunded by a bank row or offset against another invoice;
+ *   - the note is reported in the VAT period of its own date, which must be open; the period of the invoice stays as filed;
  *   - purchases keep the existing explicit recoverability rules (full / partial / non-recoverable), stated per line.
  */
 /** invoice.adjust_approve alone authorizes approval; the obligation effect and the DRAFT journal are system-generated (owner decision 2026-10-15). */
@@ -127,10 +128,10 @@ type Original = {
 type Header = {
   id: string; company_id: string; original_invoice_id: string; direction: Direction; adjustment_type: NoteType; status: 'draft' | 'approved' | 'cancelled';
   adjustment_date: string; external_number: string; reason: string; notes: string | null; counterparty_id: string; version: number; created_by_user_id: string;
-  subtotal_amount: string; vat_amount: string; total_amount: string;
+  subtotal_amount: string; vat_amount: string; total_amount: string; excess_amount: string;
 };
 const HEADER_SQL = `id, company_id, original_invoice_id, direction, adjustment_type, status, adjustment_date::text, external_number, reason, notes, counterparty_id,
-  version, created_by_user_id, subtotal_amount::text, vat_amount::text, total_amount::text`;
+  version, created_by_user_id, subtotal_amount::text, vat_amount::text, total_amount::text, excess_amount::text`;
 
 const key = (treatment: string, rate: string) => `${treatment}|${Number(rate).toFixed(2)}`;
 type Bucket = { net: bigint; vat: bigint; rec: bigint };
@@ -188,7 +189,7 @@ export class InvoiceAdjustmentService {
   private async read(client: PoolClient, companyId: string, id: string) {
     const header = (await client.query(
       `SELECT a.id, a.original_invoice_id, a.direction, a.adjustment_type, a.status, a.adjustment_date::text, a.external_number, a.reason, a.notes, a.counterparty_id,
-              c.name AS counterparty_name, a.currency, a.subtotal_amount::text, a.vat_amount::text, a.total_amount::text, a.created_by_user_id, a.approved_by_user_id,
+              c.name AS counterparty_name, a.currency, a.subtotal_amount::text, a.vat_amount::text, a.total_amount::text, a.excess_amount::text, a.created_by_user_id, a.approved_by_user_id,
               a.approved_at, a.cancelled_by_user_id, a.cancelled_at, a.cancellation_reason, a.fiscal_year_id, a.internal_number::text, a.version, a.created_at, a.updated_at,
               i.internal_number AS original_internal_number, i.external_reference AS original_external_reference, i.total_amount::text AS original_total_amount,
               l.document_id AS source_document_id, j.id AS journal_id, j.status AS journal_status
@@ -219,7 +220,7 @@ export class InvoiceAdjustmentService {
     const exists = await this.db.query('SELECT 1 FROM invoices WHERE id = $1 AND company_id = $2', [invoiceId, companyId]);
     if (!exists.rowCount) throw new InvoiceError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
     const rows = (await this.db.query(
-      `SELECT a.id, a.adjustment_type, a.status, a.adjustment_date::text, a.external_number, a.internal_number::text, a.reason, a.subtotal_amount::text, a.vat_amount::text, a.total_amount::text,
+      `SELECT a.id, a.adjustment_type, a.status, a.adjustment_date::text, a.external_number, a.internal_number::text, a.reason, a.subtotal_amount::text, a.vat_amount::text, a.total_amount::text, a.excess_amount::text,
               a.version, j.id AS journal_id, j.status AS journal_status
        FROM invoice_adjustments a LEFT JOIN journal_entries j ON j.company_id = a.company_id AND j.source_type = 'invoice_adjustment' AND j.source_id = a.id
        WHERE a.original_invoice_id = $1 AND a.company_id = $2 ORDER BY a.adjustment_date, a.created_at, a.id`, [invoiceId, companyId])).rows;
@@ -259,13 +260,12 @@ export class InvoiceAdjustmentService {
         throw conflict('INVOICE_ADJUSTMENT_EXCEEDS_ORIGINAL', `The credit exceeds what remains of the original invoice for VAT group ${k.replace('|', ' at ')}%`);
       }
     }
-    // Over-crediting would create a credit balance (customer/supplier credit, refund): unsupported. Debit notes only increase the balance.
-    const outstanding = toHalalas(obligation.original_amount) + toHalalas(obligation.net) - toHalalas(obligation.paid);
-    if (type === 'credit' && toHalalas(input.totals.total_amount) > outstanding) {
-      throw conflict('INVOICE_ADJUSTMENT_EXCEEDS_OUTSTANDING', `The credit (${input.totals.total_amount}) exceeds the outstanding balance (${fromHalalas(outstanding > 0n ? outstanding : 0n)}); credit balances and refunds are not supported`);
-    }
-    await this.assertSameOpenVatPeriod(client, companyId, original.tax_point_date, input.adjustment_date);
-    return { original, obligation };
+    // The part of a credit above what is still owed (a paid invoice) becomes a balance of the counterparty, refunded or offset later (approve()).
+    const open = toHalalas(obligation.original_amount) + toHalalas(obligation.net) - toHalalas(obligation.paid), total = toHalalas(input.totals.total_amount);
+    const excess = type === 'credit' && total > open ? total - (open > 0n ? open : 0n) : 0n;
+    const reported = [...buckets.values()].reduce((sum, b) => sum + (original.direction === 'sales' ? b.vat : b.rec), 0n);
+    await this.assertOpenVatPeriod(client, companyId, input.adjustment_date, reported > 0n);
+    return { original, obligation, excess };
   }
 
   /** Original VAT groups of an invoice and what remains of each after the other APPROVED notes (debit +, credit -). Reads only; the caller owns the locks. */
@@ -293,19 +293,18 @@ export class InvoiceAdjustmentService {
     return { originalGroups, remaining };
   }
 
-  /** VAT period: the note date and the original tax point date must share ONE existing OPEN VAT period (no amended return, no cross-period correction). */
-  private async assertSameOpenVatPeriod(client: PoolClient, companyId: string, taxPointDate: string, noteDate: string) {
-    const periods = (await client.query<{ id: string; status: string }>(
-      `SELECT id, status FROM vat_periods WHERE company_id = $1 AND $2::date BETWEEN period_start AND period_end`, [companyId, taxPointDate])).rows.concat(
-      (await client.query<{ id: string; status: string }>(`SELECT id, status FROM vat_periods WHERE company_id = $1 AND $2::date BETWEEN period_start AND period_end`, [companyId, noteDate])).rows);
-    if (periods.some((p) => p.status === 'closed')) {
-      throw conflict('INVOICE_VAT_PERIOD_CLOSED', 'A VAT period involved is closed; this correction would need an amended VAT return and is not supported');
-    }
-    if (periods.length !== 2 || periods[0]!.id !== periods[1]!.id) {
-      throw conflict('INVOICE_ADJUSTMENT_VAT_PERIOD_UNSUPPORTED', 'The note date and the original tax point date must fall in the same existing open VAT period; any other VAT-period treatment needs an owner decision');
-    }
+  /**
+   * G-12: a note is reported in the VAT period of its own date, also when the invoice belongs to an earlier period or a filed return: that return is not amended, and the period of the
+   * note must exist and be open. A company that is not VAT-registered on the note date has no return; its notes then cannot carry output VAT or recoverable VAT.
+   */
+  private async assertOpenVatPeriod(client: PoolClient, companyId: string, noteDate: string, reportsVat: boolean) {
+    const period = (await client.query<{ status: string }>('SELECT status FROM vat_periods WHERE company_id = $1 AND $2::date BETWEEN period_start AND period_end', [companyId, noteDate])).rows[0];
+    if (period?.status === 'closed') throw conflict('INVOICE_VAT_PERIOD_CLOSED', 'The VAT period of the note date is closed; date the note in an open VAT period');
+    if (period) return;
+    const segments = await loadVatSegments(client, companyId);
+    if (segmentAt(segments, noteDate)) throw conflict('INVOICE_ADJUSTMENT_VAT_PERIOD_UNSUPPORTED', 'Create the VAT period that covers the note date first');
+    if (reportsVat) throw conflict('INVOICE_ADJUSTMENT_VAT_PERIOD_UNSUPPORTED', 'The company is not VAT-registered on the note date, so the note cannot change reported VAT');
   }
-
 
   private async checkReferences(client: PoolClient, companyId: string, input: AdjustmentInput, selfId: string | null) {
     if (!input.source_document_id) return;
@@ -386,7 +385,7 @@ export class InvoiceAdjustmentService {
       await lockCompanyProfileShared(client, companyId);
       await lockVatDates(companyId, [note.adjustment_date, invoice.tax_point_date], client);
       await assertAccountingDateWritable(companyId, note.adjustment_date, client);
-      await this.assertSameOpenVatPeriod(client, companyId, invoice.tax_point_date, note.adjustment_date);
+      await this.assertOpenVatPeriod(client, companyId, note.adjustment_date, false);
 
       // Remaining credit limits: without this note, no VAT group of the original invoice may be credited beyond what the debit notes and the invoice allow.
       const { remaining } = await this.remainingByGroup(client, companyId, note.original_invoice_id, id);
@@ -399,12 +398,13 @@ export class InvoiceAdjustmentService {
       const settled = toHalalas((await client.query<{ x: string }>(
         'SELECT COALESCE(SUM(amount), 0)::text AS x FROM obligation_settlements WHERE obligation_id = $1 AND company_id = $2', [obligation.id, companyId])).rows[0]!.x);
       const netNow = toHalalas((await client.query<{ x: string }>('SELECT obligation_adjustment_net($1, $2)::text AS x', [obligation.id, companyId])).rows[0]!.x);
-      const noteEffect = (note.adjustment_type === 'debit' ? 1n : -1n) * toHalalas(note.total_amount);
+      const noteEffect = (note.adjustment_type === 'debit' ? 1n : -1n) * (toHalalas(note.total_amount) - toHalalas(note.excess_amount));
       if (settled > toHalalas(obligation.original_amount) + netNow - noteEffect) {
         throw conflict('INVOICE_ADJUSTMENT_VOID_BLOCKED', 'Cancelling this note would leave the invoice settlements above the adjusted amount');
       }
 
       const before = await this.read(client, companyId, id);
+      if (toHalalas(note.excess_amount) > 0n) await this.cancelCreditBalance(client, companyId, actorUserId, id, reason);
       await client.query("SELECT set_config('eqfal.adjustment_void', $1, true)", [id]);
       await client.query(
         `UPDATE invoice_adjustments SET status='cancelled', cancelled_by_user_id=$3, cancelled_at=NOW(), cancellation_reason=$4, version=version+1, updated_at=NOW()
@@ -420,6 +420,22 @@ export class InvoiceAdjustmentService {
         before_data: { status: 'draft' } as never, after_data: { status: 'voided', source_type: 'invoice_adjustment', source_id: id } as never, reason }, client);
       return after!;
     });
+  }
+
+  /** The customer or supplier credit of a note that is being cancelled goes with it, as long as its own entry is not posted. */
+  private async cancelCreditBalance(client: PoolClient, companyId: string, actorUserId: string, noteId: string, reason: string) {
+    const credit = (await client.query<{ id: string }>("SELECT id FROM obligations WHERE company_id = $1 AND invoice_adjustment_id = $2 AND NOT is_cancelled FOR UPDATE", [companyId, noteId])).rows[0];
+    if (!credit) return;
+    const journal = (await client.query<{ id: string; status: string }>("SELECT id, status FROM journal_entries WHERE company_id = $1 AND source_type = 'obligation' AND source_id = $2 FOR UPDATE", [companyId, credit.id])).rows[0];
+    if (journal && journal.status !== 'draft') throw conflict('INVOICE_ADJUSTMENT_JOURNAL_NOT_DRAFT', 'The entry of the credit balance is already posted; post the note as well, then correct it with a debit note');
+    if (journal) {
+      const lines = (await client.query('SELECT account_id, debit::text, credit::text FROM journal_lines WHERE company_id = $1 AND journal_entry_id = $2 ORDER BY sequence', [companyId, journal.id])).rows;
+      await client.query('DELETE FROM journal_lines WHERE company_id = $1 AND journal_entry_id = $2', [companyId, journal.id]);
+      await client.query("DELETE FROM journal_entries WHERE company_id = $1 AND id = $2 AND status = 'draft'", [companyId, journal.id]);
+      await this.audit.logEvent({ company_id: companyId, actor_user_id: actorUserId, action: 'journal.delete', entity_type: 'journal_entry', entity_id: journal.id, before_data: { status: 'draft', source_type: 'obligation', source_id: credit.id, lines } as never, after_data: null, reason }, client);
+    }
+    await client.query('UPDATE obligations SET is_cancelled = TRUE, version = version + 1, updated_at = NOW() WHERE id = $1 AND company_id = $2', [credit.id, companyId]);
+    await this.audit.logEvent({ company_id: companyId, actor_user_id: actorUserId, action: 'obligation.cancel', entity_type: 'obligation', entity_id: credit.id, before_data: { is_cancelled: false } as never, after_data: { is_cancelled: true, invoice_adjustment_id: noteId } as never, reason }, client);
   }
 
   private async lockDraft(client: PoolClient, companyId: string, id: string, expectedVersion: number) {
@@ -470,7 +486,7 @@ export class InvoiceAdjustmentService {
    * draft -> approved, atomically with the note's own balanced DRAFT journal (never posted here). Holding the capabilities is enough; the registrant may approve.
    * Lock order (shared with invoice approval/posting): note -> original invoice -> fiscal year -> document -> VAT month -> accounting month -> obligation.
    */
-  async approve(companyId: string, actorUserId: string, caps: readonly string[], id: string, expectedVersion: number) {
+  async approve(companyId: string, actorUserId: string, caps: readonly string[], id: string, expectedVersion: number, creditAccountId: string | null = null) {
     return this.tx(async (client) => {
       const note = await this.lockDraft(client, companyId, id, expectedVersion);
       const missingCaps = ADJUSTMENT_APPROVAL_CAPABILITIES.filter((c) => !caps.includes(c));
@@ -495,7 +511,14 @@ export class InvoiceAdjustmentService {
       await assertAccountingDateWritable(companyId, note.adjustment_date, client);
       // The obligation row is the serialization point shared with settlement: caps and outstanding are read AFTER this lock.
       await client.query("SELECT 1 FROM obligations WHERE invoice_id = $1 AND company_id = $2 AND source_type = 'invoice' FOR UPDATE", [note.original_invoice_id, companyId]);
-      await this.validate(client, companyId, note.original_invoice_id, note.adjustment_type, input, id);
+      const { excess } = await this.validate(client, companyId, note.original_invoice_id, note.adjustment_type, input, id);
+      const creditType = invoice.direction === 'sales' ? 'liability' : 'asset';
+      if (excess > 0n && !creditAccountId) {
+        throw new InvoiceError(409, 'INVOICE_ADJUSTMENT_CREDIT_ACCOUNT_REQUIRED', `The credit exceeds what is still owed by ${fromHalalas(excess)}: choose the account that carries this balance`, { excess_amount: fromHalalas(excess), account_type: creditType });
+      }
+      if (excess > 0n && !(await isBalanceAccount(client, companyId, creditAccountId!, creditType))) {
+        throw new InvoiceError(400, 'INVOICE_ADJUSTMENT_CREDIT_ACCOUNT_INVALID', `Choose an active ${creditType} account that is not a cash, bank or VAT account`);
+      }
 
       if (linked) {
         const recognized = await client.query(
@@ -527,8 +550,8 @@ export class InvoiceAdjustmentService {
       // Internal number (per company + note type + fiscal year), allocated only here, in the approval transaction: a failed approval consumes none.
       const internalNumber = (await client.query<{ n: string }>('SELECT allocate_adjustment_number($1, $2, $3)::text AS n', [companyId, note.adjustment_type, fiscalYearId])).rows[0]!.n;
       await client.query(
-        `UPDATE invoice_adjustments SET status='approved', approved_by_user_id=$3, approved_at=NOW(), fiscal_year_id=$4, internal_number=$5, version=version+1, updated_at=NOW()
-         WHERE id=$1 AND company_id=$2 AND status='draft'`, [id, companyId, actorUserId, fiscalYearId, internalNumber]);
+        `UPDATE invoice_adjustments SET status='approved', approved_by_user_id=$3, approved_at=NOW(), fiscal_year_id=$4, internal_number=$5, excess_amount=$6, version=version+1, updated_at=NOW()
+         WHERE id=$1 AND company_id=$2 AND status='draft'`, [id, companyId, actorUserId, fiscalYearId, internalNumber, fromHalalas(excess)]);
       const label = `${note.adjustment_type === 'credit' ? 'Credit' : 'Debit'} note ${note.external_number}`;
       const journal = (await client.query(
         `INSERT INTO journal_entries (company_id, fiscal_year_id, accounting_date, description, reference, source_type, source_id, entry_type, status, created_by)
@@ -542,12 +565,38 @@ export class InvoiceAdjustmentService {
         'SELECT SUM(debit) = SUM(credit) AND SUM(debit) = $3::numeric AS ok FROM journal_lines WHERE journal_entry_id = $1 AND company_id = $2', [journal.id, companyId, note.total_amount])).rows[0]!.ok;
       if (!balanced) throw new Error('Note draft journal is not balanced');
 
+      const creditJournalId = excess > 0n ? await this.createCreditBalance(client, companyId, actorUserId, { ...note, fiscal_year_id: fiscalYearId }, fromHalalas(excess), mapped[direction === 'sales' ? 'receivable' : 'payable']!, creditAccountId!, label) : null;
+
       const after = await this.read(client, companyId, id);
       await this.audit.logEvent({ company_id: companyId, actor_user_id: actorUserId, action: 'invoice.adjustment.approve', entity_type: 'invoice_adjustment', entity_id: id,
         before_data: note as never, after_data: { ...after, vat_groups: groups } as never }, client);
       await this.audit.logEvent({ company_id: companyId, actor_user_id: actorUserId, action: 'journal.create', entity_type: 'journal_entry', entity_id: journal.id, before_data: null,
         after_data: { ...journal, lines: journalLines.map(([account, debit, credit]) => [account, debit, credit]) } as never }, client);
-      return { adjustment: after!, journal_id: journal.id as string };
+      return { adjustment: after!, journal_id: journal.id as string, credit_journal_id: creditJournalId };
     });
+  }
+
+  /**
+   * The part of a credit note above what is still owed, as an open balance of the counterparty with its own draft entry (posted like every recognition):
+   * sales Dr receivable / Cr customer credits, purchases Dr supplier credits / Cr payable. The note's own entry stays the exact mirror of the invoice.
+   */
+  private async createCreditBalance(client: PoolClient, companyId: string, actorUserId: string, note: Header & { fiscal_year_id: string }, amount: string, control: string, creditAccount: string, label: string) {
+    const sales = note.direction === 'sales';
+    if (control === creditAccount) throw new InvoiceError(400, 'INVOICE_ADJUSTMENT_CREDIT_ACCOUNT_INVALID', 'The credit balance needs an account of its own');
+    const obligation = (await client.query(
+      `INSERT INTO obligations (company_id, direction, counterparty_id, original_amount, recognized_on, verification_status, source_type, source_note, invoice_adjustment_id, created_by_user_id)
+       VALUES ($1,$2,$3,$4,$5,'confirmed','credit_note',$6,$7,$8) RETURNING *, original_amount::text, recognized_on::text`,
+      [companyId, sales ? 'payable' : 'receivable', note.counterparty_id, amount, note.adjustment_date, label, note.id, actorUserId])).rows[0];
+    const journal = (await client.query(
+      `INSERT INTO journal_entries (company_id, fiscal_year_id, accounting_date, description, reference, source_type, source_id, entry_type, status, created_by)
+       VALUES ($1,$2,$3,$4,$5,'obligation',$6,'standard','draft',$7) RETURNING *, accounting_date::text`,
+      [companyId, note.fiscal_year_id, note.adjustment_date, `Balance above the invoice: ${label}`.slice(0, 500), note.external_number, obligation.id, actorUserId])).rows[0];
+    const lines: Array<[string, string, string]> = sales ? [[control, amount, '0'], [creditAccount, '0', amount]] : [[creditAccount, amount, '0'], [control, '0', amount]];
+    for (const [i, [account, debit, credit]] of lines.entries()) {
+      await client.query("INSERT INTO journal_lines (company_id, journal_entry_id, account_id, debit, credit, sequence, memo) VALUES ($1,$2,$3,$4,$5,$6,'obligation')", [companyId, journal.id, account, debit, credit, i + 1]);
+    }
+    await this.audit.logEvent({ company_id: companyId, actor_user_id: actorUserId, action: 'obligation.create', entity_type: 'obligation', entity_id: obligation.id, before_data: null, after_data: obligation as never }, client);
+    await this.audit.logEvent({ company_id: companyId, actor_user_id: actorUserId, action: 'journal.create', entity_type: 'journal_entry', entity_id: journal.id, before_data: null, after_data: { ...journal, lines } as never }, client);
+    return journal.id as string;
   }
 }

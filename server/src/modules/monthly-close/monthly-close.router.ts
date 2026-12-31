@@ -11,6 +11,7 @@ import { VatService } from '../vat/vat.router';
 import { DOCUMENT_CARRIED_BY_APPROVED_INVOICE } from '../vat/vat-invoice';
 import { loadVatLedgerIntegrity, vatLedgerBlockers } from '../vat/vat-ledger-integrity';
 import { NEEDS_REVALIDATION_SQL, loadCloseCompleteness, monthsToRevalidate } from './close-completeness';
+import { loadSubledgerReconciliation, subledgerDifferences } from '../accounting/subledger-reconciliation';
 import { loadOperationalSources, type OperationalSource } from '../accounting/operational-sources';
 import { CompanyReconciliation, CORRECTED_BANK_ROW_SQL, UNRESOLVED_BANK_TRANSACTION_SQL, evaluateCompanyBankReconciliation, priorYearsNotCarriedForwardSql, recordReconciliationSnapshots } from '../banking/bank-reconciliation-core';
 
@@ -19,11 +20,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 type Period = { id:string; company_id:string; fiscal_year_id:string; period_start:string; period_end:string; status:'open'|'closed'; created_at:Date; updated_at:Date; revalidated_at?:Date|null; needs_revalidation?:boolean };
 type FiscalYearOption = { id:string; company_id:string; name:string; start_date:string; end_date:string; status:'open'|'closed'; created_at:Date; updated_at:Date };
-type BlockerCategory = 'documents'|'obligations'|'bank_transactions'|'vat'|'ledger'|'assets'|'opening_balances'|'periodic_adjustments'|'bank_reconciliation'|'payroll'|'revalidation';
+type BlockerCategory = 'documents'|'obligations'|'bank_transactions'|'vat'|'ledger'|'assets'|'opening_balances'|'periodic_adjustments'|'bank_reconciliation'|'payroll'|'revalidation'|'subledger';
 /** `external_period`: the month lies inside an active cut-over range (books kept outside EQFAL). Its dated operational items are `warnings`, not blockers. */
-type Blockers = Record<Exclude<BlockerCategory,'bank_reconciliation'|'payroll'|'revalidation'>,number> & { bank_reconciliation?:number; payroll?:number; revalidation?:number; total:number; external_period?:boolean; warnings?:Record<string,number> };
+type Blockers = Record<Exclude<BlockerCategory,'bank_reconciliation'|'payroll'|'revalidation'|'subledger'>,number> & { bank_reconciliation?:number; payroll?:number; revalidation?:number; subledger?:number; total:number; external_period?:boolean; warnings?:Record<string,number> };
 type RequirementRow={documents:string;obligations:string;bank_transactions:string;opening_balances:string;periodic_adjustments:string;vat_applicable?:string;invoice_vat_mismatches?:string;vat_requires_resolution?:string;opening_balances_applicable?:string;opening_balance_approved?:string;cutover_from?:string|null;cutover_to?:string|null;prior_years_linked?:string};
-const BLOCKER_CAPABILITIES:Record<BlockerCategory,string>={bank_reconciliation:'bank.view',documents:'document.view',obligations:'obligation.view',bank_transactions:'bank.view',vat:'vat.view',ledger:'accounting.view',assets:'asset.view',opening_balances:'opening_balance.view',periodic_adjustments:'periodic_adjustment.view',payroll:'payroll.view',revalidation:'monthly_close.view'};
+const BLOCKER_CAPABILITIES:Record<BlockerCategory,string>={bank_reconciliation:'bank.view',documents:'document.view',obligations:'obligation.view',bank_transactions:'bank.view',vat:'vat.view',ledger:'accounting.view',assets:'asset.view',opening_balances:'opening_balance.view',periodic_adjustments:'periodic_adjustment.view',payroll:'payroll.view',revalidation:'monthly_close.view',subledger:'accounting.view'};
 export class MonthlyCloseValidationError extends Error { constructor(message:string,readonly code?:string){super(message);} }
 export class MonthlyCloseNotFoundError extends Error {}
 export class MonthlyCloseConflictError extends Error { constructor(message='Conflict',readonly code?:string){super(message);} }
@@ -198,11 +199,14 @@ export class MonthlyCloseService {
     const warnings={...(reconciliation.warnings?{bank_reconciliation:reconciliation.warnings}:{}),...(row.prior_years_linked==='true'?{prior_years_not_carried_forward:1}:{}),
       ...(integrity?.timing.length?{vat_timing_difference:integrity.timing.length}:{}),...(completeness.draft_invoices?{draft_invoices:completeness.draft_invoices}:{}),
       ...(completeness.undated_documents?{undated_documents:completeness.undated_documents}:{}),...(completeness.employees_without_payroll?{employees_without_payroll:completeness.employees_without_payroll}:{})};
+    // G-07 (batch B): the receivables and payables registers must equal their control accounts at the end of the month. Items that only wait for posting are already counted under
+    // `ledger`. Ways out: correct the posted source, register the advance, or reverse or move the manual entry on the control account.
+    const subledger=subledgerDifferences(await loadSubledgerReconciliation(client,companyId,end));
     // Earlier months closed before the opening entry of the year was posted must be checked again first.
     const revalidation=(await monthsToRevalidate(client,companyId,fiscalYearId,start)).length;
-    return{documents,obligations,bank_transactions,vat,ledger,assets,opening_balances,periodic_adjustments,...(payroll?{payroll}:{}),...(revalidation?{revalidation}:{}),
+    return{documents,obligations,bank_transactions,vat,ledger,assets,opening_balances,periodic_adjustments,...(payroll?{payroll}:{}),...(revalidation?{revalidation}:{}),...(subledger?{subledger}:{}),
       ...(reconciliation.effective_mode==='enforce'?{bank_reconciliation:reconciliationBlockers}:{}),
-      total:documents+obligations+bank_transactions+vat+ledger+assets+opening_balances+periodic_adjustments+reconciliationBlockers+payroll+revalidation,
+      total:documents+obligations+bank_transactions+vat+ledger+assets+opening_balances+periodic_adjustments+reconciliationBlockers+payroll+revalidation+subledger,
       ...(Object.keys(warnings).length?{warnings}:{})};
   }
   async fiscalYears(companyId:string){const {rows}=await this.db.query<FiscalYearOption>(`SELECT id,company_id,name,to_char(start_date,'YYYY-MM-DD') start_date,to_char(end_date,'YYYY-MM-DD') end_date,status,created_at,updated_at FROM fiscal_years WHERE company_id=$1 ORDER BY fiscal_years.start_date`,[companyId]);return{fiscalYears:rows};}
@@ -211,7 +215,7 @@ export class MonthlyCloseService {
     const sources=rows.length?await loadOperationalSources(companyId,this.db):[];
     return {periods:await mapLimited(rows,3,async period=>{
       const blockers=await this.blockers(companyId,period.fiscal_year_id,period.period_start,period.period_end,this.db,undefined,sources);
-      const disclosed=Object.entries(BLOCKER_CAPABILITIES).filter(([,capability])=>capabilities.includes(capability)).reduce<Partial<Record<BlockerCategory,number>>>((result,[category])=>blockers[category as BlockerCategory]===undefined&&(category==='payroll'||category==='revalidation')?result:({...result,[category]:blockers[category as BlockerCategory]}),{});
+      const disclosed=Object.entries(BLOCKER_CAPABILITIES).filter(([,capability])=>capabilities.includes(capability)).reduce<Partial<Record<BlockerCategory,number>>>((result,[category])=>blockers[category as BlockerCategory]===undefined&&(category==='payroll'||category==='revalidation'||category==='subledger')?result:({...result,[category]:blockers[category as BlockerCategory]}),{});
       const disclosedTotal=Object.values(disclosed).reduce((total,count)=>total+(count??0),0);
       const hasHiddenBlockers=Object.entries(BLOCKER_CAPABILITIES).some(([category,capability])=>!capabilities.includes(capability)&&(blockers[category as BlockerCategory]??0)>0);
       return {...period,blockers:disclosed,disclosed_total:disclosedTotal,has_hidden_blockers:hasHiddenBlockers,ready:blockers.total===0&&!blockers.external_period,external_period:blockers.external_period===true,...(blockers.warnings?{warnings:blockers.warnings}:{})};

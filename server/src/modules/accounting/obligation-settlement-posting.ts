@@ -174,8 +174,9 @@ async function resolveManualControlAccount(
   const settledRows = typed.length === 0 ? [] : (await client.query<{ account_id: string; settled: string }>(
     `SELECT l.account_id, SUM(${payable ? 'l.debit-l.credit' : 'l.credit-l.debit'})::text settled
        FROM journal_entries j JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id
-      WHERE j.company_id=$1 AND j.source_type='obligation_settlement' AND j.status='posted' AND l.account_id = ANY($4::uuid[])
-        AND j.source_id IN (SELECT id FROM obligation_settlements WHERE company_id=$1 AND obligation_id=$2 AND id<>$3)
+      WHERE j.company_id=$1 AND j.source_type IN ('obligation_settlement','obligation_offset') AND j.status='posted' AND l.account_id = ANY($4::uuid[])
+        AND j.source_id IN (SELECT id FROM obligation_settlements WHERE company_id=$1 AND obligation_id=$2 AND id<>$3
+                              UNION ALL SELECT id FROM obligation_offsets WHERE company_id=$1 AND reversed_at IS NULL AND (payable_obligation_id=$2 OR receivable_obligation_id=$2))
       GROUP BY l.account_id`, [companyId, obligationId, settlementId, typed.map((c) => c.account_id)])).rows;
   const settled = new Map(settledRows.map((r) => [r.account_id, toCents(r.settled)]));
   const remaining = new Map(typed.map((c) => [c.account_id, toCents(c.net) - (settled.get(c.account_id) ?? 0n)]));
