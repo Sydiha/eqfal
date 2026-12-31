@@ -126,7 +126,7 @@ describe('cash flow presentation', () => {
   it('names disposal proceeds apart from purchases on the same account and states the VAT presentation', () => {
     const t = i18n.getFixedT('en') as unknown as (key: string) => string, row = (amount: string, kind?: string) => ({ account_id: 'fa', code: '1500', name: 'Equipment', amount, ...(kind ? { kind } : {}) });
     const out = JSON.stringify(statementExport({ ar: false, company: 'X', generatedAt: '2026-12-31 00:00', t, kind: 'cashFlow', accountName: (a) => a.name, yearName: '2026', startDate: '2026-01-01', endDate: '2026-12-31', data: { statement: 'cash_flow', sections: [{ category: 'investing', accounts: [row('-1200.00'), row('1000.00', 'asset_disposal')], total: '-200.00' }] } }));
-    expect(out).toContain('1500 — Equipment"'); expect(out).toContain('1500 — Equipment (Proceeds from disposal of assets)'); expect(out).toContain('VAT presentation');
+    expect(out).toContain('1500 — Equipment"'); expect(out).toContain('Proceeds from disposal of assets: 1500 — Equipment'); expect(out).toContain('VAT presentation');
   });
 });
 

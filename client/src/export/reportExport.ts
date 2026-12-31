@@ -62,7 +62,7 @@ export function preCutoverLines(t: T, d: PreCutover): Array<[string, string]> {
   ];
 }
 /** Proceeds of asset disposals share the asset account with purchases, so their row says what it is. Same text on screen and in every export. */
-export const statementRowLabel = <A extends { code: string; kind?: string }>(t: T, a: A, accountName: (a: A) => string) => `${a.code} — ${accountName(a)}${a.kind === 'asset_disposal' ? ` (${t('assetAccounting.cashFlowProceeds')})` : ''}`;
+export const statementRowLabel = <A extends { code: string; kind?: string }>(t: T, a: A, accountName: (a: A) => string) => `${a.kind === 'asset_disposal' ? `${t('assetAccounting.cashFlowProceeds')}: ` : ''}${a.code} — ${accountName(a)}`;
 /** The note is due only when assets were bought or sold: IFRIC asks to disclose how VAT is presented in the cash flows. */
 export const showsVatNote = (s: StatementData) => (s.sections ?? []).some((x) => x.category === 'investing' && x.accounts.length > 0);
 export type StatementData = { prior_period_adjustments?: string; restated_opening_equity?: string; statement: string; pre_cutover?: PreCutover; fx_effect?: string; pre_cutover_equity?: { movements_by_type: Record<string, string> }; profit_or_loss_split?: { imported: string; native: string }; sections?: StatementSection[]; equity_accounts?: StatementSection['accounts']; profit_or_loss?: string; opening_equity?: string; direct_equity_movements?: string; current_period_earnings?: string; closing_equity?: string; net_change_in_cash_and_cash_equivalents?: string; opening_cash_and_cash_equivalents?: string; closing_cash_and_cash_equivalents?: string; accounting_equation?: { balanced: boolean }; reconciliation?: { expected: string; actual: string; difference: string; balanced: boolean } };

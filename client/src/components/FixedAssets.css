@@ -94,3 +94,5 @@
 .fa-view .fa-list{display:flex;flex-direction:column;gap:6px;margin:0;padding-inline-start:18px;font-size:12px}
 .fa-view .fa-document-cost{padding:10px 14px;border-radius:8px;background:var(--fa-soft)}
 @media(max-width:48em){.fa-view .fa-table--fit table{min-width:0}.fa-view .fa-table--fit td:first-child{white-space:normal}}
+@media(max-width:48em){.fa-view .fa-form .modal-actions{flex-wrap:wrap}}
+.fa-view .fa-form+.fa-grid2{margin-block:14px}
