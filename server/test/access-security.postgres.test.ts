@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PASSWORD, startHarness } from './helpers/http-pg';
 import { currentStep, totpAt } from '../src/modules/auth/totp';
+import { PolicyActivationService } from '../src/modules/companies/policy-activation.service';
 import { mfaRateLimiter } from '../src/modules/auth/auth.router';
 
 vi.hoisted(() => { process.env['SESSION_SECRET'] = 'test-session-secret-0123456789'; });
@@ -169,5 +170,18 @@ describeDatabase('access and session security (PostgreSQL)', () => {
     expect((await relax()).json.code).toBe('BANK_RECON_REASON_REQUIRED');
     expect((await relax('Statement delayed by the bank')).status).toBe(200);
     expect(await h.count("SELECT COUNT(*) n FROM audit_log WHERE company_id=$1 AND action='bank_reconciliation.settings' AND reason='Statement delayed by the bank'", [co])).toBe(1);
+  });
+
+  it('reads the policy status of every company with the same few queries, however many companies there are', async () => {
+    const owner = await h.user('pol-many'), first = await h.company('pol-many-a', owner.id), second = await h.company('pol-many-b', owner.id);
+    await h.q('UPDATE roles SET authorization_policy_version=0 WHERE company_id=$1', [first]);
+    await h.q("INSERT INTO bank_accounts(company_id,display_name,currency_code,created_by) VALUES($1,'Main','SAR',$2)", [first, owner.id]);
+    let queries = 0;
+    const pool = { query: async (text: string, values?: unknown[]) => { queries += 1; return { rows: await h.q(text, values) }; } };
+    const list = await new PolicyActivationService(pool as never).list(), of = (id: string) => list.find((c) => c.company_id === id)!;
+    expect(queries).toBe(5);
+    expect(of(first)).toMatchObject({ active: false, issues: [{ code: 'accounting_currency_missing' }, { code: 'bank_account_unlinked', label: 'Main' }] });
+    expect(of(first).roles_pending.length).toBeGreaterThan(0);
+    expect(of(second), 'nothing leaks from one company to another').toMatchObject({ active: true, roles_pending: [], issues: [], reconciliation_mode: 'enforce' });
   });
 });
