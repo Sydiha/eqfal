@@ -1,4 +1,5 @@
 import { periodBodyIssues, validationBody } from '../../shared/validation-errors';
+import { mapLimited } from '../../shared/map-limited';
 import { NextFunction, Request, RequestHandler, Response, Router } from 'express';
 import { Pool, PoolClient } from 'pg';
 import pool from '../../db/pool';
@@ -10,7 +11,7 @@ import { VatService } from '../vat/vat.router';
 import { DOCUMENT_CARRIED_BY_APPROVED_INVOICE } from '../vat/vat-invoice';
 import { loadVatLedgerIntegrity, vatLedgerBlockers } from '../vat/vat-ledger-integrity';
 import { NEEDS_REVALIDATION_SQL, loadCloseCompleteness, monthsToRevalidate } from './close-completeness';
-import { loadOperationalSources } from '../accounting/operational-sources';
+import { loadOperationalSources, type OperationalSource } from '../accounting/operational-sources';
 import { CompanyReconciliation, UNRESOLVED_BANK_TRANSACTION_SQL, evaluateCompanyBankReconciliation, priorYearsNotCarriedForwardSql, recordReconciliationSnapshots } from '../banking/bank-reconciliation-core';
 
 export const monthlyCloseRouter = Router();
@@ -104,7 +105,7 @@ export class MonthlyCloseService {
     WHERE NOT r.recognition_ok OR (NOT $4::boolean AND r.review_status='reviewed' AND r.vat_amount>0 AND (r.expected_vat IS NULL OR v.vat_covered<>r.expected_vat OR v.invalid_lines<>0))`,[companyId,start,end,vatCheckedInLedger]);
     return new Set(rows.map(row=>row.id));
   }
-  private async blockers(companyId:string,fiscalYearId:string,start:string,end:string,client:PoolClient|Pool=this.db,capture?:{reconciliation?:CompanyReconciliation}):Promise<Blockers>{
+  private async blockers(companyId:string,fiscalYearId:string,start:string,end:string,client:PoolClient|Pool=this.db,capture?:{reconciliation?:CompanyReconciliation},companySources?:OperationalSource[]):Promise<Blockers>{
     const {rows}=await client.query<RequirementRow>(`SELECT
       (SELECT COUNT(*) FROM documents WHERE company_id=$1 AND document_date BETWEEN $2 AND $3 AND status IN ('uploaded','needs_review','incomplete'))::text documents,
       ((SELECT COUNT(*) FROM obligations WHERE company_id=$1 AND recognized_on BETWEEN $2 AND $3 AND NOT is_cancelled AND verification_status='unconfirmed')
@@ -167,9 +168,10 @@ export class MonthlyCloseService {
     const incompleteDocuments=await this.incompleteMaterialDocuments(companyId,start,end,client,integrity!==null);
     const completeness=await loadCloseCompleteness(client,companyId,start,end);
     const payroll=completeness.unposted_payroll_runs+completeness.pending_payroll_corrections;
-    const sources=(await loadOperationalSources(companyId,client)).filter(source=>source.accounting_date>=start&&source.accounting_date<=end);
-    let unpostedSources=0;
-    for(const source of sources){if(source.source_type==='periodic_adjustment')continue;const documentId=typeof source.context.document_id==='string'?source.context.document_id:null;if(documentId&&incompleteDocuments.has(documentId)&&(source.source_type==='obligation'||source.source_type==='custody_allocation'))continue;if(!(await client.query("SELECT 1 FROM journal_entries WHERE company_id=$1 AND source_type=$2 AND source_id=$3 AND status='posted'",[companyId,source.source_type,source.source_id])).rowCount)unpostedSources++;}
+    const sources=(companySources??await loadOperationalSources(companyId,client)).filter(source=>source.accounting_date>=start&&source.accounting_date<=end);
+    const toPost=sources.filter(source=>{if(source.source_type==='periodic_adjustment')return false;const documentId=typeof source.context.document_id==='string'?source.context.document_id:null;return !(documentId&&incompleteDocuments.has(documentId)&&(source.source_type==='obligation'||source.source_type==='custody_allocation'));});
+    const postedSources=new Set(toPost.length?(await client.query<{source_type:string;source_id:string}>("SELECT DISTINCT source_type,source_id FROM journal_entries WHERE company_id=$1 AND source_id=ANY($2::uuid[]) AND status='posted'",[companyId,toPost.map(source=>source.source_id)])).rows.map(row=>`${row.source_type}:${row.source_id}`):[]);
+    const unpostedSources=toPost.filter(source=>!postedSources.has(`${source.source_type}:${source.source_id}`)).length;
     const sourceKeys=new Set(sources.map(source=>`${source.source_type}:${source.source_id}`));
     const draftJournals=(await client.query<{source_type:string|null;source_id:string|null}>("SELECT source_type,source_id FROM journal_entries WHERE company_id=$1 AND accounting_date BETWEEN $2 AND $3 AND status='draft' UNION ALL SELECT 'draft_partner_transaction',id FROM partner_transactions WHERE company_id=$1 AND status='draft' AND transaction_date BETWEEN $2 AND $3 UNION ALL SELECT 'draft_related_party_transaction',id FROM related_party_transactions WHERE company_id=$1 AND status='draft' AND transaction_date BETWEEN $2 AND $3",[companyId,start,end])).rows;
     const independentDrafts=draftJournals.filter(journal=>!journal.source_type||!journal.source_id||!sourceKeys.has(`${journal.source_type}:${journal.source_id}`)).length;
@@ -205,13 +207,14 @@ export class MonthlyCloseService {
   async fiscalYears(companyId:string){const {rows}=await this.db.query<FiscalYearOption>(`SELECT id,company_id,name,to_char(start_date,'YYYY-MM-DD') start_date,to_char(end_date,'YYYY-MM-DD') end_date,status,created_at,updated_at FROM fiscal_years WHERE company_id=$1 ORDER BY fiscal_years.start_date`,[companyId]);return{fiscalYears:rows};}
   async list(companyId:string,capabilities:readonly string[]){
     const {rows}=await this.db.query<Period>(`SELECT m.*,m.period_start::text,m.period_end::text,(${NEEDS_REVALIDATION_SQL} AND f.status='open') needs_revalidation FROM monthly_close_periods m JOIN fiscal_years f ON f.id=m.fiscal_year_id AND f.company_id=m.company_id WHERE m.company_id=$1 ORDER BY m.period_start DESC`,[companyId]);
-    return {periods:await Promise.all(rows.map(async period=>{
-      const blockers=await this.blockers(companyId,period.fiscal_year_id,period.period_start,period.period_end);
+    const sources=rows.length?await loadOperationalSources(companyId,this.db):[];
+    return {periods:await mapLimited(rows,3,async period=>{
+      const blockers=await this.blockers(companyId,period.fiscal_year_id,period.period_start,period.period_end,this.db,undefined,sources);
       const disclosed=Object.entries(BLOCKER_CAPABILITIES).filter(([,capability])=>capabilities.includes(capability)).reduce<Partial<Record<BlockerCategory,number>>>((result,[category])=>blockers[category as BlockerCategory]===undefined&&(category==='payroll'||category==='revalidation')?result:({...result,[category]:blockers[category as BlockerCategory]}),{});
       const disclosedTotal=Object.values(disclosed).reduce((total,count)=>total+(count??0),0);
       const hasHiddenBlockers=Object.entries(BLOCKER_CAPABILITIES).some(([category,capability])=>!capabilities.includes(capability)&&(blockers[category as BlockerCategory]??0)>0);
       return {...period,blockers:disclosed,disclosed_total:disclosedTotal,has_hidden_blockers:hasHiddenBlockers,ready:blockers.total===0&&!blockers.external_period,external_period:blockers.external_period===true,...(blockers.warnings?{warnings:blockers.warnings}:{})};
-    }))};
+    })};
   }
   async create(companyId:string,actor:string,fiscalYearId:string,start:string,end:string){return this.tx(async client=>{
     const fy=await this.lockOpenFiscalYear(companyId,fiscalYearId,client);

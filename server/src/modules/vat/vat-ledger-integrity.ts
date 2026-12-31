@@ -140,17 +140,22 @@ const ITEMS_SQL = `WITH raw AS (
 )
 SELECT x.subject_type,x.subject_id,CASE WHEN x.subject_type='journal' THEN (SELECT COALESCE(j.reference,j.description) FROM journal_entries j WHERE j.id=x.subject_id) ELSE x.label END label,
   x.tax_date::text,x.first_on::text,x.reviewable,x.reviewed,x.eo::numeric(18,2)::text eo,x.ei::numeric(18,2)::text ei,x.po::numeric(18,2)::text po,x.pi::numeric(18,2)::text pi,
-  x.ro::numeric(18,2)::text ro,x.ri::numeric(18,2)::text ri,x.rg::numeric(18,2)::text rg,x.pro::numeric(18,2)::text pro,x.pri::numeric(18,2)::text pri,
-  -- Date of the item's own recognition entry, looked up only where the VAT differs (an entry without any VAT line leaves no trace on the VAT accounts).
-  CASE WHEN x.eo=x.po AND x.ei=x.pi OR x.subject_type='journal' THEN NULL
-    WHEN x.subject_type='document' THEN (SELECT MIN(j.accounting_date) FROM journal_entries j WHERE j.company_id=$1 AND j.status='posted' AND ((j.source_type='obligation' AND j.source_id IN (SELECT o.id FROM obligations o WHERE o.company_id=$1 AND o.document_id=x.subject_id))
+  x.ro::numeric(18,2)::text ro,x.ri::numeric(18,2)::text ri,x.rg::numeric(18,2)::text rg,x.pro::numeric(18,2)::text pro,x.pri::numeric(18,2)::text pri
+FROM joined x ORDER BY COALESCE(x.tax_date,x.first_on),x.subject_type,x.subject_id`;
+
+/**
+ * Dates looked up only for items whose VAT differs: the date of the item's own recognition entry (an entry without any VAT line leaves no trace on the VAT accounts), and the date
+ * of a document that can no longer be posted on its own date. Kept out of ITEMS_SQL: its cost estimate made PostgreSQL compile the query (JIT) for seconds on a few thousand items.
+ */
+const DATES_SQL = `SELECT x.subject_type,x.subject_id,
+  CASE WHEN x.subject_type='document' THEN (SELECT MIN(j.accounting_date) FROM journal_entries j WHERE j.company_id=$1 AND j.status='posted' AND ((j.source_type='obligation' AND j.source_id IN (SELECT o.id FROM obligations o WHERE o.company_id=$1 AND o.document_id=x.subject_id))
       OR (j.source_type='custody_allocation' AND j.source_id IN (SELECT a.id FROM custody_document_allocations a WHERE a.company_id=$1 AND a.document_id=x.subject_id))
       OR (j.source_type='personal_payment' AND j.source_id IN (SELECT q.id FROM personal_payments q WHERE q.company_id=$1 AND q.document_id=x.subject_id))))
     WHEN x.subject_type='invoice' THEN (SELECT MIN(j.accounting_date) FROM obligations o JOIN journal_entries j ON j.company_id=o.company_id AND j.source_type='obligation' AND j.source_id=o.id AND j.status='posted' WHERE o.company_id=$1 AND o.invoice_id=x.subject_id)
     ELSE (SELECT MIN(j.accounting_date) FROM journal_entries j WHERE j.company_id=$1 AND j.source_type='invoice_adjustment' AND j.source_id=x.subject_id AND j.status='posted') END::text recognised_on,
   CASE WHEN x.subject_type='document' THEN (SELECT d.document_date::text FROM documents d WHERE d.id=x.subject_id AND d.company_id=$1 AND (NOT EXISTS (SELECT 1 FROM fiscal_years f WHERE f.company_id=$1 AND f.status='open' AND d.document_date BETWEEN f.start_date AND f.end_date)
     OR EXISTS (SELECT 1 FROM ledger_source_authority a WHERE a.company_id=$1 AND a.status='active' AND d.document_date BETWEEN a.from_date AND a.to_date))) END late
-FROM joined x ORDER BY COALESCE(x.tax_date,x.first_on),x.subject_type,x.subject_id`;
+FROM unnest($2::text[],$3::uuid[]) x(subject_type,subject_id)`;
 
 type Row = { subject_type: VatSubjectType; subject_id: string; label: string | null; tax_date: string | null; first_on: string | null; reviewable: boolean; reviewed: boolean; recognised_on: string | null; late: string | null }
   & Record<'eo' | 'ei' | 'po' | 'pi' | 'ro' | 'ri' | 'rg' | 'pro' | 'pri', string>;
@@ -170,12 +175,20 @@ function toItem(row: Row, segments: readonly VatSegment[], start: string, end: s
   };
 }
 
+async function loadRows(db: QueryRunner, companyId: string, start: string, end: string, subject: { type: string; id: string } | null = null): Promise<Row[]> {
+  const rows = (await db.query<Row>(ITEMS_SQL, [companyId, start, end, subject?.type ?? null, subject?.id ?? null])).rows;
+  const open = rows.filter((r) => r.subject_type !== 'journal' && (toHalalas(r.eo) !== toHalalas(r.po) || toHalalas(r.ei) !== toHalalas(r.pi)));
+  const dates = open.length ? (await db.query<Pick<Row, 'subject_type' | 'subject_id' | 'recognised_on' | 'late'>>(DATES_SQL, [companyId, open.map((r) => r.subject_type), open.map((r) => r.subject_id)])).rows : [];
+  const found = new Map(dates.map((x) => [`${x.subject_type}:${x.subject_id}`, x]));
+  return rows.map((r) => { const x = found.get(`${r.subject_type}:${r.subject_id}`); return { ...r, recognised_on: x?.recognised_on ?? null, late: x?.late ?? null }; });
+}
+
 /** Null when the company has no approved registered (or formerly registered) profile. */
 export async function loadVatLedgerIntegrity(db: QueryRunner, companyId: string, start: string, end: string): Promise<VatLedgerIntegrity | null> {
   const segments = await loadVatSegments(db, companyId);
   if (!segments.some((s) => s.from <= end)) return null;
   const mapped = await currentVatAccounts(db, companyId);
-  const rows = (await db.query<Row>(ITEMS_SQL, [companyId, start, end, null, null])).rows;
+  const rows = await loadRows(db, companyId, start, end);
   const items = rows.map((row) => toItem(row, segments, start, end));
   const sum = (list: VatIntegrityItem[], pick: (x: VatIntegrityItem) => bigint) => fromHalalas(list.reduce((total, x) => total + pick(x), 0n));
   const ok = (x: VatIntegrityItem) => x.status === 'reconciled' || x.status === 'timing_difference';
@@ -193,7 +206,7 @@ export async function loadVatLedgerIntegrity(db: QueryRunner, companyId: string,
 
 /** One item over all dates, for its correction journal and for posting controls. */
 export async function loadVatItem(db: QueryRunner, companyId: string, type: VatSubjectType, id: string): Promise<VatIntegrityItem | null> {
-  const row = (await db.query<Row>(ITEMS_SQL, [companyId, '0001-01-01', '9999-12-31', type, id])).rows[0];
+  const row = (await loadRows(db, companyId, '0001-01-01', '9999-12-31', { type, id }))[0];
   return row ? toItem(row, [{ from: '0001-01-01', to: null, frequency: null, number: null }], '0001-01-01', '9999-12-31') : null;
 }
 

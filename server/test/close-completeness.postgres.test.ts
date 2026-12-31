@@ -108,6 +108,23 @@ describeDatabase('closing completeness: payroll and unfinished records (PostgreS
     expect(findings.blocker('vat_status_needs_review')?.count).toBe(1); expect(findings.warning('vat_profile_needs_review')).toBeUndefined();
   });
 
+  it('the year does not close over a VAT difference, unmapped VAT accounts or an unclassified cash account, and each has its way out', async () => {
+    const co = await vatCompany(h, 'fin-exits', { mapVat: false }); await co.workAs('finance_manager');
+    const d = await co.doc('sale', '1150.00', '2025-01-10'); ok(await co.review(d, '2025-01-10', '1000.00', '150.00'), 200); const o = await co.obligation(d, '1150.00', '2025-01-10', 'receivable');
+    await co.journal('2025-01-02', [[co.a.bank, '500.00', '0'], [co.a.revenue, '0', '500.00']]);
+    let findings = await co.yearFindings(); expect(findings.blocker('vat_accounts_missing')).toBeDefined(); expect(findings.blocker('cash_flow_unmapped_accounts')).toMatchObject({ count: 1 });
+
+    for (const [key, value] of [['vat_output', co.a.vatOut], ['vat_input', co.a.vatIn], ['vat_settlement', co.a.vatPay]] as const) ok(await co.map(key, value), 200);
+    ok(await co.req('PATCH', `/accounts/${co.a.revenue}/classification`, { cash_flow_category: 'operating' }), 200);
+    await co.journal('2025-01-10', [[co.a.ar, '1150.00', '0'], [co.a.revenue, '0', '1000.00'], [co.a.vatOut, '0', '150.00']], { source_type: 'obligation', source_id: o });
+    findings = await co.yearFindings(); for (const code of ['vat_accounts_missing', 'cash_flow_unmapped_accounts', 'vat_ledger_difference']) expect(findings.blocker(code), code).toBeUndefined();
+
+    const version = (await h.q<{ version: number }>('SELECT version FROM document_vat_reviews WHERE document_id=$1', [d]))[0]!.version;
+    ok(await co.req('PUT', `/documents/${d}/vat-review`, { tax_date: '2025-01-10', treatment: 'standard', taxable_amount: '1010.00', vat_amount: '140.00', review_status: 'reviewed', version }), 200);
+    expect((await co.yearFindings()).blocker('vat_ledger_difference')).toMatchObject({ count: 1 });
+    ok(await co.correct(await co.difference(d), '2025-01-31', co.a.revenue)); expect((await co.yearFindings()).blocker('vat_ledger_difference')).toBeUndefined();
+  });
+
   it('the new controls never touch a year that is already closed', async () => {
     const co = await vatCompany(h, 'fin-closed'); await co.payrollDraft('2025-01-01', await co.payrollSetup('2025-01-01'));
     const open = ok(await co.req('GET', `/annual-closing/${co.fy}`), 200);
