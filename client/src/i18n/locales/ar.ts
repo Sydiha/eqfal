@@ -7,6 +7,7 @@ import { groupConsolidationAr } from './groupConsolidation';
 import { groupAcquisitionAr } from './groupAcquisition';
 import { correctionsAr } from './corrections';
 import { bonusReversalAr } from './bonusReversal';
+import { assetAccountingAr } from './assetAccounting';
 const ar = {
   app: {
     title: 'إقفال — المالية والعمليات',
@@ -700,6 +701,7 @@ const ar = {
   ...groupAcquisitionAr,
   ...correctionsAr,
   ...bonusReversalAr,
+  ...assetAccountingAr,
   ...wave01Ar,
 } as const;
 

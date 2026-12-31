@@ -8,10 +8,11 @@ interface Props {
   canCreateJournal: boolean;
   canEditJournal: boolean;
   canPost: boolean;
+  canCloseYear?: boolean;
   onUnauthorized: () => void;
 }
 
-export function Accounting(props:Props){
+export function Accounting({canCloseYear=false,...props}:Props){
   return <AccountingCore
     {...props}
     accountsFooter={<AccountClassificationPanel
@@ -19,6 +20,7 @@ export function Accounting(props:Props){
       canManage={props.canEditChart}
       onUnauthorized={props.onUnauthorized}
       autoOpen
+      canCloseYear={canCloseYear}
     />}
   />;
 }

@@ -7,6 +7,7 @@ import { groupConsolidationEn } from './groupConsolidation';
 import { groupAcquisitionEn } from './groupAcquisition';
 import { correctionsEn } from './corrections';
 import { bonusReversalEn } from './bonusReversal';
+import { assetAccountingEn } from './assetAccounting';
 const en = {
   app: {
     title: 'Eqfal — Financial Close & Operations',
@@ -696,6 +697,7 @@ const en = {
   ...groupAcquisitionEn,
   ...correctionsEn,
   ...bonusReversalEn,
+  ...assetAccountingEn,
   ...wave01En,
 } as const;
 

@@ -59,7 +59,7 @@ describeDatabase('package 1 impact report (PostgreSQL)', () => {
     }
     const { rows } = await itemsOf(co.id);
     expect(Object.entries(rows).filter(([, r]) => r.length)).toEqual([]);
-    expect(Object.keys(rows)).toHaveLength(15);
+    expect(Object.keys(rows)).toHaveLength(16);
   });
 
   it('finds every kind of affected record', async () => {
@@ -89,6 +89,9 @@ describeDatabase('package 1 impact report (PostgreSQL)', () => {
     await co.post('2025-06-30', [[a.expense, '9000.00', '0'], [a.equipment, '0', '9000.00']], { source_type: 'asset_disposal', source_id: disposal });
     // A mixed cash journal: loan-like capital receipt together with an operating payment.
     const mixed = await co.post('2025-07-10', [[a.bank, '900.00', '0'], [a.expense, '100.00', '0'], [a.capital, '0', '1000.00']]);
+    // An account nobody classified, paid from the bank.
+    const unclassified = await h.account(co.id, 'ODD', 'asset', 'current_asset');
+    const odd = await co.post('2025-07-11', [[unclassified, '30.00', '0'], [a.bank, '0', '30.00']]);
     // Payroll, open operations, a next-year month closed before carry-forward.
     await h.q("INSERT INTO payroll_drafts(company_id,period_month,created_by) VALUES($1,'2025-05-01',$2)", [co.id, co.owner.id]);
     await co.document(null, '10.00', 'needs_review');
@@ -112,7 +115,8 @@ describeDatabase('package 1 impact report (PostgreSQL)', () => {
     expect(rows.partial_vat_periods).toEqual([{ 'الحالة': 'تسجيل', 'التاريخ': '2025-02-15' }]);
     expect(rows.payroll_not_posted).toMatchObject([{ 'الشهر': '2025-05-01', 'الحالة': 'مسودة', 'حالة السنة': 'open' }]);
     expect(rows.incomplete_operations).toMatchObject([{ 'النوع': 'مستند بلا تاريخ' }]);
-    expect(rows.cash_flow_blocked).toMatchObject([{ 'السنة': 'FY25', 'السبب': 'قيد نقدي مختلط', 'التاريخ': '2025-07-10', 'القيد': mixed }]);
+    expect(rows.cash_flow_blocked).toMatchObject([{ 'السنة': 'FY25', 'السبب': 'قيد نقدي مختلط', 'التاريخ': '2025-07-10', 'القيد': mixed }, { 'السبب': 'حساب غير مصنّف', 'القيد': odd }]);
+    expect(rows.unclassified_cash_accounts).toMatchObject([{ 'الحساب': 'ODD', 'النوع': 'asset', 'حالة السنة': 'open', 'الحزمة السنوية': 'لا توجد', 'المصدر': 'قيد يدوي', 'المبلغ (مدين موجب)': '30.00', 'القيد': odd }]);
     expect(formatImpactReport(report)).toContain('مسيرات رواتب غير مرحّلة');
   });
 

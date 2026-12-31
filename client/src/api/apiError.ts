@@ -183,7 +183,10 @@ export function apiErrorMessage(error: ApiError, t: Translate): string | null {
   if (!code) return null;
   const key = `errors.${code}`;
   const text = t(key);
-  return text === key ? null : text;
+  if (text !== key) return text;
+  // Refusals of the asset and first-classification rules keep their texts together in one namespace.
+  const assetKey = `assetAccounting.errors.${code}`, assetText = t(assetKey);
+  return assetText === assetKey ? null : assetText;
 }
 
 export function findingMessage(kind: 'blockers' | 'warnings', finding: ApiFinding, t: Translate): string {
