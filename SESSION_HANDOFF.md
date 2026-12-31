@@ -1,24 +1,29 @@
 # EQFAL Session Handoff
 
-**Date:** 2026-12-27
-**Session:** EQFAL-CUSTODY-003 (branch `claude/project-thread-7oo6u2`, base `98c453f`)
+**Date:** 2026-12-31
+**Session:** EQFAL-REMEDIATION-001, Package 1, PR-1 (branch `claude/project-thread-t3da6a`, base `cc742d2`)
 
 ## Current Objective
-Custody balance must be sufficient on every accounting date, not only today (defect found in PR #670). Owner approved D1, D2, D3 and migration 149 on 2026-12-27.
+Correct the four wrong readings (G-01, G-03, G-16, G-18) without a migration, and list existing records that PR-2 and PR-3 will affect. Owner approved PR-1 on 2026-12-31; no merge, deployment or change to an existing database.
 
 ## Completed This Session
-- Migration 149 (148 untouched): `custody_balance_events`, `custody_min_balance_from`, `custody_first_negative_date` (read-only diagnostic) and triggers on payments, returns, legacy allocations, document date, bank transaction date/amount, funding delete, custody journal dates. Reversal, unlinking and removals are never blocked. NOTICE reports custodies already negative; no row is changed.
-- Services: `custody-history.ts` check in payment create, `addReturn` and `allocate`; allocate needs a dated document; deadlock retry in custody service.
-- Tests: `custody-historical-balance.postgres.test.ts` (10 scenarios, independent ledger from posted journals); three older fixtures updated (`helpers/custody-fixture.ts`).
+- G-01: the ledger side of the bank reconciliation starts at the latest year with a posted opening or cut-over journal (`bank-reconciliation-core.ts`).
+- G-03: month close expects the recoverable VAT of a purchase or expense; undecided recoverability still blocks (`monthly-close.router.ts`).
+- Decision 10: a month may close before carry-forward, with a visible notice and a mark in the audit record.
+- G-16: Home operating figures count approved invoices and credit/debit notes; a linked document counts once.
+- G-18: VAT workpaper and printed report: before adjustments, each adjustment, after adjustments; sums in halalas.
+- `tools/verify/package1-impact-report.ts`: 15 read-only checks per company. CI limit 10 to 15 minutes.
+- Regression tests fail on `cc742d2` and pass here.
 
 ## Current Decisions
-Same-day movements net at end of day. Undated legacy rows count from the start. Older invoices stay payable through the obligation path with a later payment date.
+Three-PR structure accepted. PR-2/PR-3 conditional: accounting confirmation of decisions 2, 3, 5, 6 before their sensitive parts; independent review required; every new control needs a supported way out.
 
 ## Open Item
-Raw document-date or bank-date updates can deadlock with the service (service retries; raw side aborts). Existing negative histories are reported only, not repaired. A real bank transaction dated before a reversal still cannot settle the same invoice (unchanged).
+- A document reviewed as non-recoverable but posted with a VAT line is now refused at month close (it was accepted before). If the review is wrong, correct the review while its VAT period is open. If the journal is wrong, there is no in-app correction yet (recognition journals with a VAT line cannot be reversed); the VAT correction journal comes in PR-3. The impact report lists these cases.
+- Months closed before carry-forward need mandatory revalidation after it (later PR).
 
 ## Next Exact Step
-Owner review and merge decision on the CUSTODY-003 PR. Migration 149 needs Owner approval before any shared environment (server start applies pending migrations).
+Owner review and merge decision on PR-1. Then run the impact report on Replit, and send decisions 2, 3, 5, 6 to the accountant before PR-2.
 
 ## Do Not Repeat
-Do not re-plan the rule or modify migration 148.
+Do not re-audit or re-plan Package 1. Do not start PR-2 before PR-1 is merged.

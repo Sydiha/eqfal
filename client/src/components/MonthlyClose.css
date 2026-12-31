@@ -40,6 +40,7 @@
 .mc-view .mc-state--historical{background:#f1f5f9;color:var(--mc-muted);border:1px dashed var(--mc-border)}
 .mc-view .mc-period__selected{display:inline-flex;align-items:center;gap:3px;color:var(--mc-primary);font-weight:600}
 .mc-view .mc-historical-note{margin:8px 0 0;color:var(--mc-muted);font-size:11px}
+.mc-view .mc-carryforward-note{margin:8px 0 0;padding:8px 12px;border:1px solid #f0d58c;border-radius:8px;background:#fff9e8;color:#6b4e00;font-size:12px;line-height:1.7}
 .mc-view .mc-period:focus-visible{outline:2px solid var(--mc-primary);outline-offset:2px}
 .mc-view .mc-period{display:flex;flex:1 1 auto;width:100%;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:5px;min-width:0;min-height:0;height:auto;margin:0;padding:10px;border:1px solid var(--mc-border);border-radius:6px;background:#fff;color:var(--mc-ink);font-weight:400;text-align:start}
 .mc-view .mc-period:hover{background:var(--mc-soft);border-color:#cbd5e1}

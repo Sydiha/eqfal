@@ -1,5 +1,5 @@
 import { Pool } from 'pg';
-import { loadInvoiceVatReconciliation, toHalalas, VatInvoiceReconciliationRow } from './vat-invoice';
+import { halalasToNumber, loadInvoiceVatReconciliation, toHalalas, VatInvoiceReconciliationRow } from './vat-invoice';
 import { adjustmentSign, loadInvoiceAdjustmentVat, VatInvoiceAdjustmentRow } from './vat-invoice-adjustment';
 
 type QueryRunner = Pick<Pool, 'query'>;
@@ -71,10 +71,11 @@ async function loadDocumentVatReconciliation(db:QueryRunner,companyId:string,per
  FROM evaluated RIGHT JOIN adjustment_totals a ON TRUE ORDER BY tax_date,document_id`,[companyId,periodStart,periodEnd]);
  const adjustment=result.rows[0];
  const rows=result.rows.filter(row=>row.document_id!==null);
- const adjustedOutput=Number(adjustment?.adjusted_output_vat??0),adjustedGrossInput=Number(adjustment?.adjusted_gross_input_vat??0),adjustedRecoverableInput=Number(adjustment?.adjusted_recoverable_input_vat??0);
- let output=adjustedOutput,grossInput=adjustedGrossInput,recoverableInput=adjustedRecoverableInput,nonRecoverableInput=adjustedGrossInput-adjustedRecoverableInput,ledgerOutput=0,ledgerInput=0,reconciled=0;
- for(const d of rows){const gross=Number(d.reviewed_vat_amount),recoverable=Number(d.recoverable_vat_amount??0);if(d.document_type==='sale')output+=gross;else{grossInput+=gross;recoverableInput+=recoverable;nonRecoverableInput+=Number(d.non_recoverable_vat_amount??0)}if(d.reconciliation_status==='reconciled'){reconciled++;const ledger=Number(d.ledger_vat_amount??0);if(d.document_type==='sale')ledgerOutput+=ledger;else ledgerInput+=ledger}}
- return{totals:{reviewed_output_vat:output,reviewed_input_vat:grossInput,gross_reviewed_input_vat:grossInput,recoverable_input_vat:recoverableInput,non_recoverable_input_vat:nonRecoverableInput,ledger_output_vat:ledgerOutput,ledger_input_vat:ledgerInput,output_difference:output-ledgerOutput,input_difference:recoverableInput-ledgerInput},counts:{total_in_scope:rows.length,reconciled,unreconciled:rows.length-reconciled},documents:rows};
+ // Exact integer sums (halalas), converted once.
+ const adjustedGrossInput=toHalalas(adjustment?.adjusted_gross_input_vat),adjustedRecoverableInput=toHalalas(adjustment?.adjusted_recoverable_input_vat);
+ let output=toHalalas(adjustment?.adjusted_output_vat),grossInput=adjustedGrossInput,recoverableInput=adjustedRecoverableInput,nonRecoverableInput=adjustedGrossInput-adjustedRecoverableInput,ledgerOutput=0n,ledgerInput=0n,reconciled=0;
+ for(const d of rows){const gross=toHalalas(d.reviewed_vat_amount);if(d.document_type==='sale')output+=gross;else{grossInput+=gross;recoverableInput+=toHalalas(d.recoverable_vat_amount);nonRecoverableInput+=toHalalas(d.non_recoverable_vat_amount)}if(d.reconciliation_status==='reconciled'){reconciled++;const ledger=toHalalas(d.ledger_vat_amount);if(d.document_type==='sale')ledgerOutput+=ledger;else ledgerInput+=ledger}}
+ return{totals:{reviewed_output_vat:halalasToNumber(output),reviewed_input_vat:halalasToNumber(grossInput),gross_reviewed_input_vat:halalasToNumber(grossInput),recoverable_input_vat:halalasToNumber(recoverableInput),non_recoverable_input_vat:halalasToNumber(nonRecoverableInput),ledger_output_vat:halalasToNumber(ledgerOutput),ledger_input_vat:halalasToNumber(ledgerInput),output_difference:halalasToNumber(output-ledgerOutput),input_difference:halalasToNumber(recoverableInput-ledgerInput)},counts:{total_in_scope:rows.length,reconciled,unreconciled:rows.length-reconciled},documents:rows};
 }
 
 /**
@@ -99,13 +100,15 @@ export async function loadVatReconciliation(db:QueryRunner,companyId:string,peri
   if(purchase){grossIn+=sign*toHalalas(note.vat_amount);recoverableIn+=sign*toHalalas(note.recoverable_vat_amount);}else reviewed+=sign*toHalalas(note.vat_amount);
   if(note.reconciliation_status==='reconciled'){reconciled++;if(purchase)ledgerIn+=sign*toHalalas(note.ledger_vat_amount);else ledger+=sign*toHalalas(note.ledger_vat_amount);}
  }
- const output=base.totals.reviewed_output_vat+Number(reviewed)/100,ledgerOutput=base.totals.ledger_output_vat+Number(ledger)/100;
+ // The document totals are whole halalas already, so adding to them stays exact.
+ const plus=(total:number,halalas:bigint)=>halalasToNumber(BigInt(Math.round(total*100))+halalas);
+ const output=plus(base.totals.reviewed_output_vat,reviewed),ledgerOutput=plus(base.totals.ledger_output_vat,ledger);
  // Sales-only periods keep exactly the V1 totals object; input figures change only when a purchase invoice or note is present.
- const input=purchases?{reviewed_input_vat:base.totals.reviewed_input_vat+Number(grossIn)/100,gross_reviewed_input_vat:base.totals.gross_reviewed_input_vat+Number(grossIn)/100,
-  recoverable_input_vat:base.totals.recoverable_input_vat+Number(recoverableIn)/100,non_recoverable_input_vat:base.totals.non_recoverable_input_vat+Number(grossIn-recoverableIn)/100,
-  ledger_input_vat:base.totals.ledger_input_vat+Number(ledgerIn)/100,input_difference:base.totals.recoverable_input_vat+Number(recoverableIn)/100-(base.totals.ledger_input_vat+Number(ledgerIn)/100)}:{};
+ const input=purchases?{reviewed_input_vat:plus(base.totals.reviewed_input_vat,grossIn),gross_reviewed_input_vat:plus(base.totals.gross_reviewed_input_vat,grossIn),
+  recoverable_input_vat:plus(base.totals.recoverable_input_vat,recoverableIn),non_recoverable_input_vat:plus(base.totals.non_recoverable_input_vat,grossIn-recoverableIn),
+  ledger_input_vat:plus(base.totals.ledger_input_vat,ledgerIn),input_difference:plus(base.totals.input_difference,recoverableIn-ledgerIn)}:{};
  return{...base,
-  totals:{...base.totals,reviewed_output_vat:output,ledger_output_vat:ledgerOutput,output_difference:output-ledgerOutput,...input},
+  totals:{...base.totals,reviewed_output_vat:output,ledger_output_vat:ledgerOutput,output_difference:plus(base.totals.output_difference,reviewed-ledger),...input},
   counts:{total_in_scope:base.counts.total_in_scope+invoices.length+notes.length,reconciled:base.counts.reconciled+reconciled,unreconciled:base.counts.unreconciled+invoices.length+notes.length-reconciled},
   ...(invoices.length?{invoices}:{}),...(notes.length?{invoice_adjustments:notes}:{})};
 }

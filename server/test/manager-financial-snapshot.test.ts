@@ -54,14 +54,16 @@ describe('ManagerFinancialSnapshotService', () => {
     expect(result.metrics.amounts_to_pay).toEqual({ state: 'available', amount: '1234567890123456.78' });
   });
 
-  it('totals only approved in-month sales, purchases, and expenses with PostgreSQL numeric arithmetic', async () => {
+  it('totals only approved in-month sales, purchases, and expenses (documents and invoices) with PostgreSQL numeric arithmetic', async () => {
     const { pool, query } = poolWithRows([], [{ sales: '0.30', purchases_expenses: '999999999999999.99' }]);
     const result = await new ManagerFinancialSnapshotService(pool).get('company-a', ['document.view', 'obligation.view']);
     const [sql, parameters] = query.mock.calls[1] as [string, string[]];
 
     expect(sql).toContain("status='approved'");
     expect(sql).toContain("document_type='sale'");
-    expect(sql).toContain("document_type IN ('purchase','expense')");
+    expect(sql).toContain("document_type IN ('sale','purchase','expense')");
+    expect(sql).toMatch(/FROM invoices i\s+WHERE i\.company_id=\$1 AND i\.status='approved'/);
+    expect(sql).toMatch(/invoice_source_links[\s\S]*WHEN n\.adjustment_type='credit' THEN -n\.total_amount/);
     expect(sql).toContain('SUM(total_amount)');
     expect(parameters[0]).toBe('company-a');
     expect(parameters[1]).toMatch(/^\d{4}-\d{2}-01$/);

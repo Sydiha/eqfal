@@ -63,6 +63,13 @@ describe('BankStatementReconciliation', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it.each([['en', /prior year balances are not carried forward yet/], ['ar', /لم تُرحَّل أرصدة السنة السابقة بعد/]] as const)('explains that the ledger balance is read across linked years (%s)', async (language, text) => {
+    await i18n.changeLanguage(language);
+    mockApi({ mode: 'warn', enforce_from: null, version: 1 }, calc({ warnings: ['prior_years_not_carried_forward'] }));
+    renderIt();
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
   it('shows draft, confirmed and superseded states, the evidenced items and a zero difference, with mutation controls hidden', async () => {
     mockApi({ mode: 'warn', enforce_from: null, version: 1 }, calc());
     renderIt();

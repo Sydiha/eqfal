@@ -59,12 +59,12 @@ export async function startHarness() {
     return (await q<{ id: string }>('INSERT INTO fiscal_years(company_id,name,start_date,end_date,status) VALUES($1,$2,$3,$4,$5) RETURNING id', [companyId, name, start, end, status]))[0]!.id;
   }
   /** Fixture journal inserted as draft then marked posted (bypasses service guards on purpose; the system under test is what is exercised afterwards). */
-  async function postedJournal(companyId: string, fy: string, date: string, creator: string, lines: Array<[string, string, string]>, extra: { source_type?: string; source_id?: string; entry_type?: string; memo?: string } = {}) {
+  async function postedJournal(companyId: string, fy: string, date: string, creator: string, lines: Array<[string, string, string, string?]>, extra: { source_type?: string; source_id?: string; entry_type?: string; memo?: string } = {}) {
     const id = (await q<{ id: string }>(
       `INSERT INTO journal_entries(company_id,fiscal_year_id,accounting_date,description,entry_type,source_type,source_id,created_by) VALUES($1,$2,$3,'fixture',$4,$5,$6,$7) RETURNING id`,
       [companyId, fy, date, extra.entry_type ?? 'standard', extra.source_type ?? null, extra.source_id ?? null, creator]))[0]!.id;
     let seq = 1;
-    for (const [acc, debit, credit] of lines) await q('INSERT INTO journal_lines(company_id,journal_entry_id,account_id,debit,credit,memo,sequence) VALUES($1,$2,$3,$4,$5,$6,$7)', [companyId, id, acc, debit, credit, extra.memo ?? null, seq++]);
+    for (const [acc, debit, credit, lineMemo] of lines) await q('INSERT INTO journal_lines(company_id,journal_entry_id,account_id,debit,credit,memo,sequence) VALUES($1,$2,$3,$4,$5,$6,$7)', [companyId, id, acc, debit, credit, lineMemo ?? extra.memo ?? null, seq++]);
     await q("UPDATE journal_entries SET status='posted',posted_by=$2,posted_at=NOW() WHERE id=$1", [id, creator]);
     return id;
   }

@@ -74,7 +74,7 @@ describe('Home net profit presentation and layout', () => {
     await setup('en', '10.00');
     expect(await screen.findByText('Operational Revenue')).toBeInTheDocument();
     expect(screen.getByText('Operational Expenses')).toBeInTheDocument();
-    expect(screen.getAllByText(/approved documents, incl\. VAT/).length).toBe(2);
+    expect(screen.getAllByText(/approved documents and invoices, incl\. VAT/).length).toBe(2);
     expect(screen.getByText(/accounting \(ledger\)/)).toBeInTheDocument();
   });
 

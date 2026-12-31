@@ -48,7 +48,8 @@ describe('sales and purchases ledger coverage contract',()=>{
     expect(close).toContain("l.memo='VAT_INPUT'");
     expect(close).toContain("a.account_type='liability'");
     expect(close).toContain("a.account_type='asset'");
-    expect(close).toContain('v.vat_covered<>r.vat_amount');
+    expect(close).toContain('v.vat_covered<>r.expected_vat');                 // full VAT for a sale, recoverable VAT for a purchase or expense (G-03)
+    expect(close).toContain('r.expected_vat IS NULL');                         // undecided recoverability stays incomplete
     expect(close).toContain("r.vat_amount>0");
     expect(close).not.toContain('ILIKE');
   });

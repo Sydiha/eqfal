@@ -1,16 +1,22 @@
 # EQFAL Project State
 
-**Last updated:** 2026-12-26
+**Last updated:** 2026-12-31
 **Repository:** Sydiha/eqfal
 **Branch:** main
 
 ## Current Baseline
-- **Reconciled against main:** `0d766e848c94c0950f462a971e442e5ed9e53c3d` (PR #651). Merged since Wave 02: #641–#651 (migrations 139–143). Open old PRs #464 and #600 are untouched. GitHub `main` is the source of truth and may be ahead.
+- **Reconciled against main:** `cc742d2615755de1e0411f70e5d8af7845474e9f` (PR #681). Sections below that carry an older date are history from that date. Open old PRs #464 and #600 are untouched. GitHub `main` is the source of truth and may be ahead.
 - **Wave 02 (B1–B6): DEVELOPMENT-COMPLETE, CONDITIONALLY ACCEPTED by the Owner.** Merged: #633 B1, #634 B2, #635 B3, #636 B4, #638 B5, #639 B6, #637 (CI flake fixes), #640 (acceptance fixes #3 cut-over messages, #4 reversed journal range). Client-only; no server, schema, accounting, or permission change. Not deployed.
 - **Owner manual UAT (stated by Owner, not repository evidence):** reversed journal date-range validation; monthly P&L scope; VAT missing-match; VAT manual selection; VAT quarterly matching; company switch in VAT UI.
 - **Last recorded automated evidence (acceptance branch, 2026-12-06):** client 1445/1445, typecheck and build passed; server 2136 passed, 935 PG tests skipped (no DATABASE_URL), 0 failed. Not re-run in this docs task.
 - **Wave 01 (#632):** localization integrity merged. **ADVANCE-PLAN-01:** #626 (PR-A, mig 138), #627, #628, #629 (installments UI) merged.
 - Vocabulary: Implemented / Verified / Partial / Deferred / Pending UAT / Unknown. Code merged + CI green is NOT functional UAT.
+
+## Accounting remediation (EQFAL-GAP-AUDIT-001 / EQFAL-REMEDIATION-001)
+- Gap audit of `cc742d2` (2026-12-31): **NO-GO for real accounting**; experimental use continues. Accepted by the Owner.
+- Package 1 = three PRs, one after the other. **PR-1 (approved, PR open, no migration):** bank reconciliation across years (G-01), month close with partial VAT (G-03), Home figures with invoices (G-16), VAT workpaper that adds up (G-18), read-only impact report `tools/verify/package1-impact-report.ts`, CI limit 15 minutes.
+- **PR-2** (G-02, asset cost, G-21, G-07, G-17; migration 151) and **PR-3** (G-04, G-05, G-06, G-15, VAT controls; migration 152) are approved CONDITIONALLY: accounting confirmation of decisions 2, 3, 5, 6 first, independent review of both, the impact report run on Replit before PR-3.
+- Owed by a later PR: a month closed before carry-forward must be revalidated after it (PR-1 only records and shows it). Reverse charge on imported services and import VAT are Package 3.
 
 ## Phase Status (A–F)
 | Phase | Status |
@@ -40,7 +46,7 @@ Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical repor
 | 089–095 | Personal payments … user display_name | Unknown |
 | 104–137 | Drafts, Zakat, bank/cash, employee cost, payroll, authorization, advances, bonuses | Unknown (files present) |
 | 138 | Employee advance installments (ADVANCE-PLAN-01 PR-A) | Current application status unverified; last historical report says not applied. |
-| 148–149 | Custody payments + reversal (148, merged #670); historical custody balance rule on every date (149, EQFAL-CUSTODY-003, PR open) | Applied only on disposable databases, NOT on any shared environment. |
+| 148–149 | Custody payments + reversal (148, #670); custody balance rule on every date (149, #671) | Applied on Replit (Owner, 2026-12-28). |
 | 139–143 | Banking/partners/related parties (139–140), corrections (141), group reporting (142), eliminations/restatements (143) | Applied only on disposable local/CI databases; NOT applied on any shared environment. |
 Other environments (Production/Staging): Unknown for all. Server start applies pending migrations, so applying anywhere needs Owner approval. The historical 059/060 failure on an empty DB no longer occurs: all 146 files apply to an empty PostgreSQL 16 and re-run as a no-op (2026-12-25, `tools/verify/with-temp-postgres.js`).
 
@@ -73,7 +79,8 @@ Merge to main; applying any migration in any environment (incl. 138); Zakat poli
 13. Bonuses: partial UAT passed (creation, approval, posting, two-installment settlement); pending partial refund/balance, repeat bank-use rejection, closed-date block, take-home net, exact-SHA check.
 14. Zakat preview and approval (no calculation).
 
-## Next Exact Step (Phase F)
+## Next Exact Step
+- Owner reviews PR-1 of Package 1, then the impact report runs on Replit as part of the update. Older Phase F note:
 - Owner decides whether to approve applying migrations 104–138 to Replit TEST. After that, run UAT on Replit TEST at one SHA (payroll and bonuses first), together with the PostgreSQL verification and the Wave 02 AR/EN desktop/mobile and Cutover checks. No new features.
 
 ## CI and PostgreSQL coverage (read from `.github/workflows/ci.yml`)
@@ -83,14 +90,6 @@ Merge to main; applying any migration in any environment (incl. 138); Zakat poli
 - Implemented: post-closing correction cases (C1–C3); group aggregation, evidence-backed eliminations, group statements, group comparatives and approved restatement overlays (company scope only with an approved correction case; group scope on an approved run).
 - Unsupported / needs accountant policy: company-level comparative restatement policy, cumulative-effect entries, FX translation, associates/joint arrangements, goodwill/NCI, unrealized intercompany profit, carry-forward of prior-period adjustments. Group statements stay blocked unless complete and exactly reconciled.
 
-## Final operational blockers (2026-12-22, PR #662 open, not merged; base b128ccf, migration 147 NOT applied anywhere shared)
-- 13 items from the user guide (chapters 35-37) addressed; full FY2025 completed through the UI (AR+EN) on an isolated DB up to approved package and FY2026 opening balances. Statements match pre-computed figures. See the PR for the matrix and open decisions.
-
-## Remediation batch 2 (2026-12-10, PR open, not merged; base 953a689)
-- AUD-06: actionable Home alerts (payroll/corrections/monthly-close added; `GET /home-alerts/:key/items` with record, reason, required action; company-isolated, capability-gated).
-- AUD-10/G7: group run row lock (duplicate journal_no, approve-vs-late-draft race fixed, PG regression test); request log without query string, error serializer redaction; route authorization sweep test (no gap found).
-- Validation: explicit codes/fields for VAT and monthly-close period create, WHT reviews, aging date, malformed path ids (INVALID_IDENTIFIER). Remaining ~100 sites still generic VALIDATION_FAILED.
-- UI: text contrast darkened (brand fills untouched), localized opening-balance memo. No migration, accounting or posted-record change.
 ## External auditor access + audit package (2026-12-10, PR open, not merged; base ef2e048, migration 144 NOT applied anywhere)
 - Auditor = membership with the restricted External Auditor role (exactly `external_audit.access`) + revocable/expiring per-fiscal-year grant (`external_audit_grants`); manage via `external_audit.grant.manage`. Re-checked on every request; role is immutable via generic access APIs.
 - `/api/external-audit/*`: grants, options, years, package (live assembly of existing TB/GL/statements/readiness/package lifecycle), evidence file download (in-scope only). Access is audit-logged.

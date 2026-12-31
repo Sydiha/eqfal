@@ -15,7 +15,7 @@ import './MonthlyClose.css';
 import { DateInput } from './DateInput';
 
 type Blockers={documents:number;obligations:number;bank_transactions:number;vat:number;ledger:number;assets:number;opening_balances:number;periodic_adjustments:number;bank_reconciliation:number};
-type Period={id:string;fiscal_year_id:string;period_start:string;period_end:string;status:'open'|'closed';ready:boolean;external_period?:boolean;blockers:Partial<Blockers>;disclosed_total:number;has_hidden_blockers:boolean};
+type Period={id:string;fiscal_year_id:string;period_start:string;period_end:string;status:'open'|'closed';ready:boolean;external_period?:boolean;blockers:Partial<Blockers>;disclosed_total:number;has_hidden_blockers:boolean;warnings?:{prior_years_not_carried_forward?:number}};
 type FiscalYear={id:string;name:string;start_date:string;end_date:string};
 type DestinationPage='documents'|'banks'|'obligations'|'vat'|'accounting'|'assets'|'openingBalances'|'periodicAdjustments';
 interface Props{canView:boolean;canViewFiscalYears:boolean;canCreate:boolean;canClose:boolean;canReopen:boolean;viewCapabilities:{documents:boolean;obligations:boolean;bank:boolean;vat:boolean;accounting:boolean;assets:boolean;openingBalances:boolean;periodicAdjustments:boolean};onNavigate?:(page:DestinationPage,parameters:Record<string,string>)=>void;onUnauthorized:()=>void}
@@ -104,6 +104,7 @@ export function MonthlyClose({canView,canViewFiscalYears,canCreate,canClose,canR
       {(selectedHistorical||selected.status==='open')&&<span className={`mc-badge ${selectedHistorical?'mc-badge--neutral':selected.ready?'mc-badge--ok':'mc-badge--warn'}`}>{selectedHistorical?t('monthlyClose.gridState.historical'):selected.ready?t('monthlyClose.ready'):t('monthlyClose.notReady')}</span>}
      </div>
      {selectedHistorical&&<p className="mc-historical-note" role="note">{t('monthlyClose.historicalNote')}</p>}
+     {!!selected.warnings?.prior_years_not_carried_forward&&<p className="mc-carryforward-note" role="note">{t('monthlyClose.priorYearsNotCarriedForward')}</p>}
      <ExportButtons language={i18n.language} document={exportDoc} landscape={false}/>
      {!selected.ready&&!selectedHistorical&&<div className="mc-summary__metrics">
       <div className="mc-metric mc-metric--blockers"><strong>{selected.has_hidden_blockers?t('monthlyClose.blockedHidden'):t('monthlyClose.blocked',{count:selected.disclosed_total})}</strong>{!selected.has_hidden_blockers&&<span>{t('monthlyClose.domainsNeedAction',{count:actionDomains})}</span>}</div>
