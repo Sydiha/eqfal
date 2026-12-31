@@ -8,6 +8,7 @@ import { groupAcquisitionAr } from './groupAcquisition';
 import { correctionsAr } from './corrections';
 import { bonusReversalAr } from './bonusReversal';
 import { assetAccountingAr } from './assetAccounting';
+import { closingBlockersAr, closingControlsAr, closingErrorsAr, closingWarningsAr } from './closingControls';
 const ar = {
   app: {
     title: 'إقفال — المالية والعمليات',
@@ -381,6 +382,7 @@ const ar = {
     disableCompany: 'تعطيل الشركة', enableCompany: 'تفعيل الشركة', error: 'تعذر إكمال العملية. حاول مجدداً.',
   },
   errors: {
+    ...closingErrorsAr,
     VALIDATION_FAILED: 'بعض البيانات المُدخلة غير صالحة. راجع الحقول المحددة وأعد المحاولة.',
     DATE_RANGE_INVALID: 'تاريخ النهاية يجب ألا يسبق تاريخ البداية.',
     INVALID_DATE: 'أدخل تاريخًا صحيحًا، مثال: 2026-03-31.',
@@ -556,6 +558,7 @@ const ar = {
     blockersTitle: 'المعوقات',
     warningsTitle: 'تنبيهات (لا تمنع الإقفال)',
     blockers: {
+      ...closingBlockersAr,
       monthly_period_missing: 'فترات شهرية غير منشأة ضمن السنة المالية ({{count}}).',
       monthly_period_open: 'فترات شهرية لم يتم إقفالها ({{count}}).',
       draft_journals: 'قيود يومية مسودة لم تُرحَّل ({{count}}).',
@@ -573,6 +576,7 @@ const ar = {
       unknown: 'معوق غير معروف ({{count}}).',
     },
     warnings: {
+      ...closingWarningsAr,
       open_receivable_balance: 'يوجد رصيد مدين مفتوح (ذمم العملاء).',
       open_payable_balance: 'يوجد رصيد دائن مفتوح (ذمم الموردين).',
       zakat_tax_workpaper_not_ready: 'ورقة عمل الزكاة/الضريبة غير جاهزة.',
@@ -702,6 +706,7 @@ const ar = {
   ...correctionsAr,
   ...bonusReversalAr,
   ...assetAccountingAr,
+  ...closingControlsAr,
   ...wave01Ar,
 } as const;
 

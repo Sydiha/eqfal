@@ -8,14 +8,14 @@ import { SectionCard, StatusBadge, WorkspaceState } from './SharedUI';
 
 /** Accounting side of the asset screen: disposal and its journal, cost correction, and the register against the ledger. Every amount comes from the server. */
 export type AssetAccount = { id: string; code: string; name: string; name_ar?: string | null; name_en?: string | null; account_type: string; is_active: boolean; statement_category?: string; cash_role?: string };
-type AccountRef = { id: string; code: string; name: string; name_ar: string | null; name_en: string | null } | null;
-type Row = { role?: string; account: AccountRef; debit: string; credit: string };
-type Required = { fiscal_year_id: string; name: string; balances: Row[] };
+export type AccountRef = { id: string; code: string; name: string; name_ar: string | null; name_en: string | null } | null;
+export type JournalRow = { role?: string; account: AccountRef; debit: string; credit: string };
+export type RequiredRestatement = { fiscal_year_id: string; name: string; balances: JournalRow[] };
 type Blocker = { code: string; message: string; details: Record<string, string> | null };
-type Disposal = { accounting_date: string; journal_entry_id: string | null; journal_status: string | null; blocker?: Blocker | null; gain_loss?: string; result_category?: string | null; excess_depreciation?: { total: string; entries: unknown[] }; lines?: Row[]; required_restatements?: Required[] };
+type Disposal = { accounting_date: string; journal_entry_id: string | null; journal_status: string | null; blocker?: Blocker | null; gain_loss?: string; result_category?: string | null; excess_depreciation?: { total: string; entries: unknown[] }; lines?: JournalRow[]; required_restatements?: RequiredRestatement[] };
 type Correction = { id: string; cost_before: string; cost_after: string; accounting_date: string; reason: string };
 type CorrectionPreview = {
-  cost_before: string; cost_after: string; accumulated_before: string; accumulated_after: string; prior_period_amount: string; required_restatements: Required[];
+  cost_before: string; cost_after: string; accumulated_before: string; accumulated_after: string; prior_period_amount: string; required_restatements: RequiredRestatement[];
   depreciation: Array<{ fiscal_year_id: string; name: string; closed: boolean; charged: string; correct: string; correction: string }>;
 };
 type Reconciliation = { reconciled: boolean; accounts: Array<{ account_id: string; code: string; name: string; name_ar: string | null; name_en: string | null; side: 'cost' | 'accumulated_depreciation'; register: string; ledger: string; difference: string; reconciled: boolean }> };
@@ -47,7 +47,7 @@ const useLabels = () => {
 };
 const Money = ({ children }: { children: string }) => <span className="fa-amount" dir="ltr">{formatMoney(children)}</span>;
 
-function JournalTable({ label, rows }: { label: string; rows: Row[] }) {
+export function JournalTable({ label, rows }: { label: string; rows: JournalRow[] }) {
   const { a, account } = useLabels();
   return <div className="fa-table fa-table--fit" role="region" aria-label={label} tabIndex={0}><table>
     <thead><tr><th>{a('account')}</th><th>{a('debit')}</th><th>{a('credit')}</th></tr></thead>
@@ -56,13 +56,13 @@ function JournalTable({ label, rows }: { label: string; rows: Row[] }) {
 }
 
 /** IAS 8 assessment of an effect that belongs to closed years. */
-function PriorPeriodFields({ accounts }: { accounts: AssetAccount[] }) {
+export function PriorPeriodFields({ accounts, needsRetained = true, onChange }: { accounts: AssetAccount[]; needsRetained?: boolean; onChange?: (materiality: string) => void }) {
   const { a, account } = useLabels(), [materiality, setMateriality] = useState('');
   return <>
     <p className="fa-note fa-span">{a('materialityHint')}</p>
-    <label>{a('materiality')}<select name="materiality" required value={materiality} onChange={(e) => setMateriality(e.target.value)}>
+    <label>{a('materiality')}<select name="materiality" required value={materiality} onChange={(e) => { setMateriality(e.target.value); onChange?.(e.target.value); }}>
       <option value="">{a('materialityChoose')}</option><option value="not_material">{a('notMaterial')}</option><option value="material">{a('material')}</option></select></label>
-    {materiality === 'material' && <label>{a('retained')}<select name="retained" required defaultValue=""><option value="">{a('choose')}</option>
+    {materiality === 'material' && needsRetained && <label>{a('retained')}<select name="retained" required defaultValue=""><option value="">{a('choose')}</option>
       {accounts.filter((x) => x.is_active && x.account_type === 'equity').map((x) => <option key={x.id} value={x.id}>{account(x)}</option>)}</select></label>}
     <label className="fa-span">{a('materialityBasis')}<textarea name="basis" required maxLength={2000} /></label>
   </>;
@@ -70,7 +70,7 @@ function PriorPeriodFields({ accounts }: { accounts: AssetAccount[] }) {
 const priorPeriod = (form: FormData) => (text(form, 'materiality') ? { prior_period_materiality: text(form, 'materiality'), prior_period_basis: text(form, 'basis'), ...(text(form, 'retained') ? { retained_earnings_account_id: text(form, 'retained') } : {}) } : {});
 
 /** One approved restatement per closed year; the server compares its amounts. */
-function RestatementFields({ required, request, canView }: { required: Required[]; request: AssetRequest; canView: boolean }) {
+export function RestatementFields({ required, request, canView }: { required: RequiredRestatement[]; request: AssetRequest; canView: boolean }) {
   const { a } = useLabels(), [rows, setRows] = useState<Array<{ id: string; title: string; status: string; fiscal_year_id: string }>>([]);
   useEffect(() => {
     if (!canView || !required.length) return;
