@@ -28,6 +28,7 @@ const errors = {
   INVOICE_VAT_REGISTRATION_REQUIRED: ['The company is not VAT-registered on the tax point date. Reverse charge cannot be reported, and import VAT can only be recorded as not recoverable.', 'الشركة غير مسجلة في ضريبة القيمة المضافة في تاريخ الاستحقاق الضريبي. لا يمكن الإقرار بالاحتساب العكسي، وتُسجَّل ضريبة الاستيراد غير قابلة للاسترداد فقط.'],
   INVOICE_ASSET_ALREADY_REGISTERED: ['An asset is already registered from the linked document. Cancel that asset, or remove the asset category from the line.', 'يوجد أصل مسجل من المستند المرتبط. ألغِ ذلك الأصل، أو أزل فئة الأصل من البند.'],
   INVOICE_ADJUSTMENT_LINE_REQUIRED: ['Choose the invoice line this note corrects: the lines use different accounts or buy assets.', 'اختر بند الفاتورة الذي يصححه الإشعار: البنود تستخدم حسابات مختلفة أو تتضمن شراء أصول.'],
+  INVOICE_ADJUSTMENT_RECOVERABILITY_MISMATCH: ['The VAT recoverability of the note must be the same as on the invoice line it corrects.', 'يجب أن تكون قابلية استرداد الضريبة في الإشعار كما هي في بند الفاتورة الذي يصححه.'],
   INVOICE_ADJUSTMENT_ASSET_RETURN: ['The credit covers the whole cost of the asset. Cancel its draft or record its disposal first, then register the note.', 'يغطي الإشعار كامل تكلفة الأصل. ألغِ مسودته أو سجّل استبعاده أولاً، ثم سجّل الإشعار.'],
 } as const satisfies Record<string, Pair>;
 const pick = (source: Record<string, Pair>, i: 0 | 1) => Object.fromEntries(Object.entries(source).map(([key, value]) => [key, value[i]]));

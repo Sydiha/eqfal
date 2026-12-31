@@ -7,6 +7,7 @@ import {
   DisposalJournalBlockedError, DisposalPlan, ExcessEntry, linkRestatements, loadExcessDepreciation, lockProceedsSource, otherProceeds, planAssetDisposal, requiredDisposalRestatements,
 } from '../accounting/asset-disposal-posting';
 import { assertAccountingDateWritable } from '../monthly-close/accounting-period.guard';
+import { pendingLineAssetCost } from '../invoices/purchase-lines';
 import { AssetRuleError } from './asset-rule-error';
 import { cents, effective, insertPendingRows, loadApprovedChanges, loadEntries, money, replaySchedule, runBalances, signedCents } from './depreciation-schedule';
 
@@ -150,6 +151,8 @@ export class AssetDisposalService {
       const asset = (await client.query<AssetRow>(ASSET, [assetId, companyId])).rows[0];
       if (!asset) throw new AssetNotFoundError();
       if (asset.status !== 'active' && asset.status !== 'fully_depreciated') throw rule('ASSET_NOT_DISPOSABLE', 'Asset cannot be disposed');
+      const lineCost = await pendingLineAssetCost(client, companyId, assetId);
+      if (lineCost !== null) throw rule('ASSET_COST_CORRECTION_REQUIRED', 'A note changed the cost of the invoice line: post the note and correct the cost of the asset first', { expected_cost: lineCost });
       if (input.date < asset.acquisition_date) throw invalid('The disposal date cannot precede the acquisition date');
       if ((await client.query("SELECT 1 FROM asset_depreciation_entries WHERE company_id=$1 AND asset_id=$2 AND period_end<=$3 AND status='pending' LIMIT 1", [companyId, assetId, input.date])).rowCount) {
         throw rule('ASSET_DISPOSAL_DEPRECIATION_PENDING', 'Required depreciation must be posted before disposal');

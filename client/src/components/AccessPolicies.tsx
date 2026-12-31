@@ -9,7 +9,7 @@ interface PolicyStatus {
   company_id: string; name: string; name_ar: string | null; active: boolean; reconciliation_mode: 'off' | 'warn' | 'enforce'; enforce_from: string | null;
   roles_pending: Array<{ id: string; name: string; members: number }>; issues: Array<{ code: string; bank_account_id: string | null; label: string | null }>;
 }
-interface SignInEvent { id: string; action: string; email: string | null; ip: string | null; created_at: string }
+interface SignInEvent { id: string; action: string; email: string | null; ip: string | null; reason?: string | null; created_at: string }
 
 async function api<T>(url: string, init: RequestInit, onUnauthorized: () => void): Promise<T> {
   let response: Response;
@@ -68,6 +68,6 @@ export function SignInLog({ onUnauthorized }: { onUnauthorized: () => void }) {
   return <div className="acc-card"><div className="acc-table"><table><thead><tr><th>{t('accessSecurity.signInTime')}</th><th>{t('accessSecurity.signInAccount')}</th><th>{t('accessSecurity.signInEvent')}</th><th>{t('accessSecurity.signInIp')}</th></tr></thead>
     <tbody>{events.length === 0 ? <tr><td colSpan={4} className="acc-empty">{t('accessSecurity.signInEmpty')}</td></tr> : events.map((e) => <tr key={e.id}>
       <td>{formatDisplayDateTime(e.created_at, i18n.language)}</td><td dir={e.email ? 'ltr' : undefined}>{e.email ?? t('accessSecurity.signInUnknown')}</td>
-      <td>{t(`accessSecurity.event_${e.action.replace(/^auth\./, '').replace(/\./g, '_')}`)}</td><td dir="ltr">{e.ip ?? '—'}</td>
+      <td>{t(`accessSecurity.event_${e.reason === 'second_factor_pending' ? 'login_pending' : e.action.replace(/^auth\./, '').replace(/\./g, '_')}`)}</td><td dir="ltr">{e.ip ?? '—'}</td>
     </tr>)}</tbody></table></div></div>;
 }

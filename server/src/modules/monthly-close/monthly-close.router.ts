@@ -6,6 +6,7 @@ import pool from '../../db/pool';
 import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import { getAuthenticatedContext, requireActiveCompany, requireAuth, requireCapability } from '../auth/auth.middleware';
 import { requireSameOrigin } from '../auth/origin.middleware';
+import { lineAssetCost } from '../invoices/purchase-lines';
 import { lockAccountingRange } from './accounting-period.guard';
 import { VatService } from '../vat/vat.router';
 import { DOCUMENT_CARRIED_BY_APPROVED_INVOICE } from '../vat/vat-invoice';
@@ -183,10 +184,14 @@ export class MonthlyCloseService {
     const invoiceVatMismatches=vatApplicable&&!external&&!integrity?Number(row.invoice_vat_mismatches??0):0;
     const documents=pendingDocuments+completeness.submitted_invoices;
     const ledger=incompleteDocuments.size+unpostedSources+independentDrafts+invoiceVatMismatches;
-    const assetCounts=(await client.query<{pending:string;drafts:string}>(`SELECT
+    const assetCounts=(await client.query<{pending:string;drafts:string;unregistered?:string[]}>(`SELECT
       (SELECT COUNT(*) FROM asset_depreciation_entries WHERE company_id=$1 AND status='pending' AND period_end BETWEEN $2 AND $3)::text pending,
-      (SELECT COUNT(*) FROM fixed_assets WHERE company_id=$1 AND source_type IN ('document','invoice_line') AND status='draft' AND acquisition_date BETWEEN $2 AND $3)::text drafts`,[companyId,start,end])).rows[0]!;
-    const assets=Number(assetCounts.pending)+Number(assetCounts.drafts);
+      (SELECT COUNT(*) FROM fixed_assets WHERE company_id=$1 AND source_type IN ('document','invoice_line') AND status='draft' AND acquisition_date BETWEEN $2 AND $3)::text drafts,
+      (SELECT COALESCE(array_agg(l.id::text),'{}') FROM invoice_lines l JOIN invoices i ON i.id=l.invoice_id AND i.company_id=l.company_id WHERE l.company_id=$1 AND l.asset_category_id IS NOT NULL AND i.status='approved' AND i.direction='purchase' AND i.issue_date BETWEEN $2 AND $3
+        AND NOT EXISTS(SELECT 1 FROM fixed_assets a WHERE a.company_id=l.company_id AND a.source_invoice_line_id=l.id AND a.status<>'cancelled')) unregistered`,[companyId,start,end])).rows[0]!;
+    // An asset line whose draft was cancelled still has its cost in the ledger: register it again, or credit the line. After the close it could only be registered by hand.
+    let unregistered=0;for(const line of assetCounts.unregistered??[])if(Number((await lineAssetCost(client,companyId,line))?.cost??0)>0)unregistered+=1;
+    const assets=Number(assetCounts.pending)+Number(assetCounts.drafts)+unregistered;
     if(external){
       // Externally maintained month: nothing dated here can be posted (the ledger refuses it), so open items are warnings. Stray DRAFT journals stay a blocker (they can be deleted).
       return{documents:0,obligations:0,bank_transactions:0,vat:0,ledger:independentDrafts,assets:0,opening_balances:0,periodic_adjustments:0,total:independentDrafts,external_period:true,

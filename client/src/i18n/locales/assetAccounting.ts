@@ -80,6 +80,7 @@ const errors = {
   ASSET_COST_MISMATCH: ['The cost must be the document total without its recoverable VAT.', 'يجب أن تكون التكلفة إجمالي المستند دون الضريبة القابلة للخصم.'],
   ASSET_COST_POLICY_MISMATCH: ['The new cost must be {{expected_cost}}: the document total without its recoverable VAT.', 'يجب أن تكون التكلفة الجديدة {{expected_cost}}، أي إجمالي المستند دون الضريبة القابلة للخصم.'],
   ASSET_COST_LEDGER_DIFFERS: ['The ledger does not carry this cost. Correct the purchase entry first; the register cannot be changed alone.', 'الدفتر لا يحمل هذه التكلفة. صحّح قيد الشراء أولاً، فلا يمكن تغيير السجل وحده.'],
+  ASSET_COST_CORRECTION_REQUIRED: ['A note changed the cost of this asset to {{expected_cost}}. Post the note and correct the cost first. If the disposal is already recorded, cancel it, correct the cost, then record it again.', 'غيّر إشعار تكلفة هذا الأصل إلى {{expected_cost}}. رحّل الإشعار وصحّح التكلفة أولاً. إن كان الاستبعاد مسجلاً فألغه ثم صحّح التكلفة ثم سجّله من جديد.'],
   ASSET_COST_CORRECTION_STATUS: ['Only an approved asset that is still in the register can be corrected.', 'لا يُصحَّح إلا أصل معتمد ما زال في السجل.'],
   ASSET_COST_CORRECTION_INVALID: ['The new cost is not valid for this asset. Check it against the residual value and the opening depreciation.', 'التكلفة الجديدة غير صالحة لهذا الأصل. راجعها مع القيمة المتبقية والإهلاك الافتتاحي.'],
   ASSET_COST_CORRECTION_NOT_COMPUTABLE: ['The depreciation of this asset cannot be recomputed for the new cost.', 'لا يمكن إعادة احتساب إهلاك هذا الأصل على التكلفة الجديدة.'],

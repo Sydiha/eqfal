@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { setScreenCompany, whileSwitching } from '../api/companyRequests';
+import { companyChangedUnderPage, setScreenCompany, whileSwitching } from '../api/companyRequests';
 import { parseApiError, toApiError } from '../api/apiError';
 
 export interface AuthCompany {
@@ -163,7 +163,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const response = await fetch('/api/auth/session', { credentials: 'same-origin' });
       if (response.status === 401) { setSession(null); return; }
       const next = await parseSession(response);
-      if (next) setSession(next);
+      if (next && !companyChangedUnderPage(next.activeCompanyId)) setSession(next);
     } catch {
       // keep the current session; the next request surfaces any real failure
     }

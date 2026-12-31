@@ -114,8 +114,6 @@ export class SessionService {
       await recordAuthEvent(this.pool, 'auth.login.failed', known?.id ?? null, { ip });
       return null;
     }
-    const mfaPending = await isMfaEnabled(this.pool, user.id);
-
     const isSystemAdmin = user.is_system_admin === true;
     const memberships = await this.selectableCompanies(user.id, isSystemAdmin);
     const activeCompanyId = memberships[0]?.company_id ?? null;
@@ -123,12 +121,11 @@ export class SessionService {
     const tokenHash = hashToken(token);
     const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
 
-    await this.sessions.create({
+    const { mfa_pending: mfaPending } = await this.sessions.create({
       userId: user.id,
       tokenHash,
       activeCompanyId,
       expiresAt,
-      mfaPending,
     });
     await recordAuthEvent(this.pool, 'auth.login', user.id, { ip, ...(mfaPending ? { reason: 'second_factor_pending' } : {}) });
     // Best effort: housekeeping must never fail a valid login.
@@ -236,7 +233,7 @@ export class SessionService {
       await client.query('BEGIN');
       await users.setPassword(user.id, hash, false, client);
       await this.sessions.deleteAllForUser(user.id, client);
-      await this.sessions.create({ userId: user.id, tokenHash: hashToken(newToken), activeCompanyId: session.active_company_id, expiresAt: new Date(Date.now() + SESSION_TTL_MS) }, client);
+      await this.sessions.create({ userId: user.id, tokenHash: hashToken(newToken), secondFactorPassed: true, activeCompanyId: session.active_company_id, expiresAt: new Date(Date.now() + SESSION_TTL_MS) }, client);
       if (session.active_company_id) {
         await new AuditLogRepository().logEvent({ company_id: session.active_company_id, actor_user_id: user.id, action: 'auth.password.change', entity_type: 'user', entity_id: user.id, before_data: null, after_data: { sessions_revoked: true } }, client);
       }
