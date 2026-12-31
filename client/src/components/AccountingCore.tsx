@@ -16,6 +16,7 @@ import { useFinancialScope } from "../context/financialScope";
 import { reportRequest, resolveReportScope, type ProfitBasis, type ReportKind } from "./accounting-report-scope";
 import { externalPeriodNotice, isExternalPeriodError, type ExternalPeriodNotice } from "./report-external-period";
 import { generalLedgerExport, generatedStamp, preCutoverLines, showsVatNote, statementExport, statementRowLabel, trialBalanceExport, type PreCutover, type StatementKind } from "../export/reportExport";
+import { FirstCashFlowClassification, type ClassifiableAccount } from "./FirstCashFlowClassification";
 import "./AccountingApproved.css";
 import "./AccountEdit.css";
 import "./AccountingTabs.css";
@@ -44,7 +45,7 @@ import { destinationsFor } from "../navigation/pageDestinations";
 import { DateInput } from './DateInput';
 
 type Account = AccountResponse;
-type Year = { id: string; name: string; start_date: string; end_date: string };
+type Year = { id: string; name: string; start_date: string; end_date: string; status?: string };
 type Journal = JournalResponse;
 type Line = JournalLineEditor;
 type TrialRow = Account & {
@@ -172,6 +173,8 @@ interface Props {
   canEditJournal: boolean;
   canPost: boolean;
   canDeleteJournal?: boolean;
+  /** May approve the first cash flow activity of an account that a closed year uses (owner policy 6). */
+  canCloseYear?: boolean;
   canReverseJournal?: boolean;
   onUnauthorized: () => void;
   accountsFooter?: ReactNode;
@@ -218,6 +221,7 @@ export function Accounting({
   canEditJournal,
   canPost,
   canDeleteJournal = false,
+  canCloseYear = false,
   canReverseJournal = false,
   onUnauthorized,
   accountsFooter,
@@ -267,6 +271,7 @@ export function Accounting({
   const [sources, setSources] = useState<OperationalSource[]>([]);
   const [loading, setLoading] = useState(canView);
   const [error, setError] = useState(false);
+  const [firstClassification, setFirstClassification] = useState<ClassifiableAccount | null>(null), [classified, setClassified] = useState<string | null>(null);
   const [reportFieldErrors, setReportFieldErrors] = useState<FieldErrors>({});
   const [vatRecognitionError, setVatRecognitionError] = useState(false);
   const [codedError, setCodedError] = useState<string | null>(null);
@@ -2030,8 +2035,11 @@ export function Accounting({
               <span>{t(`accounting.statements.cashFlowReasons.${blocker.reason}`)}</span>
               {blocker.accounts.map(account => <span key={account.account_id}><bdi dir="auto">{account.code} — {accountName(account)}</bdi></span>)}
               <span>{t(`accounting.statements.cashFlowActions.${blocker.reason}`)}</span>
+              {blocker.reason === "unmapped" && canEditChart && canCloseYear && years.some(year => year.status === "closed") && blocker.accounts.map(account => <span key={`classify-${account.account_id}`}><button type="button" onClick={() => { setClassified(null); setFirstClassification({ ...account, id: account.account_id }); }}>{t("assetAccounting.firstAction", { code: account.code })}</button></span>)}
             </li>)}
           </ul>}
+          {tab === "cashFlow" && classified && <p role="status">{t("assetAccounting.firstDone", { code: classified })}</p>}
+          {firstClassification && <FirstCashFlowClassification account={firstClassification} onUnauthorized={onUnauthorized} onClose={() => setFirstClassification(null)} onDone={() => { setClassified(firstClassification.code); setFirstClassification(null); }} />}
           {statement && !statementBlocked && statement.statement === (tab === "financialPosition" ? "financial_position" : tab === "profitOrLoss" ? "profit_or_loss" : tab === "changesInEquity" ? "changes_in_equity" : "cash_flow") && <section className="ac-tab__card" aria-labelledby="accounting-statement-title">
             <div className="ac-tab__head"><h2 id="accounting-statement-title">{t(`accounting.tabs.${tab}`)}</h2>{reportScope[tab] && <p className="ac-tab__context" dir="auto">{reportScope[tab]}</p>}</div>
             {exportButtons(statementExportDoc, false)}

@@ -65,8 +65,8 @@ const text = {
   firstDate: ['Date', 'التاريخ'], firstDescription: ['Description', 'البيان'], firstAmount: ['Amount', 'المبلغ'], firstOthers: ['Other accounts', 'بقية الحسابات'],
   firstReason: ['Reason and evidence', 'السبب والدليل'],
   firstConfirm: ['Approve the classification', 'اعتماد التصنيف'],
-  firstLocked: ['A closed year uses this account, so this classification cannot be changed.', 'تستخدم سنة مقفلة هذا الحساب، لذلك لا يمكن تغيير هذا التصنيف.'],
-  firstNeedsAuthority: ['A closed year uses this account. Its first cash flow activity can be approved by a user who may close fiscal years.', 'تستخدم سنة مقفلة هذا الحساب. يعتمد أول تصنيف له مستخدم يملك صلاحية إقفال السنة المالية.'],
+  firstAction: ['Classify account {{code}} used in a closed year', 'تصنيف الحساب {{code}} المستخدم في سنة مقفلة'],
+  firstDone: ['Account {{code}} is classified. Run the report again.', 'صُنّف الحساب {{code}}. أعد تشغيل التقرير.'],
   corrected: ['Correction', 'تصحيح'],
   close: ['Close', 'إغلاق'],
 } as const satisfies Record<string, Pair>;

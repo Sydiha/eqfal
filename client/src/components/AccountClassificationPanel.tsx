@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FirstCashFlowClassification } from './FirstCashFlowClassification';
 import { AccountResponse, CashFlowCategory, CashRole, StatementCategory, localizedAccountName } from './accounting-contracts';
 
 interface Props{
@@ -8,8 +7,6 @@ interface Props{
   canManage:boolean;
   onUnauthorized:()=>void;
   autoOpen?:boolean;
-  /** May approve the first cash flow activity of an account that a closed year uses (owner policy 6). */
-  canCloseYear?:boolean;
 }
 
 const ALL_CATEGORIES:readonly StatementCategory[]=['unmapped','current_asset','non_current_asset','current_liability','non_current_liability','equity','revenue','cost_of_sales','operating_expense','finance_income','finance_expense','other_income','other_expense'];
@@ -27,11 +24,11 @@ type Draft={statement_category:StatementCategory;is_contra:boolean;cash_role:Cas
 async function request(url:string,options:RequestInit,onUnauthorized:()=>void){
   const response=await fetch(url,{credentials:'same-origin',...options});
   if(response.status===401)onUnauthorized();
-  if(!response.ok){const body=await response.json().catch(()=>null) as {code?:string}|null;throw Object.assign(new Error(String(response.status)),{code:body?.code});}
+  if(!response.ok)throw new Error(String(response.status));
   return response;
 }
 
-export function AccountClassificationPanel({canView,canManage,onUnauthorized,autoOpen=false,canCloseYear=false}:Props){
+export function AccountClassificationPanel({canView,canManage,onUnauthorized,autoOpen=false}:Props){
   const {t,i18n}=useTranslation();
   const label=(group:string,key:string)=>t(`accountMapping.${group}.${key}`);
   const [opened,setOpened]=useState(autoOpen);
@@ -41,8 +38,6 @@ export function AccountClassificationPanel({canView,canManage,onUnauthorized,aut
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState(false);
   const [saving,setSaving]=useState<string|null>(null);
-  const [notice,setNotice]=useState<string|null>(null);
-  const [first,setFirst]=useState<{account:AccountResponse;category:CashFlowCategory}|null>(null);
 
   const load=async(nextFilter:StatementCategory|'all'=filter)=>{
     if(!canView)return;
@@ -119,7 +114,7 @@ export function AccountClassificationPanel({canView,canManage,onUnauthorized,aut
   const save=async(account:AccountResponse)=>{
     const draft=drafts[account.id];
     if(!draft)return;
-    setSaving(account.id);setError(false);setNotice(null);
+    setSaving(account.id);setError(false);
     try{
       const response=await request(
         `/api/accounts/${account.id}/classification`,
@@ -144,14 +139,8 @@ export function AccountClassificationPanel({canView,canManage,onUnauthorized,aut
       if(filter!=='all'&&updated.statement_category!==filter){
         setAccounts(current=>current.filter(row=>row.id!==account.id));
       }
-    }catch(reason){
-      const locked=(reason as {code?:string}).code==='ACCOUNT_CLASSIFICATION_CLOSED_YEAR_LOCKED';
-      // The only exit from the closed-year lock: a first cash flow activity, with nothing else changed.
-      const firstOnly=(account.cash_flow_category??'unmapped')==='unmapped'&&draft.cash_flow_category!=='unmapped'&&draft.statement_category===(account.statement_category??'unmapped')
-        &&draft.is_contra===Boolean(account.is_contra)&&draft.cash_role===(account.cash_role??'non_cash');
-      if(locked&&firstOnly&&canCloseYear)setFirst({account,category:draft.cash_flow_category});
-      else if(locked)setNotice(t(firstOnly?'assetAccounting.firstNeedsAuthority':'assetAccounting.firstLocked'));
-      else setError(true);
+    }catch{
+      setError(true);
     }finally{
       setSaving(null);
     }
@@ -191,8 +180,6 @@ export function AccountClassificationPanel({canView,canManage,onUnauthorized,aut
     <p className="ac-mapping__note"><span aria-hidden="true">ⓘ</span> {t('accountMapping.note')}</p>
     {loading&&<p role="status">{t('accountMapping.loading')}</p>}
     {error&&<p role="alert">{t('accountMapping.error')}</p>}
-    {notice&&<p role="alert" className="ac-mapping__note">{notice}</p>}
-    {first&&<FirstCashFlowClassification account={first.account} category={first.category} onUnauthorized={onUnauthorized} onClose={()=>setFirst(null)} onDone={async()=>{setFirst(null);await load();}}/>}
     {!loading&&!error&&accounts.length===0&&<p role="status">{t('accountMapping.empty')}</p>}
     {!loading&&accounts.length>0&&<div className="table-wrap ac-mapping__table">
       <table>

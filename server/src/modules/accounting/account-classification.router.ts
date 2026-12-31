@@ -227,7 +227,7 @@ export class AccountClassificationService{
    * existing category can never be replaced here. The years are locked FOR UPDATE first, so a close or a package finalization cannot run beside it. Without `confirm` the
    * whole transaction is rolled back and only its effect is returned.
    */
-  async firstClosedYearCashFlow(companyId:string,actor:string,id:string,category:CashFlowCategory,reason:string|null,confirm:boolean){
+  async firstClosedYearCashFlow(companyId:string,actor:string,id:string,category:CashFlowCategory|null,reason:string|null,confirm:boolean){
     const client=await this.db.connect();
     try{
       await client.query('BEGIN');
@@ -241,6 +241,11 @@ export class AccountClassificationService{
       const years=await closedYearsWithActivity(client,companyId,id);
       if(!years.length)throw new FirstClassificationError('ACCOUNT_FIRST_CLASSIFICATION_NOT_NEEDED','No closed year uses this account; use the ordinary classification');
       if(before.cash_flow_category!=='unmapped')throw new ClassificationClosedYearError(years);
+      if(!category){
+        const evidence=await classificationEvidence(client,companyId,id);
+        await client.query('ROLLBACK');
+        return{account:before,cash_flow_category:null,fiscal_years:[],issues:[],evidence,applied:false};
+      }
       let after=before;
       const {impact,issues}=await closedYearImpact(client,companyId,years,async()=>{
         after=(await client.query<AccountClassification>(
@@ -314,7 +319,7 @@ accountClassificationRouter.patch(
   }),
 );
 
-/** `confirm:false` returns the effect on each closed year and the entries to decide from; `confirm:true` needs a reason and applies it. */
+/** `confirm:false` returns the entries to decide from and, once a category is given, its effect on each closed year; `confirm:true` needs a reason and applies it. */
 accountClassificationRouter.post(
   '/accounts/:id/first-cash-flow-classification',
   requireSameOrigin,
@@ -324,10 +329,10 @@ accountClassificationRouter.post(
   route(async(req,res)=>{
     try{
       const body=bodyObject(req.body),category=body?.cash_flow_category,confirm=body?.confirm,reason=typeof body?.reason==='string'?body.reason.trim():null;
-      if(!UUID.test(req.params.id)||!body||!Object.keys(body).every(key=>['cash_flow_category','confirm','reason'].includes(key))||!isCashFlowCategory(category)||category==='unmapped'
-        ||typeof confirm!=='boolean'||(confirm&&!reason)||(reason?.length??0)>2000)throw new ClassificationValidationError('Invalid request');
+      if(!UUID.test(req.params.id)||!body||!Object.keys(body).every(key=>['cash_flow_category','confirm','reason'].includes(key))||typeof confirm!=='boolean'
+        ||(category===null?confirm:!isCashFlowCategory(category)||category==='unmapped')||(confirm&&!reason)||(reason?.length??0)>2000)throw new ClassificationValidationError('Invalid request');
       const s=service(res);
-      if(s)res.json(await s.firstClosedYearCashFlow(context(req).activeCompanyId,context(req).user.id,req.params.id,category,reason,confirm));
+      if(s)res.json(await s.firstClosedYearCashFlow(context(req).activeCompanyId,context(req).user.id,req.params.id,category as CashFlowCategory|null,reason,confirm));
     }catch(error){handle(error,res);}
   }),
 );

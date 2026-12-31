@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FixedAssets } from '../components/FixedAssets';
-import { AccountClassificationPanel } from '../components/AccountClassificationPanel';
+import { FirstCashFlowClassification } from '../components/FirstCashFlowClassification';
 import { statementExport } from '../export/reportExport';
 import i18n from '../i18n';
 import { ASSET_ACCOUNTING_ERROR_CODES, assetAccountingAr, assetAccountingEn } from '../i18n/locales/assetAccounting';
@@ -131,30 +131,25 @@ describe('cash flow presentation', () => {
 });
 
 describe('first cash flow classification over a closed year', () => {
-  const unmapped = { ...account('odd', 'asset', 'non_current_asset'), parent_account_id: null, is_contra: false, cash_flow_category: 'unmapped' };
-  const routes = (issues: object[] = []): Record<string, Reply | Reply[]> => ({
-    'GET /api/account-classifications': [200, { accounts: [unmapped] }], 'PATCH /api/accounts/odd/classification': [409, { error: 'x', code: 'ACCOUNT_CLASSIFICATION_CLOSED_YEAR_LOCKED' }],
-    'POST /api/accounts/odd/first-cash-flow-classification': [200, { issues, fiscal_years: [{ fiscal_year_id: 'y', name: 'FY25', before: { available: false, blockers: [{ code: 'cash_flow_unmapped_accounts', count: 1 }] }, after: { available: true, blockers: [] } }],
-      evidence: [{ journal_id: 'j', accounting_date: '2025-03-01', description: 'Machine deposit', reference: null, amount: '400.00', other_accounts: [{ code: 'BANK', name: 'Bank', name_ar: null, name_en: null, amount: '-400.00' }] }] }] });
-  const save = async (canCloseYear: boolean) => {
-    render(<AccountClassificationPanel canView canManage canCloseYear={canCloseYear} autoOpen onUnauthorized={vi.fn()} />);
-    fireEvent.change(await screen.findByLabelText('Cash-flow activity ODD'), { target: { value: 'investing' } }); fireEvent.click(screen.getByRole('button', { name: /Save/ }));
-  };
-  it('shows the entries and the effect before approval, and needs a reason', async () => {
-    const calls = api({}, routes()); await save(true);
-    const dialog = within(await screen.findByRole('dialog'));
-    expect(await dialog.findByText('Machine deposit')).toBeInTheDocument(); expect(dialog.getByText('Blocked (1 entries)')).toBeInTheDocument();
-    fireEvent.change(dialog.getByLabelText('Reason and evidence'), { target: { value: 'Deposit for a machine' } }); fireEvent.click(dialog.getByRole('button', { name: 'Approve the classification' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(calls.filter((x) => x.key.startsWith('POST')).map((x) => x.body)).toEqual([{ cash_flow_category: 'investing', confirm: false }, { cash_flow_category: 'investing', confirm: true, reason: 'Deposit for a machine' }]);
+  const evidence = [{ journal_id: 'j', accounting_date: '2025-03-01', description: 'Machine deposit', reference: null, amount: '400.00', other_accounts: [{ code: 'BANK', name: 'Bank', name_ar: null, name_en: null, amount: '-400.00' }] }];
+  const effect = (issues: object[] = []): Reply => [200, { issues, evidence, fiscal_years: [{ fiscal_year_id: 'y', name: 'FY25', before: { available: false, blockers: [{ code: 'cash_flow_unmapped_accounts', count: 1 }] }, after: { available: true, blockers: [] } }] }];
+  const url = '/api/accounts/odd/first-cash-flow-classification';
+  it('shows the entries first, then the effect of the chosen activity, and approves with a reason', async () => {
+    const calls = api({}, { [`POST ${url}`]: [[200, { issues: [], evidence, fiscal_years: [] }], effect()] }), done = vi.fn();
+    render(<FirstCashFlowClassification account={{ id: 'odd', code: '1250', name: 'Odd', name_ar: null, name_en: null }} onDone={done} onClose={vi.fn()} onUnauthorized={vi.fn()} />);
+    const approve = screen.getByRole('button', { name: 'Approve the classification' });
+    expect(await screen.findByText('Machine deposit')).toBeInTheDocument(); expect(approve).toBeDisabled(); expect(screen.queryByText('Effect on closed years')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Cash flow activity'), { target: { value: 'investing' } });
+    expect(await screen.findByText('Blocked (1 entries)')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Reason and evidence'), { target: { value: 'Deposit for a machine' } }); fireEvent.click(approve);
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(calls.map((x) => x.body)).toEqual([{ cash_flow_category: null, confirm: false }, { cash_flow_category: 'investing', confirm: false }, { cash_flow_category: 'investing', confirm: true, reason: 'Deposit for a machine' }]);
   });
-  it('cannot be approved over an approved package, nor by a user who cannot close years', async () => {
-    api({}, routes([{ code: 'ACCOUNT_FIRST_CLASSIFICATION_PACKAGE_APPROVED', fiscal_years: [{ id: 'y', name: 'FY25' }] }])); await save(true);
-    const dialog = within(await screen.findByRole('dialog'));
-    expect(await dialog.findByText(/The annual package .* is approved/)).toBeInTheDocument(); expect(dialog.getByRole('button', { name: 'Approve the classification' })).toBeDisabled();
-    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' })); document.body.innerHTML = '';
-    const calls = api({}, routes()); await save(false);
-    expect(await screen.findByText(/can be approved by a user who may close fiscal years/)).toBeInTheDocument(); expect(calls.some((x) => x.key.startsWith('POST'))).toBe(false);
+  it('cannot be approved over an approved package', async () => {
+    api({}, { [`POST ${url}`]: effect([{ code: 'ACCOUNT_FIRST_CLASSIFICATION_PACKAGE_APPROVED', fiscal_years: [{ id: 'y', name: 'FY25' }] }]) });
+    render(<FirstCashFlowClassification account={{ id: 'odd', code: '1250', name: 'Odd', name_ar: null, name_en: null }} onDone={vi.fn()} onClose={vi.fn()} onUnauthorized={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Cash flow activity'), { target: { value: 'operating' } });
+    expect(await screen.findByText(/The annual package .* is approved/)).toBeInTheDocument(); expect(screen.getByRole('button', { name: 'Approve the classification' })).toBeDisabled();
   });
 });
 

@@ -30,6 +30,9 @@ describeDatabase('first cash flow classification over a closed year (PostgreSQL)
   it('shows the effect and the entries first, then applies once with a reason, a full audit record and no change to entries or years', async () => {
     const { co, odd } = await company('fcy1'), before = await ledger(co);
     expect((await co.req('PATCH', `/accounts/${odd[0]}/classification`, { cash_flow_category: 'investing' })).json.code).toBe('ACCOUNT_CLASSIFICATION_CLOSED_YEAR_LOCKED');
+    const entries = ok(await classify(co, odd[0]!, { cash_flow_category: null, confirm: false }), 200);
+    expect(entries).toMatchObject({ applied: false, fiscal_years: [], evidence: [{ amount: '400.00' }] });
+    expect((await classify(co, odd[0]!, { cash_flow_category: null, confirm: true, reason: 'x' })).status).toBe(400);
     const preview = ok(await classify(co, odd[0]!, { cash_flow_category: 'investing', confirm: false }), 200);
     expect(preview).toMatchObject({ applied: false, issues: [], fiscal_years: [{ name: 'FY26', package_status: null, before: { available: false, blockers: [{ code: 'cash_flow_unmapped_accounts', count: 1 }] }, after: { available: true, totals: { investing: '-400.00' } } }] });
     expect(preview.evidence).toMatchObject([{ amount: '400.00', source_type: null, other_accounts: [{ code: 'BANK', amount: '-400.00', cash: true }] }]);
