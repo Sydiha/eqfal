@@ -50,8 +50,30 @@ export function assetFixture(h: Harness, co: LedgerCompany) {
   /** Bank receipt that settles an obligation, with its posted settlement journal. */
   async function collect(obligation: string, amount: string, date: string) {
     const tx = await co.bankTx(date, amount);
-    const settlement = (await h.q<{ id: string }>('INSERT INTO obligation_settlements(company_id,obligation_id,bank_transaction_id,amount,created_by_user_id) VALUES($1,$2,$3,$4,$5) RETURNING id', [co.id, obligation, tx, amount, co.owner.id]))[0]!.id;
-    ok(await co.journal(date, [[co.a.bank, amount, '0'], [co.a.ar, '0', amount]], { source_type: 'obligation_settlement', source_id: settlement }), 200);
+    const document = (await h.q<{ document_id: string | null }>('SELECT document_id FROM obligations WHERE id=$1', [obligation]))[0]!.document_id, type = document ? 'document_settlement' : 'obligation_settlement';
+    if (document) await h.q("INSERT INTO bank_transaction_matches(company_id,bank_transaction_id,document_id,match_type,matched_by_user_id) VALUES($1,$2,$3,'document',$4)", [co.id, tx, document, co.owner.id]);
+    const settlement = (await h.q<{ id: string }>(`INSERT INTO ${type}s(company_id,${document ? 'document_id' : 'obligation_id'},bank_transaction_id,amount,created_by_user_id) VALUES($1,$2,$3,$4,$5) RETURNING id`, [co.id, document ?? obligation, tx, amount, co.owner.id]))[0]!.id;
+    ok(await co.journal(date, [[co.a.bank, amount, '0'], [co.a.ar, '0', amount]], { source_type: type, source_id: settlement }), 200);
   }
-  return { setup, body, approved, depreciate, dispose, post, preview, register, read, sale, collect, category: () => category };
+  /** Purchase document with a supplier payable; `split` posts its recognition (asset account and recoverable VAT). */
+  async function purchase(date: string, total: string, fiscalYear = co.fy) {
+    const document = await co.document('purchase', total, date, co.supplier);
+    const obligation = (await h.q<{ id: string }>("INSERT INTO obligations(company_id,direction,counterparty_id,document_id,original_amount,recognized_on,verification_status,source_type,created_by_user_id) VALUES($1,'payable',$2,$3,$4,$5,'confirmed','document',$6) RETURNING id", [co.id, co.supplier, document, total, date, co.owner.id]))[0]!.id;
+    const review = (vat: string, recoverable: string) => h.q(`INSERT INTO document_vat_reviews(company_id,document_id,tax_date,treatment,taxable_amount,vat_amount,review_status,reviewed_by_user_id,reviewed_at,recoverability_status,recoverable_vat_amount,recoverability_reviewed_by_user_id,recoverability_reviewed_at,recoverability_reason)
+      VALUES($1,$2,$3,'standard',$4,$5,'reviewed',$6,NOW(),$7,$8,$6,NOW(),'fixture')`, [co.id, document, date, (Number(total) - Number(vat)).toFixed(2), vat, co.owner.id, Number(recoverable) === 0 ? 'non_recoverable' : recoverable === vat ? 'fully_recoverable' : 'partially_recoverable', recoverable]);
+    const recognise = (asset: string, vat: string) => co.journal(date, [[co.a.fa, asset, '0'], ...(Number(vat) ? [[co.a.vatIn, vat, '0', 'VAT_INPUT'] as [string, string, string, string]] : []), [co.a.ap, '0', total]], { source_type: 'obligation', source_id: obligation, fiscal_year_id: fiscalYear });
+    return { document, obligation, review, recognise };
+  }
+  const fromDocument = (document: string, cost: string, date: string, extra: Record<string, unknown> = {}) => co.req('POST', '/assets/from-document', { ...body(cost, date, extra), document_id: document });
+  /** Approved restatement of a closed year (IAS 8 case, evidence, assessment, approval, overlay lines). */
+  async function restate(fiscalYear: string, lines: Array<{ account_id: string; debit?: string; credit?: string }>, reference: string) {
+    const c = ok(await co.req('POST', '/accounting-corrections', { title: reference, description: 'Prior-period error of an asset', fiscal_year_id: fiscalYear, omitted_reference: reference, lines })).case;
+    const ev = ok(await co.req('POST', `/accounting-corrections/${c.id}/evidence`, { reference: 'MEMO-1', note: 'memo' }), 201).case;
+    const as = ok(await co.req('POST', `/accounting-corrections/${c.id}/assess`, { classification: 'prior_period_error', materiality: 'material', assessment_basis: 'accountant judgement', treatment: 'restatement_deferred', version: ev.version }), 200).case;
+    ok(await co.req('POST', `/accounting-corrections/${c.id}/approve`, { note: 'ok', version: as.version }), 200);
+    const r = ok(await co.req('POST', '/restatements', { correction_case_id: c.id, title: reference, treatment_description: 'Restated comparative figures of the asset', basis_reference: 'Memo', evidence_reference: 'MEMO-1', materiality_note: 'Material', lines }));
+    ok(await co.req('POST', `/restatements/${r.id}/approve`, { version: 1, note: 'ok' }), 200);
+    return r.id as string;
+  }
+  return { purchase, fromDocument, restate, setup, body, approved, depreciate, dispose, post, preview, register, read, sale, collect, category: () => category };
 }

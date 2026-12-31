@@ -34,8 +34,8 @@ export async function captureCompanyStatements(db: Pool, companies: Array<{ comp
     const before = await statementInputFingerprint(db, c.company_id, c.fiscal_year_id);
     let equity: CompanyStatements['equity'];
     try {
-      const e = await fs.changesInEquity(c.company_id, c.fiscal_year_id) as { opening_equity: string; direct_equity_movements: string; current_period_earnings: string; closing_equity: string; reconciliation: { balanced: boolean } };
-      equity = e.reconciliation.balanced ? { status: 'ok', opening_equity: e.opening_equity, direct_equity_movements: e.direct_equity_movements, current_period_earnings: e.current_period_earnings, closing_equity: e.closing_equity } : { status: 'blocked', code: 'COMPANY_EQUITY_UNRECONCILED' };
+      const e = await fs.changesInEquity(c.company_id, c.fiscal_year_id) as { opening_equity: string; restated_opening_equity?: string; direct_equity_movements: string; current_period_earnings: string; closing_equity: string; reconciliation: { balanced: boolean } };
+      equity = e.reconciliation.balanced ? { status: 'ok', opening_equity: e.restated_opening_equity ?? e.opening_equity, direct_equity_movements: e.direct_equity_movements, current_period_earnings: e.current_period_earnings, closing_equity: e.closing_equity } : { status: 'blocked', code: 'COMPANY_EQUITY_UNRECONCILED' };
     } catch { equity = { status: 'blocked', code: 'COMPANY_EQUITY_UNAVAILABLE' }; }
     let cash: CompanyStatements['cash_flow'];
     try {

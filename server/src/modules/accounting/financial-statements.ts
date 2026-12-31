@@ -138,10 +138,18 @@ export class FinancialStatementsService{
         await client.query('COMMIT');
         return this.fullYearEquity(fiscalYearId,period,periodAccounts,equityAccounts,closing.accounts,supplement.lines);
       }
+      // IAS 8.42 / IAS 1.106(b): corrections of material prior-period errors restate the opening balance; they are not a movement of this period.
+      const priorPeriod=new Map((await client.query<{account_id:string;amount:string}>(
+        `SELECT l.account_id,SUM(l.credit-l.debit)::numeric(18,2)::text amount FROM journal_entries j JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id
+           JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id AND a.statement_category='equity'
+          WHERE j.company_id=$1 AND j.fiscal_year_id=$2 AND j.status='posted' AND j.accounting_date BETWEEN $3 AND $4 AND j.source_type IN ('asset_depreciation_adjustment','asset_disposal') GROUP BY l.account_id`,
+        [companyId,fiscalYearId,period.start_date,period.end_date])).rows.map(row=>[row.account_id,cents(row.amount)]));
+      const priorPeriodAdjustments=[...priorPeriod.values()].reduce((sum,value)=>sum+value,0n);
+      for(const account of equityAccounts){const part=priorPeriod.get(account.account_id);if(part)account.amount=exactMoney(cents(account.amount)-part);}
       const openingEquity=this.equityWithEarnings(opening.accounts)+this.equityWithEarnings(openingBalanceAccounts);
       const directEquityMovements=equityAccounts.reduce((sum,account)=>sum+cents(account.amount),0n);
       const currentPeriodEarnings=this.earnings(periodAccounts);
-      const closingEquity=openingEquity+directEquityMovements+currentPeriodEarnings;
+      const closingEquity=openingEquity+priorPeriodAdjustments+directEquityMovements+currentPeriodEarnings;
       const financialPositionEquity=this.equityWithEarnings(closing.accounts);
       const difference=closingEquity-financialPositionEquity;
       await client.query('COMMIT');
@@ -149,6 +157,7 @@ export class FinancialStatementsService{
         fiscal_year_id:fiscalYearId,start_date:period.start_date,end_date:period.end_date,cutover_date:period.cutover_date,
         ...preCutover(period.disclosure,'changes_in_equity',fullYearRange),
         statement:'changes_in_equity',opening_equity:exactMoney(openingEquity),
+        ...(priorPeriod.size?{prior_period_adjustments:exactMoney(priorPeriodAdjustments),restated_opening_equity:exactMoney(openingEquity+priorPeriodAdjustments)}:{}),
         direct_equity_movements:exactMoney(directEquityMovements),equity_accounts:equityAccounts,
         current_period_earnings:exactMoney(currentPeriodEarnings),closing_equity:exactMoney(closingEquity),
         reconciliation:{expected:exactMoney(closingEquity),actual:exactMoney(financialPositionEquity),difference:exactMoney(difference),balanced:difference===0n},

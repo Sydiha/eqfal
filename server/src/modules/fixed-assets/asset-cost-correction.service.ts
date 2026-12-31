@@ -50,9 +50,11 @@ export class AssetCostCorrectionService {
     }
     const account = (await assetLedgerReconciliation(client, companyId)).accounts.find((x) => x.account_id === asset.asset_account_id && x.side === 'cost');
     if (!account) throw rule('ASSET_ACCOUNTS_INCOMPLETE', 'The asset category accounts are incomplete');
-    const size = (x: bigint) => (x < 0n ? -x : x), before = signedCents(account.difference), after = before - (newCost - cents(asset.acquisition_cost)!);
-    if (size(after) >= size(before)) {
-      throw rule('ASSET_COST_LEDGER_DIFFERS', 'The general ledger does not support this cost: the difference between the asset register and its account would not become smaller', { account_code: account.code, register: account.register, ledger: account.ledger, difference_before: money(before), difference_after: money(after) });
+    const size = (x: bigint) => (x < 0n ? -x : x), change = newCost - cents(asset.acquisition_cost)!, before = signedCents(account.difference), after = before - change;
+    // The whole change must close an existing difference, on an account that carries at least this asset. A document asset without its own purchase journal must reconcile the account completely.
+    const supported = size(before) - size(after) === size(change) && signedCents(account.ledger) >= newCost && (asset.source_type !== 'document' || after === 0n);
+    if (!supported) {
+      throw rule('ASSET_COST_LEDGER_DIFFERS', 'The general ledger does not support this cost: post or correct the purchase journal first, the register must not be changed alone', { account_code: account.code, register: account.register, ledger: account.ledger, difference_before: money(before), difference_after: money(after) });
     }
     return { basis: 'account_balance', account_id: account.account_id, account_code: account.code, register_before: account.register, ledger: account.ledger, difference_before: money(before), difference_after: money(after) };
   }
