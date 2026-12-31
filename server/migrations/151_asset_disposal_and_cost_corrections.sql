@@ -11,10 +11,13 @@
 --  * asset_restatement_links: the approved restatement (migration 143) that carries the comparative figures of each closed year a MATERIAL prior-period error affects.
 -- Rollback (only while asset_depreciation_adjustments and asset_cost_corrections are empty; otherwise the register would no longer equal the ledger):
 --   DROP TABLE cash_flow_presentation_exemptions, asset_restatement_links, asset_depreciation_adjustment_lines, asset_depreciation_adjustments, asset_cost_corrections;
+--   DROP INDEX asset_disposals_sale_document_idx;
 --   DROP FUNCTION asset_effective_depreciation(UUID,UUID,DATE); DROP FUNCTION asset_correction_append_only();
 --   ALTER TABLE asset_disposals DROP COLUMN accounting_date, DROP COLUMN source_obligation_id, DROP COLUMN proceeds_cash_account_id, DROP COLUMN prior_period_materiality,
 --     DROP COLUMN prior_period_basis, DROP COLUMN retained_earnings_account_id;
---   DELETE FROM schema_migrations row of this file. The previous application version ignores all of these objects.
+--   DELETE FROM _schema_migrations WHERE filename = '151_asset_disposal_and_cost_corrections.sql';
+-- The previous application version runs on this schema (checked): ledger, statements and postings are the same, but it shows posted depreciation without its corrections and
+-- collected disposal proceeds as operating, and it cannot post a disposal entry.
 
 ALTER TABLE asset_disposals
   ADD COLUMN accounting_date              DATE,
