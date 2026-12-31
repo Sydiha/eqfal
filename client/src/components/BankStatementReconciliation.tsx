@@ -32,7 +32,7 @@ type Props = {
 const copy = {
   en: {
     title: 'Statement balance reconciliation', mode: 'Closing check', modes: { off: 'Off', warn: 'Warn only', enforce: 'Enforced' } as Record<Mode, string>,
-    effective: 'Effective from', save: 'Save', account: 'Bank account', periodEnd: 'Statement date', load: 'Calculate',
+    effective: 'Effective from', save: 'Save', relaxReason: 'Reason for relaxing the mandatory check', account: 'Bank account', periodEnd: 'Statement date', load: 'Calculate',
     draft: 'Draft', confirmed: 'Confirmed', superseded: 'Superseded', warning: 'Warning', blocker: 'Blocker', ok: 'Reconciled', noPermission: 'You can view this page but not change it.',
     statements: 'Statement balances', ref: 'Statement reference', period: 'Period', from: 'Period start', to: 'Period end', opening: 'Opening balance', closing: 'Closing balance', note: 'Note',
     add: 'Save draft', confirm: 'Confirm', replace: 'Replace', remove: 'Delete draft', reason: 'Reason for replacement', status: 'Status', actions: 'Actions',
@@ -59,14 +59,14 @@ const copy = {
       BANK_LINK_ACCOUNT_NOT_FOUND: 'The ledger account was not found.', BANK_LINK_NOT_FOUND: 'The ledger link was not found.', BANK_LINK_ALREADY_ENDED: 'This ledger link has already ended.',
       BANK_LINK_OVERLAP: 'This link overlaps another link for the same bank account or ledger account.', BANK_LINK_INVALID_DATE: 'The link dates are invalid.',
       BANK_LINK_CURRENCY_MISMATCH: 'The ledger account currency differs from the bank account currency.', BANK_LINK_CURRENCY_UNVERIFIED: 'The company currency could not be verified from an approved accounting profile.',
-      BANK_RECON_ENFORCE_DATE_REQUIRED: 'An effective date is required to enforce the closing check.', BANK_RECON_INVALID_SETTINGS: 'The closing check settings are invalid.',
+      BANK_RECON_REASON_REQUIRED: 'A reason is required to relax the mandatory check.', BANK_RECON_ENFORCE_DATE_REQUIRED: 'An effective date is required to enforce the closing check.', BANK_RECON_INVALID_SETTINGS: 'The closing check settings are invalid.',
       BANK_RECON_SETTINGS_STALE: 'The settings were changed by someone else. Reload and try again.', BANK_RECONCILIATION_CONSTRAINT: 'The change conflicts with existing reconciliation data.',
       ACCOUNTING_PERIOD_CLOSED: 'The accounting period is closed.', FORBIDDEN: 'You do not have permission for this action.',
     } as Record<string, string>,
   },
   ar: {
     title: 'مطابقة رصيد الكشف', mode: 'فحص الإقفال', modes: { off: 'متوقف', warn: 'تحذير فقط', enforce: 'إلزامي' } as Record<Mode, string>,
-    effective: 'يسري من', save: 'حفظ', account: 'الحساب البنكي', periodEnd: 'تاريخ الكشف', load: 'احتساب',
+    effective: 'يسري من', save: 'حفظ', relaxReason: 'سبب تخفيف الفحص الإلزامي', account: 'الحساب البنكي', periodEnd: 'تاريخ الكشف', load: 'احتساب',
     draft: 'مسودة', confirmed: 'معتمد', superseded: 'مستبدل', warning: 'تحذير', blocker: 'مانع إقفال', ok: 'مطابق', noPermission: 'يمكنك عرض هذه الصفحة دون تعديلها.',
     statements: 'أرصدة الكشوف', ref: 'مرجع الكشف', period: 'الفترة', from: 'بداية الفترة', to: 'نهاية الفترة', opening: 'الرصيد الافتتاحي', closing: 'الرصيد الختامي', note: 'ملاحظة',
     add: 'حفظ كمسودة', confirm: 'اعتماد', replace: 'استبدال', remove: 'حذف المسودة', reason: 'سبب الاستبدال', status: 'الحالة', actions: 'الإجراءات',
@@ -93,7 +93,7 @@ const copy = {
       BANK_LINK_ACCOUNT_NOT_FOUND: 'حساب الدفتر غير موجود.', BANK_LINK_NOT_FOUND: 'ربط الدفتر غير موجود.', BANK_LINK_ALREADY_ENDED: 'انتهى هذا الربط مسبقاً.',
       BANK_LINK_OVERLAP: 'هذا الربط يتداخل مع ربط آخر لنفس الحساب البنكي أو حساب الدفتر.', BANK_LINK_INVALID_DATE: 'تواريخ الربط غير صحيحة.',
       BANK_LINK_CURRENCY_MISMATCH: 'عملة حساب الدفتر تخالف عملة الحساب البنكي.', BANK_LINK_CURRENCY_UNVERIFIED: 'تعذر التحقق من عملة الشركة من ملف محاسبي معتمد.',
-      BANK_RECON_ENFORCE_DATE_REQUIRED: 'تاريخ السريان مطلوب لتفعيل فحص الإقفال الإلزامي.', BANK_RECON_INVALID_SETTINGS: 'إعدادات فحص الإقفال غير صحيحة.',
+      BANK_RECON_REASON_REQUIRED: 'اكتب سبب تخفيف الفحص الإلزامي.', BANK_RECON_ENFORCE_DATE_REQUIRED: 'تاريخ السريان مطلوب لتفعيل فحص الإقفال الإلزامي.', BANK_RECON_INVALID_SETTINGS: 'إعدادات فحص الإقفال غير صحيحة.',
       BANK_RECON_SETTINGS_STALE: 'تم تعديل الإعدادات من مستخدم آخر. أعد التحميل وحاول مرة أخرى.', BANK_RECONCILIATION_CONSTRAINT: 'التغيير يتعارض مع بيانات المطابقة الحالية.',
       ACCOUNTING_PERIOD_CLOSED: 'الفترة المحاسبية مقفلة.', FORBIDDEN: 'ليس لديك صلاحية لهذا الإجراء.',
     } as Record<string, string>,
@@ -129,6 +129,8 @@ export function BankStatementReconciliation({ canView, canManageStatements, canC
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
   const [mode, setMode] = useState<Mode>('off');
   const [enforceFrom, setEnforceFrom] = useState('');
+  const [relaxReason, setRelaxReason] = useState('');
+  const relaxing = settings.mode === 'enforce' && (mode !== 'enforce' || (settings.enforce_from !== null && enforceFrom > settings.enforce_from));
   const [error, setError] = useState('');
   const [reason, setReason] = useState('');
   const [replacing, setReplacing] = useState<Statement | null>(null);
@@ -180,7 +182,7 @@ export function BankStatementReconciliation({ canView, canManageStatements, canC
   const ledgerName = (id: string | null | undefined) => { const a = ledger.find(x => x.id === id); return a ? `${a.code} ${a.name}` : id ?? ''; };
   const statusBadge = (status: Statement['status']) => <Badge color={status === 'confirmed' ? 'green' : status === 'draft' ? 'gray' : 'dark'} variant={status === 'superseded' ? 'outline' : 'light'}>{s[status]}</Badge>;
 
-  const saveSettings = (e: FormEvent) => { e.preventDefault(); if (mode === 'enforce' && !DATE.test(enforceFrom)) { setFieldErrors({ enforceFrom: enforceFrom ? s.badDate : s.required }); return; } setFieldErrors({}); void guard(async () => { await api('/api/bank-reconciliation/settings', json('PUT', { mode, enforce_from: mode === 'enforce' ? enforceFrom || null : null, version: settings.version }), onUnauthorized); await load(); }); };
+  const saveSettings = (e: FormEvent) => { e.preventDefault(); if (mode === 'enforce' && !DATE.test(enforceFrom)) { setFieldErrors({ enforceFrom: enforceFrom ? s.badDate : s.required }); return; } setFieldErrors({}); void guard(async () => { await api('/api/bank-reconciliation/settings', json('PUT', { mode, enforce_from: mode === 'enforce' ? enforceFrom || null : null, version: settings.version, ...(relaxing && relaxReason.trim() ? { reason: relaxReason.trim() } : {}) }), onUnauthorized); setRelaxReason(''); await load(); }); };
   const addLink = (e: FormEvent) => {
     e.preventDefault();
     const errors: Record<string, string> = {};
@@ -322,6 +324,7 @@ export function BankStatementReconciliation({ canView, canManageStatements, canC
       {canManageSettings && <form onSubmit={saveSettings} noValidate><Group align="end" className="bsr-form">
         <NativeSelect label={s.mode} value={mode} onChange={e => setMode(e.currentTarget.value as Mode)} data={(['off', 'warn', 'enforce'] as Mode[]).map(m => ({ value: m, label: s.modes[m] }))}/>
         {mode === 'enforce' && <DateTextInput label={s.effective} value={enforceFrom} onChange={setEnforceFrom} error={fieldErrors['enforceFrom']} required/>}
+        {relaxing && <TextInput label={s.relaxReason} value={relaxReason} onChange={e => setRelaxReason(e.currentTarget.value)} maxLength={500} required/>}
         <Button type="submit">{s.save}</Button></Group></form>}
     </Stack></Card>
     </div>

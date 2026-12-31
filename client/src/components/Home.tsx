@@ -99,6 +99,7 @@ const ALERT_LABELS: Record<string, { ar: string; en: string }> = {
   documents_incomplete: { ar: "مستندات غير مكتملة", en: "Incomplete documents" },
   bank_transactions_unmatched: { ar: "حركات بنكية غير مطابقة", en: "Unmatched bank transactions" },
   bank_transactions_matched: { ar: "حركات بنكية مطابقة بانتظار التسوية", en: "Matched transactions awaiting reconciliation" },
+  policy_activation_pending: { ar: "المطابقة البنكية الإلزامية لم تُفعّل", en: "Mandatory bank reconciliation is not active" },
   payroll_pending_approval: { ar: "مسودات رواتب بانتظار الاعتماد", en: "Payroll drafts awaiting approval" },
   corrections_pending_assessment: { ar: "تصحيحات بانتظار التقييم", en: "Corrections awaiting assessment" },
   corrections_pending_approval: { ar: "تصحيحات بانتظار الاعتماد", en: "Corrections awaiting approval" },

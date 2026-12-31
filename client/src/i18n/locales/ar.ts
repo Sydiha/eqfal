@@ -7,6 +7,7 @@ import { groupConsolidationAr } from './groupConsolidation';
 import { groupAcquisitionAr } from './groupAcquisition';
 import { correctionsAr } from './corrections';
 import { bonusReversalAr } from './bonusReversal';
+import { accessSecurityAr, accessSecurityErrorsAr } from './accessSecurity';
 import { assetAccountingAr } from './assetAccounting';
 import { closingBlockersAr, closingControlsAr, closingErrorsAr, closingWarningsAr } from './closingControls';
 const ar = {
@@ -382,7 +383,7 @@ const ar = {
     disableCompany: 'تعطيل الشركة', enableCompany: 'تفعيل الشركة', error: 'تعذر إكمال العملية. حاول مجدداً.',
   },
   errors: {
-    ...closingErrorsAr,
+    ...accessSecurityErrorsAr, ...closingErrorsAr,
     VALIDATION_FAILED: 'بعض البيانات المُدخلة غير صالحة. راجع الحقول المحددة وأعد المحاولة.',
     DATE_RANGE_INVALID: 'تاريخ النهاية يجب ألا يسبق تاريخ البداية.',
     INVALID_DATE: 'أدخل تاريخًا صحيحًا، مثال: 2026-03-31.',
@@ -706,6 +707,7 @@ const ar = {
   ...correctionsAr,
   ...bonusReversalAr,
   ...assetAccountingAr,
+  ...accessSecurityAr,
   ...closingControlsAr,
   ...wave01Ar,
 } as const;

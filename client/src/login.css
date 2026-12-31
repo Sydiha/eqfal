@@ -26,3 +26,5 @@
 @media(min-width:90em){.login-layout{width:min(100%,1440px);grid-template-columns:minmax(540px,620px) minmax(0,1fr);gap:clamp(4rem,7vw,8rem)}.login-card{padding:3.6rem 3.8rem}.login-card-header{margin-block-end:2.8rem}.login-form{gap:1.3rem}.login-field input,.login-submit{min-height:62px}.login-identity{max-width:620px}}
 .login-brand .eqfal-brand-mark{width:88px;height:88px;flex-basis:88px}.login-brand .eqfal-brand-wordmark{font-size:1.95rem}.login-brand .eqfal-brand-subtitle{font-size:1.02rem}
 @media(max-width:34em){.login-brand .eqfal-brand-mark{width:58px;height:58px;flex-basis:58px}.login-brand .eqfal-brand-wordmark{font-size:1.3rem}}
+/* Account settings: the form follows its panel instead of the viewport, so it is not cut off on a phone. */
+.panel .login-form{width:100%}

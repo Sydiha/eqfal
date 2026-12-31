@@ -2,6 +2,7 @@ import { FormEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiErrorMessage, toApiError } from '../api/apiError';
 import { useAuth } from '../context/AuthContext';
+import { MfaSettings } from './SessionGuards';
 import { EqfalBrandLockup } from './EqfalBrand';
 
 /**
@@ -53,6 +54,9 @@ export function AccountSettings() {
     <h3 id="password-change-title">{t('auth.accountSettings.passwordTitle')}</h3>
     <p>{t('auth.accountSettings.passwordIntro')}</p>
     <div style={{ maxWidth: 420 }}><PasswordChangeForm /></div>
+    <h3>{t('accessSecurity.mfaTitle')}</h3>
+    <p>{t('accessSecurity.mfaIntro')}</p>
+    <div style={{ maxWidth: 420 }}><MfaSettings /></div>
   </section>;
 }
 

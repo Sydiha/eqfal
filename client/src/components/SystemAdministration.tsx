@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { roleDisplayName } from '../labels/displayLabels';
 import { ApiError, apiErrorMessage, parseApiError, toApiError } from '../api/apiError';
+import { PolicyActivation, SignInLog } from './AccessPolicies';
 import { Dialog } from './Dialog';
 import { StatusBadge, WorkspaceState } from './SharedUI';
 import { SensitivityMap, grantImpact, roleChangeImpact } from './accessRisk';
@@ -12,7 +13,8 @@ interface AdminUser { id: string; email: string; display_name?: string | null; i
 interface AdminCompany { id: string; slug: string; name: string; name_ar: string | null; is_active: boolean }
 interface AdminRole { id: string; name: string; is_full_access: boolean; capabilities: string[] }
 interface AdminMembership { id: string; company_id: string; company_name: string; company_name_ar: string | null; company_is_active: boolean; role_id: string | null; role_name: string | null; is_active: boolean }
-type View = 'users' | 'companies';
+type View = 'users' | 'companies' | 'policies' | 'signIns';
+const VIEWS = ['users', 'companies', 'policies', 'signIns'] as const;
 type Dialogs = 'createUser' | 'createCompany' | null;
 
 async function request(url: string, options: RequestInit, onUnauthorized: () => void) {
@@ -34,9 +36,9 @@ export function SystemAdministration({ currentUserId, onUnauthorized, onAccessCh
   const { t, i18n } = useTranslation();
   const rtl = i18n.language.startsWith('ar');
   const companyLabel = (c: { name: string; name_ar: string | null }) => (rtl && c.name_ar ? c.name_ar : c.name);
-  const [view, setView] = useState<View>(()=>readQueryParameter('systemAdminView',{allowedValues:['users','companies']}) as View|null??'users');
+  const [view, setView] = useState<View>(()=>readQueryParameter('systemAdminView',{allowedValues:VIEWS}) as View|null??'users');
   const selectView=(next:View)=>{setView(next);writeQueryParameters({systemAdminView:next==='users'?null:next})};
-  useEffect(()=>{const restore=()=>setView(readQueryParameter('systemAdminView',{allowedValues:['users','companies']}) as View|null??'users');window.addEventListener('popstate',restore);return()=>window.removeEventListener('popstate',restore)},[]);
+  useEffect(()=>{const restore=()=>setView(readQueryParameter('systemAdminView',{allowedValues:VIEWS}) as View|null??'users');window.addEventListener('popstate',restore);return()=>window.removeEventListener('popstate',restore)},[]);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [companies, setCompanies] = useState<AdminCompany[]>([]);
   const [catalog, setCatalog] = useState<{ capabilities: string[]; sensitivity: SensitivityMap }>({ capabilities: [], sensitivity: {} });
@@ -49,6 +51,7 @@ export function SystemAdministration({ currentUserId, onUnauthorized, onAccessCh
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialogs>(null);
   const [pending, setPending] = useState<PendingGrant | null>(null);
 
@@ -97,7 +100,7 @@ export function SystemAdministration({ currentUserId, onUnauthorized, onAccessCh
   };
 
   const mutate = async (work: () => Promise<unknown>, after?: () => void) => {
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setNotice(null);
     try {
       await work(); after?.();
       await Promise.all([loadUsers(search), loadCompanies(), selectedId ? loadMemberships(selectedId) : Promise.resolve()]);
@@ -156,8 +159,11 @@ export function SystemAdministration({ currentUserId, onUnauthorized, onAccessCh
     <div role="tablist" aria-label={t('systemAdmin.tab')} className="acc-tabs acc-subtabs">
       <button role="tab" aria-selected={view === 'users'} className={view === 'users' ? 'is-active' : ''} onClick={() => selectView('users')}>{t('systemAdmin.usersTab')}</button>
       <button role="tab" aria-selected={view === 'companies'} className={view === 'companies' ? 'is-active' : ''} onClick={() => selectView('companies')}>{t('systemAdmin.companiesTab')}</button>
+      <button role="tab" aria-selected={view === 'policies'} className={view === 'policies' ? 'is-active' : ''} onClick={() => selectView('policies')}>{t('accessSecurity.policiesTab')}</button>
+      <button role="tab" aria-selected={view === 'signIns'} className={view === 'signIns' ? 'is-active' : ''} onClick={() => selectView('signIns')}>{t('accessSecurity.signInsTab')}</button>
     </div>
     {error && !dialog && <WorkspaceState tone="error">{error}</WorkspaceState>}
+    {notice && <WorkspaceState>{notice}</WorkspaceState>}
     {view === 'users' && <div className="acc-roles">
       <div className="acc-card">
         <form className="acc-search" role="search" onSubmit={(event) => { event.preventDefault(); void loadUsers(search).catch(fail); }}>
@@ -187,6 +193,7 @@ export function SystemAdministration({ currentUserId, onUnauthorized, onAccessCh
           <div className="acc-bulk">
             <button type="button" className="acc-ghost" disabled={busy || selected.id === currentUserId} onClick={() => void mutate(() => request(`/api/admin/users/${selected.id}/active`, json('PATCH', { is_active: !selected.is_active }), onUnauthorized))}>{t(selected.is_active ? 'systemAdmin.disableUser' : 'systemAdmin.enableUser')}</button>
             <button type="button" className="acc-ghost" disabled={busy || !selected.is_active} onClick={() => toggleSystemAdmin(selected)}>{t(selected.is_system_admin ? 'systemAdmin.revokeAdmin' : 'systemAdmin.grantAdmin')}</button>
+            <button type="button" className="acc-ghost" disabled={busy} onClick={() => void mutate(() => request(`/api/admin/users/${selected.id}/mfa`, { method: 'DELETE' }, onUnauthorized), () => setNotice(t('accessSecurity.mfaResetDone')))}>{t('accessSecurity.mfaReset')}</button>
           </div>
           <p className="acc-hint">{t('systemAdmin.membershipsHint')}</p>
           <div className="acc-table"><table><thead><tr><th>{t('systemAdmin.company')}</th><th>{t('access.role')}</th><th>{t('access.status')}</th><th>{t('access.actions')}</th></tr></thead>
@@ -213,6 +220,8 @@ export function SystemAdministration({ currentUserId, onUnauthorized, onAccessCh
         </>}
       </div>
     </div>}
+    {view === 'policies' && <PolicyActivation onUnauthorized={onUnauthorized} />}
+    {view === 'signIns' && <SignInLog onUnauthorized={onUnauthorized} />}
     {view === 'companies' && <div className="acc-card">
       <div className="acc-bulk"><button type="button" className="acc-primary" onClick={() => { setError(null); setDialog('createCompany'); }}>{t('systemAdmin.createCompany')}</button></div>
       <div className="acc-table"><table><thead><tr><th>{t('systemAdmin.company')}</th><th>{t('systemAdmin.slug')}</th><th>{t('access.status')}</th><th>{t('access.actions')}</th></tr></thead>
