@@ -68,6 +68,34 @@ describeDatabase('corrections, advances and credit notes (PostgreSQL)', () => {
     expect((await co.req('POST', `/bank-transactions/${await co.bankLine(co.y('02-06'), '-10.00')}/match`, { document_id: wrong.id })).status).toBe(409);
   });
 
+  it('G-08: a payment whose bank row was reconciled in a closed month can be moved to the right document and reconciled again', async () => {
+    const co = await vatCompany(h, 'pc-a2'); await co.workAs('finance_manager');
+    const right = await co.purchase(1000, co.y('01-10')), wrong = await co.purchase(1000, co.y('01-12')), paid = await pay(co, wrong.id, co.y('02-05'), '1150.00');
+    ok(await co.req('POST', `/bank-transactions/${paid.bank}/reconciliation`, { status: 'reconciled' }), 200);
+    await lock(co, ['01', '02']);
+    ok(await correct(co, paid.journal));
+    expect((await h.q('SELECT reconciliation_status s,reconciled_at a FROM bank_transactions WHERE id=$1', [paid.bank]))[0]).toEqual({ s: 'matched', a: null });
+    expect(await h.count("SELECT COUNT(*) n FROM audit_log WHERE company_id=$1 AND entity_id=$2 AND action='bank_transaction.reopen_reconciliation'", [co.id, paid.bank])).toBe(1);
+    ok(await co.req('DELETE', `/bank-transactions/${paid.bank}/match`), 200); ok(await co.req('POST', `/bank-transactions/${paid.bank}/match`, { document_id: right.id }));
+    await pay(co, right.id, co.y('02-05'), '1150.00', co.y('03-01'), paid.bank);
+    ok(await co.req('POST', `/bank-transactions/${paid.bank}/reconciliation`, { status: 'reconciled' }), 200);
+    await agree(co);
+  });
+
+  it('G-08: a custody funding of a reconciled bank row in a closed month is corrected, and the row can be used again', async () => {
+    const co = await vatCompany(h, 'pc-a3'); await co.workAs('finance_manager');
+    const bank = await co.bankLine(co.y('02-05'), '-500.00'), doc = await co.purchase(434.78, co.y('01-10'));
+    const custody = ok(await co.req('POST', '/custodies', { recipient_user_id: co.holder.id, bank_transaction_id: bank, purpose: null })), id = custody.custody?.id ?? custody.id;
+    const match = (await h.q<{ id: string }>("SELECT id FROM bank_transaction_matches WHERE bank_transaction_id=$1 AND match_type='custody_funding'", [bank]))[0]!.id;
+    const journal = await co.journal(co.y('02-05'), [[co.a.custody, '500.00', '0'], [co.a.bank, '0', '500.00']], { source_type: 'custody_funding', source_id: match });
+    ok(await co.req('POST', `/bank-transactions/${bank}/reconciliation`, { status: 'reconciled' }), 200);
+    await lock(co, ['01', '02']);
+    expect(ok(await correct(co, journal))).toMatchObject({ source_type: 'custody_funding', reversal_date: co.y('03-01') });
+    expect(await h.count('SELECT COUNT(*) n FROM custody_advances WHERE id=$1', [id])).toBe(0);
+    ok(await co.req('POST', `/bank-transactions/${bank}/match`, { document_id: doc.id }));
+    expect(await balance(co, co.a.custody)).toBe('0.00');
+  });
+
   it('G-08: a recognition is corrected after its payment, recognised again once, and its VAT follows', async () => {
     const co = await vatCompany(h, 'pc-b'); await co.workAs('finance_manager');
     const bought = await co.purchase(1000, co.y('01-10')), paid = await pay(co, bought.id, co.y('02-05'), '1150.00');
@@ -158,6 +186,9 @@ describeDatabase('corrections, advances and credit notes (PostgreSQL)', () => {
     const approved = ok(await co.req('POST', `/invoice-adjustments/${n.id}/approve`, { version: n.version, credit_account_id: credits }), 200); expect(approved.adjustment.excess_amount).toBe('310.00');
     const credit = (await h.q<{ id: string }>('SELECT id FROM obligations WHERE invoice_adjustment_id=$1', [n.id]))[0]!.id, refund = { bank_transaction_id: await co.bankLine(co.y('04-20'), '-310.00'), amount: '310.00' };
     expect((await co.req('POST', `/obligations/${credit}/settlements`, refund)).json.code).toBe('OBLIGATION_NOT_POSTED');
+    // The balance follows its note, before and after posting: it is never edited or cancelled on its own.
+    const version = Number((await h.q<{ v: number }>('SELECT version v FROM obligations WHERE id=$1', [credit]))[0]!.v);
+    for (const change of [{ original_amount: '2.00' }, { is_cancelled: true }, { verification_status: 'unconfirmed' }]) expect((await co.req('PATCH', `/obligations/${credit}`, { ...change, version, reason: 'x' })).json.code, JSON.stringify(change)).toBe('OBLIGATION_FROM_CREDIT_NOTE');
     for (const j of [approved.journal_id, approved.credit_journal_id]) ok(await co.req('POST', `/journals/${j}/post`, {}), 200);
     await agree(co); expect([await balance(co, credits), await balance(co, co.a.ar), await balance(co, co.a.vatOut)]).toEqual(['-310.00', '0.00', '-90.00']);
     expect((await co.differences()).integrity.unresolved).toEqual([]);

@@ -547,6 +547,7 @@ const en = {
     ACCESS_SYSTEM_ADMIN_REQUIRED: 'Only a System Admin can perform this action.',
     ACCESS_TARGET_INACTIVE: 'A disabled account cannot become System Admin.',
     ACCESS_COMPANY_INACTIVE: 'The company is disabled. Enable it before changing its access.',
+    ACCESS_SELF_MFA_RESET: 'You cannot reset your own two-step verification here. Turn it off in Account Settings with your password and a code.',
     ACCESS_SELF_PASSWORD_RESET: 'You cannot reset your own password here. Use Account Settings to change it.',
     ACCESS_PASSWORD_RESET_CROSS_COMPANY: 'This account also belongs to another company, so only a System Admin can reset its password.',
     INVALID_CURRENT_PASSWORD: 'The current password is incorrect.',

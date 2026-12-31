@@ -193,7 +193,7 @@ export function SystemAdministration({ currentUserId, onUnauthorized, onAccessCh
           <div className="acc-bulk">
             <button type="button" className="acc-ghost" disabled={busy || selected.id === currentUserId} onClick={() => void mutate(() => request(`/api/admin/users/${selected.id}/active`, json('PATCH', { is_active: !selected.is_active }), onUnauthorized))}>{t(selected.is_active ? 'systemAdmin.disableUser' : 'systemAdmin.enableUser')}</button>
             <button type="button" className="acc-ghost" disabled={busy || !selected.is_active} onClick={() => toggleSystemAdmin(selected)}>{t(selected.is_system_admin ? 'systemAdmin.revokeAdmin' : 'systemAdmin.grantAdmin')}</button>
-            <button type="button" className="acc-ghost" disabled={busy} onClick={() => void mutate(() => request(`/api/admin/users/${selected.id}/mfa`, { method: 'DELETE' }, onUnauthorized), () => setNotice(t('accessSecurity.mfaResetDone')))}>{t('accessSecurity.mfaReset')}</button>
+            <button type="button" className="acc-ghost" disabled={busy || selected.id === currentUserId} onClick={() => void mutate(() => request(`/api/admin/users/${selected.id}/mfa`, { method: 'DELETE' }, onUnauthorized), () => setNotice(t('accessSecurity.mfaResetDone')))}>{t('accessSecurity.mfaReset')}</button>
           </div>
           <p className="acc-hint">{t('systemAdmin.membershipsHint')}</p>
           <div className="acc-table"><table><thead><tr><th>{t('systemAdmin.company')}</th><th>{t('access.role')}</th><th>{t('access.status')}</th><th>{t('access.actions')}</th></tr></thead>

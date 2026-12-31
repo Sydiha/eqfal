@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
+import { isUsableSessionSecret } from '../../config/production-config';
 import { Pool, PoolClient } from 'pg';
 import config from '../../config';
 import { recordAuthEvent } from './auth-events';
@@ -57,14 +58,14 @@ export class MfaService {
     const row = (await this.pool.query<{ enabled: boolean; left: number }>(
       'SELECT enabled_at IS NOT NULL AS enabled, cardinality(recovery_code_hashes) AS left FROM user_mfa WHERE user_id=$1', [userId])).rows[0];
     return {
-      enabled: row?.enabled === true, available: this.sessionSecret.length >= 16, recovery_codes_left: row?.enabled ? Number(row.left) : 0,
+      enabled: row?.enabled === true, available: isUsableSessionSecret(this.sessionSecret), recovery_codes_left: row?.enabled ? Number(row.left) : 0,
       required: mfaPolicy() === 'privileged' && await isPrivilegedAccount(this.pool, userId),
     };
   }
 
   /** Issues a new secret. It has no effect until confirmed with a code, and can be restarted until then. */
   async start(userId: string, email: string, password: string): Promise<{ secret: string; otpauth_url: string }> {
-    if (this.sessionSecret.length < 16) throw new MfaError('MFA_NOT_CONFIGURED');
+    if (!isUsableSessionSecret(this.sessionSecret)) throw new MfaError('MFA_NOT_CONFIGURED');
     await this.assertPassword(userId, password);
     const secret = crypto.randomBytes(20);
     const { rowCount } = await this.pool.query(

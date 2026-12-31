@@ -10,7 +10,10 @@ import { SESSION_COOKIE } from './session-cookie';
 /** Wrong-current-password guessing from a stolen session: per client+account, per account, per client. Success refunds. */
 export const passwordChangeRateLimiter = new LoginRateLimiter({ maxPerIp: 30, maxPerEmailIp: 5, maxPerEmail: 10 });
 
-/** Guessing a six-digit code or the password behind an MFA change: per account and client. Success refunds. */
+/**
+ * Guessing a six-digit code or the password behind an MFA change: per account and client. Success refunds. Recovery codes (64 random bits) are
+ * counted apart, so that someone who only knows the password cannot use up the attempts of the owner who still has one.
+ */
 export const mfaRateLimiter = new LoginRateLimiter({ maxPerIp: 30, maxPerEmailIp: 5, maxPerEmail: 10 });
 
 const COOKIE_MAX_AGE_MS = 12 * 60 * 60 * 1000;
@@ -227,7 +230,7 @@ function mfaRoute(keys: string[], pending: boolean, handler: (input: Record<stri
     const valid = typeof body === 'object' && !Array.isArray(body) && Object.keys(body).every((k) => keys.includes(k))
       && keys.every((k) => typeof body[k] === 'string' && (body[k] as string).trim().length > 0 && (body[k] as string).length <= 256);
     if (!valid) { res.status(400).json({ error: 'Invalid second factor request', code: 'INVALID_MFA_REQUEST' }); return; }
-    const attempt = mfaRateLimiter.reserve(req.ip ?? 'unknown', session.user.id);
+    const attempt = mfaRateLimiter.reserve(req.ip ?? 'unknown', pending && !/^\d{6}$/.test(String(body['code']).trim()) ? `recovery:${session.user.id}` : session.user.id);
     if (!attempt.allowed) {
       res.setHeader('Retry-After', String(attempt.retryAfterSeconds));
       res.status(429).json({ error: 'Too many attempts', code: 'MFA_RATE_LIMITED' });
