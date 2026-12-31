@@ -36,10 +36,14 @@ export function IdleGuard() {
     const timer = window.setInterval(() => {
       const idle = Date.now() - Math.max(last.current, readActivity());
       if (idle >= IDLE_LIMIT_MS) { window.clearInterval(timer); void logout('idle'); }
-      else setWarning(idle >= IDLE_WARNING_MS);
+      else {
+        setWarning(idle >= IDLE_WARNING_MS);
+        // Input after the last request: the server's clock started earlier than this one, so bring it up to the last input before it runs out.
+        if (idle < IDLE_WARNING_MS && Date.now() - idle > lastServerContact() && Date.now() - lastServerContact() > KEEP_ALIVE_MS) void refreshSession();
+      }
     }, 5000);
     return () => { window.clearInterval(timer); for (const name of events) window.removeEventListener(name, active); };
-  }, [logout, mark]);
+  }, [logout, mark, refreshSession]);
   if (!warning) return null;
   const stay = () => { last.current = 0; mark(); setWarning(false); void refreshSession(); };
   return <Dialog title={t('accessSecurity.idleTitle')} onClose={stay}>

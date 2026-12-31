@@ -34,6 +34,9 @@ function trustsNoProxy(raw: string | undefined): boolean {
   return !value || value === 'false' || /^0+$/.test(value);
 }
 
+/** Second-factor keys are encrypted with it, so the published example value is refused. A deployment that keeps it still starts; only the second factor is unavailable. */
+export const isUsableSessionSecret = (secret: string): boolean => secret.length >= 16 && secret.trim() !== 'change-this-to-a-long-random-string';
+
 /**
  * Returns a list of problems with the deployment environment. Pure (takes the env as input) and
  * deliberately independent of any hosting provider. Messages name variables only, never their values.
@@ -71,7 +74,7 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv): string[] {
   }
 
   if (!['', 'optional', 'privileged'].includes(env['MFA_REQUIRED'] ?? '')) problems.push('MFA_REQUIRED must be "privileged" or "optional"');
-  if (env['MFA_REQUIRED'] === 'privileged' && (env['SESSION_SECRET'] ?? '').length < 16) problems.push('SESSION_SECRET (16+ characters) is required when MFA_REQUIRED=privileged');
+  if (env['MFA_REQUIRED'] === 'privileged' && !isUsableSessionSecret(env['SESSION_SECRET'] ?? '')) problems.push('SESSION_SECRET (16+ characters, not the value of .env.example) is required when MFA_REQUIRED=privileged');
 
   const trust = env['TRUST_PROXY'];
   if (trust && isTrustAll(trust)) {

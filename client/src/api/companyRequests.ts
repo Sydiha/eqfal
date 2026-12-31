@@ -12,6 +12,12 @@ let lastRequestAt = Date.now();
 export const setScreenCompany = (id: string | null) => { screenCompany = id; };
 export const onCompanyChangedElsewhere = (handler: (() => void) | null) => { onChanged = handler; };
 export const lastServerContact = () => lastRequestAt;
+/** True when the session belongs to another company than the page: the user is asked, and the page with its entries stays. */
+export function companyChangedUnderPage(sessionCompany: string | null): boolean {
+  if (!screenCompany || sessionCompany === screenCompany || switching) return false;
+  onChanged?.();
+  return onChanged !== null;
+}
 /** While this tab itself is switching, requests of the previous company that are still in flight are expected to be refused. */
 export async function whileSwitching<T>(work: () => Promise<T>): Promise<T> {
   switching = true;

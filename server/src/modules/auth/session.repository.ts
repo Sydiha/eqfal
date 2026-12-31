@@ -34,13 +34,16 @@ export class SessionRepository {
     tokenHash: string;
     activeCompanyId: string | null;
     expiresAt: Date;
-    mfaPending?: boolean;
+    /** A session that replaces one which already passed the second factor (password change). */
+    secondFactorPassed?: boolean;
   }, client?: PoolClient): Promise<SessionRow> {
     const { rows } = await (client ?? this.pool).query<SessionRow>(
-      `INSERT INTO sessions (user_id, token_hash, active_company_id, expires_at, mfa_pending)
-       VALUES ($1, $2, $3, $4, $5)
+      // The lock makes a sign-in and turning the second factor on wait for each other: either the session is pending, or it is ended with the others.
+      `WITH factor AS (SELECT enabled_at FROM user_mfa WHERE user_id = $1 FOR SHARE)
+       INSERT INTO sessions (user_id, token_hash, active_company_id, expires_at, mfa_pending)
+       VALUES ($1, $2, $3, $4, NOT $5 AND EXISTS (SELECT 1 FROM factor WHERE enabled_at IS NOT NULL))
        RETURNING *`,
-      [input.userId, input.tokenHash, input.activeCompanyId, input.expiresAt, input.mfaPending === true],
+      [input.userId, input.tokenHash, input.activeCompanyId, input.expiresAt, input.secondFactorPassed === true],
     );
     return rows[0] as SessionRow;
   }

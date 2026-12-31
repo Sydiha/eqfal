@@ -53,6 +53,7 @@ export const PHASE2_ERROR_CODES = [
 /** Stable codes added in Phase B4 (password management; each needs AR + EN). */
 export const PASSWORD_ERROR_CODES = [
   'ACCESS_SELF_PASSWORD_RESET',
+  'ACCESS_SELF_MFA_RESET',
   'ACCESS_PASSWORD_RESET_CROSS_COMPANY',
   'INVALID_CURRENT_PASSWORD',
   'INVALID_PASSWORD_REQUEST',

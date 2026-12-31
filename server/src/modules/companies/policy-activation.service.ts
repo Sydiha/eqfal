@@ -25,6 +25,9 @@ type Db = Pick<Pool, 'query'> | PoolClient;
 /** First day of the current operational month: earlier months are never blocked retroactively. */
 export const enforcementStart = (today = operationalDate()): string => `${today.slice(0, 8)}01`;
 
+/** Mandatory from a later month on is a warning until then, so it does not count as active. */
+const enforcedNow = (settings: { mode: string; enforce_from: string | null }) => settings.mode === 'enforce' && settings.enforce_from !== null && settings.enforce_from <= operationalDate();
+
 export async function reconciliationReadiness(db: Db, companyId: string, today = operationalDate()): Promise<ReadinessIssue[]> {
   const currency = (await db.query<{ functional_currency: string }>(
     `SELECT functional_currency FROM company_accounting_profiles WHERE company_id=$1 AND workflow_status='approved' AND effective_from<=$2::date AND (effective_to IS NULL OR effective_to>=$2::date)
@@ -51,7 +54,7 @@ export async function companyPolicyStatus(db: Db, companyId: string): Promise<Om
   const roles = (await db.query<{ id: string; name: string; members: number }>(PENDING_ROLES, [companyId])).rows;
   const settings = await loadReconciliationSettings(db as Pool, companyId);
   const issues = await reconciliationReadiness(db, companyId);
-  return { company_id: companyId, roles_pending: roles, reconciliation_mode: settings.mode, enforce_from: settings.enforce_from, issues, active: roles.length === 0 && settings.mode === 'enforce' };
+  return { company_id: companyId, roles_pending: roles, reconciliation_mode: settings.mode, enforce_from: settings.enforce_from, issues, active: roles.length === 0 && enforcedNow(settings) };
 }
 
 export class PolicyActivationService {
@@ -79,7 +82,7 @@ export class PolicyActivationService {
       const before = await loadReconciliationSettings(client, companyId);
       const issues = await reconciliationReadiness(client, companyId);
       const target: ReconciliationMode = issues.length === 0 ? 'enforce' : 'warn';
-      if (before.mode !== 'enforce' && before.mode !== target) {
+      if (!enforcedNow(before) && (before.mode === 'enforce' ? target === 'enforce' : before.mode !== target)) {
         await writeReconciliationSettings(client, companyId, actor, target);
         await this.audit.logEvent({
           company_id: companyId, actor_user_id: actor, action: 'bank_reconciliation.settings', entity_type: 'bank_reconciliation_settings', entity_id: companyId,

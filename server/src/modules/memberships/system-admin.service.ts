@@ -163,18 +163,20 @@ export class SystemAdminService {
   async resetMfa(userId: string, actorUserId: string): Promise<boolean> {
     return this.transaction(async (client) => {
       if (!(await SystemAdminService.isActiveSystemAdmin(client, actorUserId))) throw new AccessPolicyError('Only an active System Admin can reset a second factor', 'ACCESS_SYSTEM_ADMIN_REQUIRED');
+      // The own second factor is turned off with the password and a code (/auth/mfa/disable), never from an open session alone.
+      if (userId === actorUserId) throw new AccessPolicyError('Use Account security for your own second factor', 'ACCESS_SELF_MFA_RESET');
       const removed = (await client.query('DELETE FROM user_mfa WHERE user_id=$1', [userId])).rowCount ?? 0;
       if (removed === 0) return false;
-      await client.query('DELETE FROM sessions WHERE user_id=$1 AND user_id<>$2', [userId, actorUserId]);
+      await client.query('DELETE FROM sessions WHERE user_id=$1', [userId]);
       await this.log(client, { actor: actorUserId, action: 'auth.mfa.reset', target: userId, before: { mfa_enabled: true }, after: { mfa_enabled: false } });
       return true;
     });
   }
 
   /** Latest sign-in events, newest first. Read only; rows are append-only in the database. */
-  async listSignInEvents(limit: number, before: string | null): Promise<Array<{ id: string; action: string; email: string | null; ip: string | null; created_at: string }>> {
+  async listSignInEvents(limit: number, before: string | null): Promise<Array<{ id: string; action: string; email: string | null; ip: string | null; reason: string | null; created_at: string }>> {
     return (await this.pool.query(
-      `SELECT l.id, l.action, u.email, l.after_data->>'ip' AS ip, l.created_at
+      `SELECT l.id, l.action, u.email, l.after_data->>'ip' AS ip, l.after_data->>'reason' AS reason, l.created_at
          FROM system_audit_log l LEFT JOIN users u ON u.id=l.target_user_id
         WHERE l.action LIKE 'auth.%' AND ($2::timestamptz IS NULL OR l.created_at<$2::timestamptz)
         ORDER BY l.created_at DESC, l.id DESC LIMIT $1`, [limit, before])).rows;
