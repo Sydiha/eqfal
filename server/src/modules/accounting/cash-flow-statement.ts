@@ -1,7 +1,7 @@
 import { reportRangeIssue, type FieldIssues } from '../../shared/validation-errors';
 import { Pool, PoolClient } from 'pg';
 import type { CashFlowCategory, CashRole } from './account-classification.router';
-import { assertCashFlowRange, CUTOVER_BOUNDS_SQL, CutoverBounds } from './external-period-guard';
+import { assertCashFlowRange, CUTOVER_BOUNDS_SQL, CutoverBounds, ExternalPeriodReportError } from './external-period-guard';
 import { loadCutoverDisclosure, preCutover } from './cutover-disclosure';
 import { cents, money as exactMoney, SupplementLine } from './cutover-supplements';
 
@@ -40,53 +40,87 @@ export class CashFlowStatementService{
     const client=await this.db.connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      const year=(await client.query<{start_date:string;end_date:string}&CutoverBounds>(
-        `SELECT start_date::text,end_date::text,${CUTOVER_BOUNDS_SQL} FROM fiscal_years WHERE id=$1 AND company_id=$2`,
-        [fiscalYearId,companyId],
-      )).rows[0];
-      if(!year)throw new CashFlowNotFoundError();
-      const from=start??year.start_date,to=end??year.end_date;
-      {const rangeIssue=reportRangeIssue(from,to,year.start_date,year.end_date);if(rangeIssue)throw new CashFlowValidationError(rangeIssue.message,rangeIssue.code,rangeIssue.fields);}
-      // S2: a cut-over year's statement may start on 1 Jan only with an approved, reconciled cash-flow supplement (spec v2 E/F); otherwise the
-      // S1 rule stands (no period on or before D). January-1 companies never reach the supplement query.
-      const disclosure=year.cutover_to?await loadCutoverDisclosure(client,companyId,fiscalYearId):null;
-      const supplement=disclosure&&from===year.start_date&&to>=year.cutover_to!&&disclosure.completeness.cash_flow.full_year_complete?disclosure.supplements!.cash_flow:null;
-      if(!supplement)assertCashFlowRange(year,from);
-      const lines=await this.lines(client,companyId,fiscalYearId,year.start_date,to);
-      const supplementLines=supplement?supplement.lines:[];
-      const supplementOpening=supplementLines.filter(line=>line.line_type==='cash_balance').reduce((sum,line)=>sum+cents(line.opening_amount!),0n);
-      // Full-year mode: the opening is the supplement's 1 Jan cash; the cut-over journal is NOT a cash movement (its cash lines are the D balances,
-      // reached by the supplement flows), so it is excluded from classification but still counted in the closing balance. No double counting.
-      const opening=supplement?supplementOpening:lines.filter(line=>line.cash_role!=='non_cash'&&(line.entry_type==='opening_balance'||line.accounting_date<from)).reduce((sum,line)=>sum+amount(line),0n);
-      const closing=lines.filter(line=>line.cash_role!=='non_cash').reduce((sum,line)=>sum+amount(line),0n);
-      const journals=new Map<string,CashFlowLine[]>();
-      for(const line of lines){
-        if(line.entry_type==='opening_balance'||line.accounting_date<from)continue;
-        if(supplement&&line.entry_type==='cutover_balance')continue;
-        const journal=journals.get(line.journal_id)??[];journal.push(line);journals.set(line.journal_id,journal);
-      }
-      const grouped:Record<Exclude<CashFlowCategory,'unmapped'>,Map<string,CashFlowRow>>={operating:new Map(),investing:new Map(),financing:new Map()};
-      const blockers:CashFlowBlocker[]=[];
-      const investingShares=await this.investingShares(client,companyId,[...journals.values()]);
-      for(const journal of journals.values())this.classify(journal,grouped,blockers,investingShares.get(journal[0]!.journal_id));
-      if(blockers.length)throw new CashFlowClassificationError(blockers);
-      const sections=(Object.keys(grouped) as Array<Exclude<CashFlowCategory,'unmapped'>>).map(category=>{
-        const rows=[...grouped[category].values()].sort((a,b)=>a.code.localeCompare(b.code)||a.account_id.localeCompare(b.account_id));
-        return{category,accounts:rows,total:money(rows.reduce((sum,row)=>sum+cents(row.amount),0n))};
-      });
-      if(supplement)return await this.fullYear(client,fiscalYearId,from,to,sections,supplementLines,supplementOpening,closing,disclosure!);
-      const operating=cents(sections[0]!.total),investing=cents(sections[1]!.total),financing=cents(sections[2]!.total);
-      const net=operating+investing+financing,difference=opening+net-closing;
-      if(material(difference))throw new CashFlowClassificationError([{journal_id:'reconciliation',accounting_date:to,reference:null,reason:'ambiguous',accounts:[]}]);
-      // S1: a year with an active cut-over range discloses it (only periods after D reach this point); January-1 companies are unchanged.
+      const result=await computeCashFlowStatement(client,companyId,fiscalYearId,start,end);
       await client.query('COMMIT');
-      return{
-        statement:'cash_flow',fiscal_year_id:fiscalYearId,start_date:from,end_date:to,...preCutover(disclosure,'cash_flow',false),sections,
-        operating_cash_flow:money(operating),investing_cash_flow:money(investing),financing_cash_flow:money(financing),
-        net_change_in_cash_and_cash_equivalents:money(net),opening_cash_and_cash_equivalents:money(opening),closing_cash_and_cash_equivalents:money(closing),
-        reconciliation:{expected:money(opening+net),actual:money(closing),difference:money(difference),balanced:!material(difference)},
-      };
+      return result;
     }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  }
+}
+
+/**
+ * Whether the full-year statement can be produced now. The annual package takes its cash-flow readiness from here, so it can never call the statement ready while
+ * the report itself is refused. Runs on the caller's pool or transaction client; anything other than a statement refusal is a real failure and is rethrown.
+ */
+export type CashFlowAvailability={available:boolean;blockers:Array<{code:string;count:number}>};
+export async function cashFlowAvailability(db:QueryRunner,companyId:string,fiscalYearId:string):Promise<CashFlowAvailability>{
+  try{await computeCashFlowStatement(db,companyId,fiscalYearId);return{available:true,blockers:[]};}
+  catch(error){
+    if(error instanceof CashFlowClassificationError){
+      const count=(test:(blocker:CashFlowBlocker)=>boolean)=>new Set(error.blockers.filter(test).map(blocker=>blocker.journal_id)).size;
+      const reconciliation=(blocker:CashFlowBlocker)=>blocker.journal_id==='reconciliation';
+      return{available:false,blockers:[
+        {code:'cash_flow_unmapped_accounts',count:count(blocker=>blocker.reason==='unmapped')},
+        {code:'cash_flow_ambiguous_journals',count:count(blocker=>blocker.reason==='ambiguous'&&!reconciliation(blocker))},
+        {code:'cash_flow_not_reconciled',count:count(reconciliation)},
+      ].filter(blocker=>blocker.count>0)};
+    }
+    if(error instanceof CashFlowValidationError||error instanceof ExternalPeriodReportError)return{available:false,blockers:[{code:'cash_flow_statement_unavailable',count:1}]};
+    throw error;
+  }
+}
+
+/** Computes the statement on the given connection. It opens no transaction: `statement()` gives it a repeatable-read snapshot. */
+export async function computeCashFlowStatement(db:QueryRunner,companyId:string,fiscalYearId:string,start?:string,end?:string){
+  return new CashFlowEngine().compute(db,companyId,fiscalYearId,start,end);
+}
+
+class CashFlowEngine{
+  async compute(client:QueryRunner,companyId:string,fiscalYearId:string,start?:string,end?:string){
+    const year=(await client.query<{start_date:string;end_date:string}&CutoverBounds>(
+      `SELECT start_date::text,end_date::text,${CUTOVER_BOUNDS_SQL} FROM fiscal_years WHERE id=$1 AND company_id=$2`,
+      [fiscalYearId,companyId],
+    )).rows[0];
+    if(!year)throw new CashFlowNotFoundError();
+    const from=start??year.start_date,to=end??year.end_date;
+    {const rangeIssue=reportRangeIssue(from,to,year.start_date,year.end_date);if(rangeIssue)throw new CashFlowValidationError(rangeIssue.message,rangeIssue.code,rangeIssue.fields);}
+    // S2: a cut-over year's statement may start on 1 Jan only with an approved, reconciled cash-flow supplement (spec v2 E/F); otherwise the
+    // S1 rule stands (no period on or before D). January-1 companies never reach the supplement query.
+    const disclosure=year.cutover_to?await loadCutoverDisclosure(client,companyId,fiscalYearId):null;
+    const supplement=disclosure&&from===year.start_date&&to>=year.cutover_to!&&disclosure.completeness.cash_flow.full_year_complete?disclosure.supplements!.cash_flow:null;
+    if(!supplement)assertCashFlowRange(year,from);
+    const lines=await this.lines(client,companyId,fiscalYearId,year.start_date,to);
+    const supplementLines=supplement?supplement.lines:[];
+    const supplementOpening=supplementLines.filter(line=>line.line_type==='cash_balance').reduce((sum,line)=>sum+cents(line.opening_amount!),0n);
+    // Full-year mode: the opening is the supplement's 1 Jan cash; the cut-over journal is NOT a cash movement (its cash lines are the D balances,
+    // reached by the supplement flows), so it is excluded from classification but still counted in the closing balance. No double counting.
+    const opening=supplement?supplementOpening:lines.filter(line=>line.cash_role!=='non_cash'&&(line.entry_type==='opening_balance'||line.accounting_date<from)).reduce((sum,line)=>sum+amount(line),0n);
+    const closing=lines.filter(line=>line.cash_role!=='non_cash').reduce((sum,line)=>sum+amount(line),0n);
+    const journals=new Map<string,CashFlowLine[]>();
+    for(const line of lines){
+      if(line.entry_type==='opening_balance'||line.accounting_date<from)continue;
+      if(supplement&&line.entry_type==='cutover_balance')continue;
+      const journal=journals.get(line.journal_id)??[];journal.push(line);journals.set(line.journal_id,journal);
+    }
+    const grouped:Record<Exclude<CashFlowCategory,'unmapped'>,Map<string,CashFlowRow>>={operating:new Map(),investing:new Map(),financing:new Map()};
+    const blockers:CashFlowBlocker[]=[];
+    const investingShares=await this.investingShares(client,companyId,[...journals.values()]);
+    for(const journal of journals.values())this.classify(journal,grouped,blockers,investingShares.get(journal[0]!.journal_id));
+    if(blockers.length)throw new CashFlowClassificationError(blockers);
+    const sections=(Object.keys(grouped) as Array<Exclude<CashFlowCategory,'unmapped'>>).map(category=>{
+      const rows=[...grouped[category].values()].sort((a,b)=>a.code.localeCompare(b.code)||a.account_id.localeCompare(b.account_id));
+      return{category,accounts:rows,total:money(rows.reduce((sum,row)=>sum+cents(row.amount),0n))};
+    });
+    if(supplement)return this.fullYear(fiscalYearId,from,to,sections,supplementLines,supplementOpening,closing,disclosure!);
+    const operating=cents(sections[0]!.total),investing=cents(sections[1]!.total),financing=cents(sections[2]!.total);
+    const net=operating+investing+financing,difference=opening+net-closing;
+    if(material(difference))throw new CashFlowClassificationError([{journal_id:'reconciliation',accounting_date:to,reference:null,reason:'ambiguous',accounts:[]}]);
+    // S1: a year with an active cut-over range discloses it (only periods after D reach this point); January-1 companies are unchanged.
+    return{
+      statement:'cash_flow',fiscal_year_id:fiscalYearId,start_date:from,end_date:to,...preCutover(disclosure,'cash_flow',false),sections,
+      operating_cash_flow:money(operating),investing_cash_flow:money(investing),financing_cash_flow:money(financing),
+      net_change_in_cash_and_cash_equivalents:money(net),opening_cash_and_cash_equivalents:money(opening),closing_cash_and_cash_equivalents:money(closing),
+      reconciliation:{expected:money(opening+net),actual:money(closing),difference:money(difference),balanced:!material(difference)},
+    };
   }
 
   /**
@@ -94,7 +128,7 @@ export class CashFlowStatementService{
    * halalas. Each section keeps its native accounts; the supplement part is reported beside them. fx_effect is its own line. The closing
    * reconciliation must hold exactly or the statement is refused, as for any other period.
    */
-  private async fullYear(client:PoolClient,fiscalYearId:string,from:string,to:string,nativeSections:CashFlowSection[],supplementLines:SupplementLine[],opening:bigint,closing:bigint,disclosure:NonNullable<Awaited<ReturnType<typeof loadCutoverDisclosure>>>){
+  private fullYear(fiscalYearId:string,from:string,to:string,nativeSections:CashFlowSection[],supplementLines:SupplementLine[],opening:bigint,closing:bigint,disclosure:NonNullable<Awaited<ReturnType<typeof loadCutoverDisclosure>>>){
     const flows=supplementLines.filter(line=>line.line_type==='cash_flow');
     const pre=(section:string)=>flows.filter(line=>line.section===section).reduce((sum,line)=>sum+cents(line.amount!),0n);
     const sections=nativeSections.map(section=>{
@@ -106,7 +140,6 @@ export class CashFlowStatementService{
     const operating=cents(sections[0]!.total),investing=cents(sections[1]!.total),financing=cents(sections[2]!.total);
     const net=operating+investing+financing+fx,difference=opening+net-closing;
     if(difference!==0n)throw new CashFlowClassificationError([{journal_id:'reconciliation',accounting_date:to,reference:null,reason:'ambiguous',accounts:[]}]);
-    await client.query('COMMIT');
     return{
       statement:'cash_flow',fiscal_year_id:fiscalYearId,start_date:from,end_date:to,...preCutover(disclosure,'cash_flow',true),sections,
       operating_cash_flow:exactMoney(operating),investing_cash_flow:exactMoney(investing),financing_cash_flow:exactMoney(financing),

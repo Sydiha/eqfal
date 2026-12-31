@@ -4,6 +4,7 @@ import pool from '../../db/pool';
 import {AuditLogRepository} from '../audit-log/audit-log.repository';
 import {getAuthenticatedContext,requireActiveCompany,requireAuth,requireCapability} from '../auth/auth.middleware';
 import {requireSameOrigin} from '../auth/origin.middleware';
+import {buildProspectiveSchedule,cents,money} from './depreciation-schedule';
 import {assertAccountingDateWritable} from '../monthly-close/accounting-period.guard';
 
 export const assetEstimateChangeRouter=Router();
@@ -22,10 +23,6 @@ const context=(req:Request)=>getAuthenticatedContext(req)! as ReturnType<typeof 
 const object=(x:unknown):Record<string,unknown>|null=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:null;
 const validDate=(x:unknown):x is string=>typeof x==='string'&&DATE.test(x)&&!Number.isNaN(Date.parse(`${x}T00:00:00Z`));
 const textValue=(x:unknown,max:number,required=false)=>{if(x===null&&!required)return null;if(typeof x!=='string')return undefined;const v=x.trim();return v&&v.length<=max?v:required?undefined:null};
-const cents=(x:unknown)=>{if(typeof x!=='string'&&typeof x!=='number')return null;const m=/^(0|[1-9]\d{0,15})(?:\.(\d{1,2}))?$/.exec(String(x).trim());return m?BigInt(m[1])*100n+BigInt((m[2]??'').padEnd(2,'0')):null};
-const money=(x:bigint)=>`${x/100n}.${String(x%100n).padStart(2,'0')}`;
-const monthEnd=(start:string)=>{const d=new Date(`${start}T00:00:00Z`);d.setUTCMonth(d.getUTCMonth()+1);d.setUTCDate(0);return d.toISOString().slice(0,10)};
-const nextMonth=(start:string)=>{const d=new Date(`${start.slice(0,7)}-01T00:00:00Z`);d.setUTCMonth(d.getUTCMonth()+1);return d.toISOString().slice(0,10)};
 
 function parseInput(body:unknown,partial=false):Partial<EstimateInput>|null{
  const x=object(body);if(!x)return null;
@@ -40,20 +37,6 @@ function parseInput(body:unknown,partial=false):Partial<EstimateInput>|null{
  if(!partial&&(['effectiveFrom','reason'] as const).some(k=>out[k]===undefined))return null;
  if(!partial&&out.remainingUsefulLifeMonths==null&&out.residualValue==null)return null;
  return out;
-}
-
-function buildProspectiveSchedule(openingNbv:string,residualValue:string,months:number,start:string,openingAccumulated:string){
- const nbv=cents(openingNbv)!,residual=cents(residualValue)!,acc0=cents(openingAccumulated)!;
- if(months<=0||residual>nbv)throw new AssetEstimateChangeValidationError('Invalid prospective estimate');
- let left=nbv-residual,acc=acc0,currentNbv=nbv,period=start;
- const base=left/BigInt(months),rows:{periodStart:string;periodEnd:string;openingNbv:string;amount:string;accumulated:string;closingNbv:string}[]=[];
- for(let i=0;i<months;i++){
-  const amount=i===months-1?left:base;
-  left-=amount;acc+=amount;const closing=currentNbv-amount;
-  rows.push({periodStart:period,periodEnd:monthEnd(period),openingNbv:money(currentNbv),amount:money(amount),accumulated:money(acc),closingNbv:money(closing)});
-  currentNbv=closing;period=nextMonth(period);
- }
- return rows;
 }
 
 export class AssetEstimateChangeService{
@@ -74,7 +57,7 @@ export class AssetEstimateChangeService{
  async review(companyId:string,actor:string,id:string){return this.tx(async c=>{const before=(await c.query<EstimateChange>('SELECT *,effective_from::text,old_residual_value::text,new_residual_value::text FROM asset_estimate_changes WHERE id=$1 AND company_id=$2 FOR UPDATE',[id,companyId])).rows[0];if(!before)throw new AssetEstimateChangeNotFoundError();if(before.status!=='draft')throw new AssetEstimateChangeConflictError('Estimate change is not reviewable');const asset=await this.asset(c,companyId,before.asset_id,true);const input:EstimateInput={effectiveFrom:before.effective_from,remainingUsefulLifeMonths:before.new_remaining_useful_life_months,residualValue:before.new_residual_value,reason:before.reason,policyExceptionReason:before.policy_exception_reason};await this.validateInput(c,companyId,asset,input);const after=(await c.query<EstimateChange>("UPDATE asset_estimate_changes SET status='reviewed',reviewed_by=$3,reviewed_at=NOW(),updated_at=NOW() WHERE id=$1 AND company_id=$2 RETURNING *,effective_from::text,old_residual_value::text,new_residual_value::text",[id,companyId,actor])).rows[0]!;await this.audit.logEvent({company_id:companyId,actor_user_id:actor,action:'asset.estimate_change.review',entity_type:'asset_estimate_change',entity_id:id,before_data:before,after_data:after},c);return after})}
  async approve(companyId:string,actor:string,id:string){return this.tx(async c=>{const before=(await c.query<EstimateChange>('SELECT *,effective_from::text,old_residual_value::text,new_residual_value::text FROM asset_estimate_changes WHERE id=$1 AND company_id=$2 FOR UPDATE',[id,companyId])).rows[0];if(!before)throw new AssetEstimateChangeNotFoundError();if(before.status!=='reviewed')throw new AssetEstimateChangeConflictError('Estimate change must be reviewed before approval');await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`asset-estimate:${companyId}:${before.asset_id}`]);const asset=await this.asset(c,companyId,before.asset_id,true);const input:EstimateInput={effectiveFrom:before.effective_from,remainingUsefulLifeMonths:before.new_remaining_useful_life_months,residualValue:before.new_residual_value,reason:before.reason,policyExceptionReason:before.policy_exception_reason};await this.validateInput(c,companyId,asset,input);
   const baseline=await this.baselineEstimates(c,companyId,asset,before.effective_from);
-  const priorDepreciation=(await c.query<{total:string}>("SELECT COALESCE(SUM(depreciation_amount),0)::text total FROM asset_depreciation_entries WHERE company_id=$1 AND asset_id=$2 AND status IN ('posted','pending') AND period_end<$3",[companyId,asset.id,before.effective_from])).rows[0]!;
+  const priorDepreciation=(await c.query<{total:string}>("SELECT (COALESCE(SUM(depreciation_amount),0)+COALESCE(SUM((SELECT SUM(l.amount) FROM asset_depreciation_adjustment_lines l WHERE l.company_id=e.company_id AND l.depreciation_entry_id=e.id)),0))::numeric(18,2)::text total FROM asset_depreciation_entries e WHERE company_id=$1 AND asset_id=$2 AND status IN ('posted','pending') AND period_end<$3",[companyId,asset.id,before.effective_from])).rows[0]!;
   const accumulated=cents(asset.opening_accumulated_depreciation)!+cents(priorDepreciation.total)!;
   const nbv=cents(asset.acquisition_cost)!-accumulated;
   const residual=input.residualValue??baseline.residualValue;
@@ -82,7 +65,7 @@ export class AssetEstimateChangeService{
   const months=input.remainingUsefulLifeMonths??baseline.remainingMonths;
   if(!months||months<=0)throw new AssetEstimateChangeConflictError('No remaining depreciation periods are available for the prospective change');
   await c.query("DELETE FROM asset_depreciation_entries WHERE company_id=$1 AND asset_id=$2 AND status='pending' AND period_start>=$3",[companyId,asset.id,before.effective_from]);
-  const schedule=buildProspectiveSchedule(money(nbv),residual,months,before.effective_from,money(accumulated));
+  const schedule=buildProspectiveSchedule(money(nbv),residual,months,before.effective_from,money(accumulated));if(!schedule)throw new AssetEstimateChangeValidationError('Invalid prospective estimate');
   for(const row of schedule)await c.query(`INSERT INTO asset_depreciation_entries(company_id,asset_id,period_start,period_end,opening_nbv,depreciation_amount,accumulated_depreciation,closing_nbv) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[companyId,asset.id,row.periodStart,row.periodEnd,row.openingNbv,row.amount,row.accumulated,row.closingNbv]);
   const after=(await c.query<EstimateChange>("UPDATE asset_estimate_changes SET status='approved',approved_by=$3,approved_at=NOW(),updated_at=NOW() WHERE id=$1 AND company_id=$2 RETURNING *,effective_from::text,old_residual_value::text,new_residual_value::text",[id,companyId,actor])).rows[0]!;
   await this.audit.logEvent({company_id:companyId,actor_user_id:actor,action:'asset.estimate_change.schedule_rebuild',entity_type:'fixed_asset',entity_id:asset.id,before_data:{effective_from:before.effective_from,remaining_periods:baseline.remainingMonths,residual_value:baseline.residualValue},after_data:{effective_from:before.effective_from,remaining_periods:months,net_book_value:money(nbv),residual_value:residual}},c);

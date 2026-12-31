@@ -3,6 +3,7 @@ import { loadOperationalSources } from '../accounting/operational-sources';
 import { DOCUMENT_CARRIED_BY_APPROVED_INVOICE } from '../vat/vat-invoice';
 import { CUTOVER_BOUNDS_SQL } from '../accounting/external-period-guard';
 import { loadCutoverDisclosure } from '../accounting/cutover-disclosure';
+import { CashFlowAvailability, cashFlowAvailability } from '../accounting/cash-flow-statement';
 import { AnnualClosingDomain, AnnualClosingResponse, ReadinessState } from './annual-closing.types';
 import { expectedMonthlyPeriods } from '../../shared/expected-monthly-periods';
 import { CompanyReconciliation, UNRESOLVED_BANK_TRANSACTION_SQL, evaluateCompanyBankReconciliation } from '../banking/bank-reconciliation-core';
@@ -91,6 +92,23 @@ export function assembleAnnualClosing(fiscalYear: FiscalYear, domains: Record<st
   };
 }
 
+/**
+ * Adds the real availability of the cash flow statement to a readiness response. The statement can be refused (unclassified or ambiguous cash journals) while every
+ * other check is ready, so the full set of statements is not ready without it. The year-end close itself is not affected.
+ */
+export function withCashFlowAvailability(response: AnnualClosingResponse, cashFlow: CashFlowAvailability): AnnualClosingResponse {
+  const status = cashFlow.available ? 'ready' as const : 'blocked' as const;
+  const blockerCount = cashFlow.blockers.reduce((total, blocker) => total + blocker.count, 0);
+  const at = response.package_manifest.findIndex(item => item.section === 'financial_statements_readiness') + 1;
+  const package_manifest = [...response.package_manifest];
+  package_manifest.splice(at, 0, { section: 'cash_flow_statement', status, blocker_count: blockerCount, source: 'financial-statements' });
+  return {
+    ...response, package_manifest,
+    financial_statements_readiness: cashFlow.available ? response.financial_statements_readiness : { ...response.financial_statements_readiness, status: 'needs_review' },
+    cash_flow_statement: { status, blocker_count: blockerCount, blockers: cashFlow.blockers.map(blocker => blocker.code) },
+  };
+}
+
 export class AnnualClosingService {
   constructor(private db: Pool | PoolClient) {}
 
@@ -98,7 +116,8 @@ export class AnnualClosingService {
    * `fiscalYearBounded` is used by the fiscal-year close gate: dated blockers
    * are evaluated strictly inside [start_date, end_date] and the live tax
    * workpaper drift lookup (which needs a Pool, not a transaction client) is
-   * skipped. Default behaviour is unchanged.
+   * skipped. The cash flow statement is not computed either: it is not a
+   * condition of the close. Default behaviour is unchanged.
    */
   async readiness(companyId: string, fiscalYearId: string, options: { fiscalYearBounded?: boolean; captureReconciliation?: { value?: CompanyReconciliation } } = {}): Promise<AnnualClosingResponse> {
     const bounded = options.fiscalYearBounded === true;
@@ -245,6 +264,7 @@ export class AnnualClosingService {
         tb_basis: disclosure?.tb_basis ?? 'not_recorded', evidence_missing: (disclosure?.evidence_missing ?? []).join(','), blockers: blockers.join(','),
       });
     }
-    return assembleAnnualClosing(fiscalYear, domains);
+    const response = assembleAnnualClosing(fiscalYear, domains);
+    return bounded ? response : withCashFlowAvailability(response, await cashFlowAvailability(this.db, companyId, fiscalYearId));
   }
 }

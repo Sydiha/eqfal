@@ -9,6 +9,7 @@ import { assertEmployeeAdvanceJournal } from './employee-advance-posting';
 import { RecognitionJournalBlockedError, verifyManualObligationRecognitionJournal } from './obligation-recognition-posting';
 import { SettlementJournalBlockedError, verifyObligationSettlementJournal } from './obligation-settlement-posting';
 import { isOperationalSourceType, operationalSourceQuery, OperationalSource, JournalOperationalSourceType } from './operational-sources';
+import { depreciationAdjustmentIsExact, DisposalJournalBlockedError, verifyAssetDisposalJournal } from './asset-disposal-posting';
 import { enforceVatRecognition } from './vat-recognition';
 import { invoiceVatRecognitionIsExact } from '../vat/vat-invoice';
 import { invoiceAdjustmentJournalIsExact } from '../vat/vat-invoice-adjustment';
@@ -57,7 +58,7 @@ async function source(companyId: string, type: string, id: string, client: PoolC
  * In-process only (never derived from a request): the opening-balance review that is approving this journal. An
  * `opening_balance` journal is postable only when this review is verified inside the posting transaction.
  */
-export type InternalPostingContext = { openingBalanceReviewId?: string; cutoverAuthorityId?: string; payrollDraftId?: string; payrollSettlementId?: string; payrollRecoveryCorrectionId?: string; bonusRecognitionId?: string; bonusAdjustmentId?: string };
+export type InternalPostingContext = { openingBalanceReviewId?: string; cutoverAuthorityId?: string; payrollDraftId?: string; payrollSettlementId?: string; payrollRecoveryCorrectionId?: string; bonusRecognitionId?: string; bonusAdjustmentId?: string; depreciationAdjustmentId?: string };
 
 async function assertOpeningBalanceReviewContext(
   client: PoolClient,
@@ -223,6 +224,11 @@ export async function postJournalInTransaction(
         !(await bonusAdjustmentIsExact(client, companyId, id, internal.bonusAdjustmentId))) {
       throw new JournalPostingValidationError('Bonus adjustment journal does not match its balance entry');
     }
+  } else if (journal.source_type === 'asset_depreciation_adjustment') {
+    if (!internal.depreciationAdjustmentId || internal.depreciationAdjustmentId !== journal.source_id || journal.entry_type !== 'standard' ||
+        !(await depreciationAdjustmentIsExact(client, companyId, id, internal.depreciationAdjustmentId))) {
+      throw new JournalPostingValidationError('Depreciation corrections can only be posted by the fixed assets workflow');
+    }
   } else if (journal.source_type && journal.source_id) {
     const operationalSource = await source(companyId, journal.source_type, journal.source_id, client);
     if (journal.accounting_date !== operationalSource.accounting_date) {
@@ -286,6 +292,12 @@ export async function postJournalInTransaction(
           'Depreciation journal must use the configured expense and accumulated depreciation accounts',
         );
       }
+    }
+
+    // G-02: whatever screen created it, a disposal journal is exactly the derecognition of that asset, against proceeds its own source recognised.
+    if (journal.source_type === 'asset_disposal') {
+      try { await verifyAssetDisposalJournal(client, companyId, id, journal.source_id); }
+      catch (error) { if (error instanceof DisposalJournalBlockedError) throw new JournalPostingValidationError(`${error.message} [${error.code}]`); throw error; }
     }
 
     if (journal.source_type === 'periodic_adjustment') {
