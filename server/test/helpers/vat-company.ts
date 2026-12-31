@@ -4,7 +4,7 @@ import type { startHarness } from './http-pg';
 
 type Harness = Awaited<ReturnType<typeof startHarness>>;
 type Reply = { status: number; json: any };
-export type LedgerLine = [account: string, debit: string, credit: string, memo?: string | null];
+export type LedgerLine = [account: string, debit: string, credit: string, memo?: string | null, bankTransaction?: string];
 export const reply = (r: Reply, status = 201) => { expect(r.status, JSON.stringify(r.json)).toBe(status); return r.json; };
 
 /** A company with an approved VAT-registered profile, mapped VAT accounts, one linked bank, custody, and helpers that work through the real routes. */
@@ -45,14 +45,14 @@ export async function vatCompany(h: Harness, label: string, options: { year?: nu
   /** Creates a draft journal through the routes and tries to post it; returns the posting reply. */
   const tryJournal = async (date: string, lines: LedgerLine[], extra: Record<string, unknown> = {}): Promise<Reply & { id: string }> => {
     const j = reply(await req('POST', '/journals', { fiscal_year_id: await yearOf(date), accounting_date: date, description: 'test', ...extra }));
-    reply(await req('PUT', `/journals/${j.id}/lines`, { lines: lines.map(([account_id, debit, credit, memo]) => ({ account_id, debit, credit, memo: memo ?? null })) }, { 'if-match': String(j.version ?? 1) }), 200);
+    reply(await req('PUT', `/journals/${j.id}/lines`, { lines: lines.map(([account_id, debit, credit, memo, bank]) => ({ account_id, debit, credit, memo: memo ?? null, ...(bank ? { bank_transaction_id: bank } : {}) })) }, { 'if-match': String(j.version ?? 1) }), 200);
     const posted = await req('POST', `/journals/${j.id}/post`, {});
     return { status: posted.status, json: posted.json, id: j.id };
   };
   /** Replaces the lines of a refused draft and posts it again. */
   const repost = async (journalId: string, lines: LedgerLine[]): Promise<Reply> => {
     const version = (await h.q<{ version: number }>('SELECT version FROM journal_entries WHERE id=$1', [journalId]))[0]!.version;
-    reply(await req('PUT', `/journals/${journalId}/lines`, { lines: lines.map(([account_id, debit, credit, memo]) => ({ account_id, debit, credit, memo: memo ?? null })) }, { 'if-match': String(version) }), 200);
+    reply(await req('PUT', `/journals/${journalId}/lines`, { lines: lines.map(([account_id, debit, credit, memo, bank]) => ({ account_id, debit, credit, memo: memo ?? null, ...(bank ? { bank_transaction_id: bank } : {}) })) }, { 'if-match': String(version) }), 200);
     return req('POST', `/journals/${journalId}/post`, {});
   };
   const journal = async (date: string, lines: LedgerLine[], extra: Record<string, unknown> = {}) => { const r = await tryJournal(date, lines, extra); reply(r, 200); return r.id; };
