@@ -3,7 +3,7 @@ import { expect } from 'vitest';
 import type { startHarness } from './http-pg';
 
 type Harness = Awaited<ReturnType<typeof startHarness>>;
-type Reply = { status: number; json: any };
+export type Reply = { status: number; json: any };
 export type LedgerLine = [account: string, debit: string, credit: string, memo?: string | null, bankTransaction?: string];
 export const reply = (r: Reply, status = 201) => { expect(r.status, JSON.stringify(r.json)).toBe(status); return r.json; };
 

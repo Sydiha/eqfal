@@ -1,5 +1,6 @@
 import { Pool, PoolClient } from 'pg';
 import { AuditLogRepository } from '../audit-log/audit-log.repository';
+import { AccountingFiscalYearClosedError, AccountingPeriodClosedError, assertAccountingDateWritable } from '../monthly-close/accounting-period.guard';
 import { resolveStandardRate, sameRate } from './vat-standard-rate';
 import { computeLine, computeTotals, formatMoney, InvoiceMathError, LineAmounts, parseRecoverablePercent } from './invoice-math';
 
@@ -250,6 +251,8 @@ export class InvoiceDraftService {
       return result;
     } catch (error) {
       await client.query('ROLLBACK');
+      if (error instanceof AccountingFiscalYearClosedError) throw new InvoiceError(409, 'INVOICE_FISCAL_YEAR_CLOSED', 'The fiscal year of the issue date is closed');
+      if (error instanceof AccountingPeriodClosedError) throw new InvoiceError(409, 'INVOICE_PERIOD_CLOSED', 'The accounting period of the issue date is closed');
       const pg = error as { code?: string; constraint?: string };
       if (pg.code === '23505' && pg.constraint === 'invoices_purchase_supplier_reference_uidx') {
         throw new InvoiceError(409, 'INVOICE_DUPLICATE_REFERENCE', 'This supplier reference is already used for this supplier');
@@ -384,6 +387,8 @@ export class InvoiceDraftService {
       if (current.direction === 'purchase' && before.lines.some((l: { vat_treatment: string | null; vat_recoverability: string | null }) => l.vat_treatment === 'standard' && !l.vat_recoverability)) {
         throw new InvoiceError(409, 'INVOICE_VAT_INCOMPLETE', 'Every standard-rated purchase line needs an explicit VAT recoverability before the invoice can be submitted', { reason: 'recoverability_missing' });
       }
+      // A submitted invoice blocks its month, so it cannot enter a closed one: it could never be approved there. The month key serialises this with the close.
+      await assertAccountingDateWritable(companyId, before.issue_date, client);
       await client.query(
         `UPDATE invoices SET status = 'submitted', version = version + 1, updated_at = NOW() WHERE id = $1 AND company_id = $2 AND status = 'draft'`,
         [invoiceId, companyId]);
