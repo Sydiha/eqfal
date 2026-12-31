@@ -1,32 +1,28 @@
 # EQFAL Session Handoff
 
 **Date:** 2026-12-31
-**Session:** EQFAL-REMEDIATION-001, Package 1, PR-3 (branch `claude/remediation-pr3-179873029428460`, base `92cb6e5`)
+**Session:** EQFAL-REMEDIATION-001, Package 1 closed (PR-3 merged)
 
 ## Current Objective
-Finish Package 1: VAT against the ledger, tax period coverage, payroll and completeness controls, settlement accounts, self-review of privileged roles, revalidation after carry-forward. Owner's GO on 2026-12-31, experimental operation only. No merge, deployment or change to an existing database.
+Package 1 (G-01..G-07, G-15..G-18, G-21) is merged: PR-1 #682, PR-2 #683, PR-3 #684 (main `4bd5bf4`, migration 152). Experimental operation only.
 
 ## Completed This Session
-- VAT ledger integrity in both directions, VAT correction entry (IAS 8 path included), VAT account mapping and posting rules.
-- Coverage of every registered day, also over fiscal year ends and partial periods at registration and deregistration.
-- Payroll, submitted invoices, related-party drafts, undated documents and a refused cash flow statement in the closing gates; restore of a cancelled run.
-- Mandatory revalidation of months closed before the opening entry.
-- Settlements on the recognising account; sub-ledger comparison as a temporary warning; G-17 in the application and the database.
-- Migration 152 (additive) with an executable rollback. Screens in Arabic and English. Full acceptance of FY2026 and January 2027 by the company manager and by the finance manager.
-- Policies and limits: `docs/VAT_AND_CLOSING_CONTROLS.md`.
+- PR-3 implemented, independently reviewed (no accounting defect found; CI flake of the audit-log test fixed by giving it its own database), merged on the Owner's GO at head `c69d9b4`.
+- Roadmap and state updated; Replit update instructions prepared: `docs/REPLIT_PACKAGE_1_UPDATE.md`.
 
 ## Current Decisions
-- A VAT difference is never waived by a written reason. A tax period that crosses two years is never waived.
-- The sub-ledger warning does not mean readiness for real accounting.
-- `AccountingApproved.css`, `AccountClassificationPanel.tsx` and `Accounting.tsx` are locked by the Owner (hash test); extend `AccountingCore.tsx` instead.
+- Qualified accountant confirmation is mandatory before real accounting operations.
+- Replit stays on PR-1 until the Owner chooses one consolidated update (151 and 152). No deployment, no change to existing data, no Package 2 unless asked.
+- Locked by the Owner: `AccountingApproved.css`, `AccountClassificationPanel.tsx`, `Accounting.tsx`.
 
-## Open Items
-- Independent review of PR-3. Accountant confirmation of the policies of PR-2 and PR-3 before real use.
-- Replit stays on PR-1; one update applies 151 and 152 after the merge (the Owner runs it).
-- G-08, reverse charge and import VAT: Package 3. Depreciation of the disposal month: accountant.
+## Open Items (from the independent review, preserved)
+- Package 3: restrict the other account of a VAT correction to accounts used by the original entry; G-08; reverse charge and import VAT.
+- Package 4: PostgreSQL test concurrency (deadlocks with shared-database tests; retried paths still appear in CI logs).
+- Next low-risk UI: clipped fiscal-year label in the Arabic mobile VAT screen.
+- Warnings, not blockers: VAT timing differences across year end; sub-ledger differences. Disposal-month depreciation awaits the accountant.
 
 ## Next Exact Step
-Independent review of PR-3, fixes on the same branch, then the Owner's merge decision.
+Wait for the Owner: Replit update or next package.
 
 ## Do Not Repeat
-Do not re-plan Package 1. Do not start Package 2 before the Owner says so.
+Do not re-review PR-3. Do not start Package 2 unasked.
