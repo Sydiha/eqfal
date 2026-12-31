@@ -142,7 +142,8 @@ export class FinancialStatementsService{
       const priorPeriod=new Map((await client.query<{account_id:string;amount:string}>(
         `SELECT l.account_id,SUM(l.credit-l.debit)::numeric(18,2)::text amount FROM journal_entries j JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id
            JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id AND a.statement_category='equity'
-          WHERE j.company_id=$1 AND j.fiscal_year_id=$2 AND j.status='posted' AND j.accounting_date BETWEEN $3 AND $4 AND j.source_type IN ('asset_depreciation_adjustment','asset_disposal') GROUP BY l.account_id`,
+          WHERE j.company_id=$1 AND j.fiscal_year_id=$2 AND j.status='posted' AND j.accounting_date BETWEEN $3 AND $4 AND (j.source_type IN ('asset_depreciation_adjustment','asset_disposal')
+             OR (j.source_type='vat_correction' AND EXISTS(SELECT 1 FROM vat_corrections v WHERE v.id=j.source_id AND v.company_id=j.company_id AND v.prior_period_materiality='material' AND v.retained_earnings_account_id=l.account_id))) GROUP BY l.account_id`,
         [companyId,fiscalYearId,period.start_date,period.end_date])).rows.map(row=>[row.account_id,cents(row.amount)]));
       const priorPeriodAdjustments=[...priorPeriod.values()].reduce((sum,value)=>sum+value,0n);
       for(const account of equityAccounts){const part=priorPeriod.get(account.account_id);if(part)account.amount=exactMoney(cents(account.amount)-part);}

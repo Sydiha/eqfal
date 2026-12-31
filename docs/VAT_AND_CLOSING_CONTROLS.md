@@ -13,7 +13,7 @@ For every document, invoice, credit or debit note: VAT of the review plus applie
 - Not zero (shortage, excess or duplicate), or VAT that belongs to no item: **blocks** the month close, the tax period close, the preparation and approval of the return, and the year close. A written reason never replaces the correction.
 
 ## 3. VAT correction entry
-The server computes the amount; the user chooses the account that carried the VAT, an open date and the reason. The wrong entry, the review and closed returns are never edited. When the error was posted in a closed year (IAS 8), a written materiality assessment is required. Not material: open year. Material: retained earnings **and** an approved restatement of every closed year affected. A document whose date has no open fiscal year is recognised by the same entry.
+The server computes the amount; the user chooses the account that carried the VAT (one of the accounts of the item's own posted entry, when it has a usable one), an open date and the reason. The wrong entry, the review and closed returns are never edited. When the error was posted in a closed year (IAS 8), a written materiality assessment is required. Not material: open year. Material: retained earnings **and** an approved restatement of every closed year affected; the statement of changes in equity shows it as an adjustment of the opening balance. A document whose date has no open fiscal year is recognised by the same entry.
 
 ## 4. Tax periods
 A period is a calendar month or quarter, shortened only by the registration window, a change of the filing data, an active cut-over range, or the first day of the books in EQFAL. Before a year closes, every registered day in it is covered by a closed period with a filed return. A period that crosses two fiscal years is **one** period that both years need; it is never waived.
@@ -41,8 +41,8 @@ Nothing here reopens a period, changes a posted journal, or touches a closed yea
 - System administrators, and company and finance managers inside their own company, may confirm their own manual bank entry and opening cash count. The audit log records a self-review; opening cash also needs a reason. Everyone else still needs a second person. The database enforces the same rule.
 
 ## 7. Known limits
-- Reverse-charge VAT on imported services and import VAT have no treatment yet (Package 3). A manual entry for them on the VAT accounts is refused.
-- A posted disposal or VAT correction cannot be reversed. A posted settlement or recognition can (PAYMENT_CORRECTIONS.md). The amount of a VAT correction is always computed; a wrong choice of the other account is moved by a manual entry between the two accounts.
+- Reverse-charge VAT and import VAT are purchase invoice lines (PURCHASE_LINES_AND_SELF_ASSESSED_VAT.md). A manual entry for them on the VAT accounts is refused.
+- A posted disposal or VAT correction cannot be reversed. A posted settlement or recognition can (PAYMENT_CORRECTIONS.md). The amount of a VAT correction is always computed; a wrong choice between the accounts of the original entry is moved by a manual entry.
 - The part of a tax period before the first day of the books, or inside a cut-over range, is not checked by EQFAL.
 - An adjustment is entered while the first month of its tax period is open; otherwise that month is reopened first.
 - The month of disposal is not depreciated (unchanged from PR-2, awaiting the accountant).
