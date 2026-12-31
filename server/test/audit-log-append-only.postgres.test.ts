@@ -42,9 +42,14 @@ describeDatabase('audit_log append-only (migration 150)', () => {
   });
   it('is idempotent and never touches existing rows when the migration runs again', async () => {
     const sql = fs.readFileSync(path.join(__dirname, '../migrations/150_audit_log_append_only.sql'), 'utf8');
-    const before = await h.count('SELECT COUNT(*) n FROM audit_log');
-    await h.q(sql);
-    expect(await h.count('SELECT COUNT(*) n FROM audit_log')).toBe(before);
+    // Other test files write to the same table, so the comparison holds the table: every row, with its content, is the same before and after.
+    const client = await h.db.connect();
+    try {
+      const rows = async () => (await client.query<{ n: string; content: string | null }>(`SELECT COUNT(*) n, md5(string_agg(md5(a::text), '' ORDER BY id)) content FROM audit_log a`)).rows[0]!;
+      await client.query('BEGIN'); await client.query('LOCK TABLE audit_log IN ACCESS EXCLUSIVE MODE');
+      const before = await rows(); await client.query(sql); expect(await rows()).toEqual(before); expect(Number(before.n)).toBeGreaterThan(0);
+      await client.query('COMMIT');
+    } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
     await expect(h.q('DELETE FROM audit_log WHERE id=$1', [rowId])).rejects.toMatchObject({ code: '23514' });
     expect(await h.count(`SELECT COUNT(*) n FROM pg_trigger WHERE tgrelid='audit_log'::regclass AND NOT tgisinternal AND tgname IN ('audit_log_append_only','audit_log_no_truncate')`)).toBe(2);
   });
