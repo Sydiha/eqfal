@@ -278,7 +278,7 @@ export async function postJournalInTransaction(
     }
 
     // Manual / government obligation recognition: exact two-line contract (amount, direction, control account type), no free-form lines.
-    if (journal.source_type === 'obligation' && operationalSource.context?.obligation_source_type === 'manual') {
+    if (journal.source_type === 'obligation' && ['manual', 'advance', 'credit_note'].includes(String(operationalSource.context?.obligation_source_type))) {
       try { await verifyManualObligationRecognitionJournal(client, companyId, id, operationalSource.context?.direction, operationalSource.amount); }
       catch (error) { if (error instanceof RecognitionJournalBlockedError) throw new JournalPostingValidationError(`${error.message} [${error.code}]`); throw error; }
     }

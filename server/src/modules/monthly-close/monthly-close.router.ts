@@ -12,7 +12,7 @@ import { DOCUMENT_CARRIED_BY_APPROVED_INVOICE } from '../vat/vat-invoice';
 import { loadVatLedgerIntegrity, vatLedgerBlockers } from '../vat/vat-ledger-integrity';
 import { NEEDS_REVALIDATION_SQL, loadCloseCompleteness, monthsToRevalidate } from './close-completeness';
 import { loadOperationalSources, type OperationalSource } from '../accounting/operational-sources';
-import { CompanyReconciliation, UNRESOLVED_BANK_TRANSACTION_SQL, evaluateCompanyBankReconciliation, priorYearsNotCarriedForwardSql, recordReconciliationSnapshots } from '../banking/bank-reconciliation-core';
+import { CompanyReconciliation, CORRECTED_BANK_ROW_SQL, UNRESOLVED_BANK_TRANSACTION_SQL, evaluateCompanyBankReconciliation, priorYearsNotCarriedForwardSql, recordReconciliationSnapshots } from '../banking/bank-reconciliation-core';
 
 export const monthlyCloseRouter = Router();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -75,7 +75,8 @@ export class MonthlyCloseService {
     ), obligation_path AS (
       SELECT m.id document_id,o.id source_id,EXISTS(SELECT 1 FROM journal_entries j WHERE j.company_id=$1 AND j.source_type='obligation' AND j.source_id=o.id AND j.status='posted') posted
       FROM material m JOIN obligations o ON o.document_id=m.id AND o.company_id=$1 AND o.source_type='document' AND o.verification_status='confirmed' AND NOT o.is_cancelled
-       AND o.direction=CASE WHEN m.document_type='sale' THEN 'receivable' ELSE 'payable' END AND o.recognized_on=m.document_date AND o.original_amount=m.total_amount
+       AND o.direction=CASE WHEN m.document_type='sale' THEN 'receivable' ELSE 'payable' END AND o.original_amount=m.total_amount
+       AND (o.recognized_on=m.document_date OR EXISTS(SELECT 1 FROM posted_source_corrections pc WHERE pc.company_id=$1 AND pc.replacement_obligation_id=o.id))
     ), custody_path AS (
       SELECT m.id document_id,SUM(a.amount)=m.total_amount amount_ok,BOOL_AND(j.id IS NOT NULL) posted
       FROM material m JOIN custody_document_allocations a ON a.document_id=m.id AND a.company_id=$1
@@ -90,7 +91,7 @@ export class MonthlyCloseService {
             ELSE op.document_id IS NOT NULL AND op.posted END recognition_ok
       FROM material m LEFT JOIN obligation_path op ON op.document_id=m.id LEFT JOIN custody_path cp ON cp.document_id=m.id LEFT JOIN personal_path pp ON pp.document_id=m.id
     ), recognition_journals AS (
-      SELECT o.document_id,j.id journal_id FROM obligations o JOIN journal_entries j ON j.company_id=o.company_id AND j.source_type='obligation' AND j.source_id=o.id AND j.status='posted' WHERE o.company_id=$1
+      SELECT o.document_id,j.id journal_id FROM obligations o JOIN journal_entries j ON j.company_id=o.company_id AND j.source_type='obligation' AND j.source_id=o.id AND j.status='posted' WHERE o.company_id=$1 AND o.corrected_on IS NULL
       UNION ALL
       SELECT a.document_id,j.id FROM custody_document_allocations a JOIN journal_entries j ON j.company_id=a.company_id AND j.source_type='custody_allocation' AND j.source_id=a.id AND j.status='posted' WHERE a.company_id=$1
       UNION ALL
@@ -123,7 +124,7 @@ export class MonthlyCloseService {
         WHERE s.company_id=$1 AND a.workflow_status='approved' AND s.status='pending'
           AND s.recognition_date BETWEEN $2 AND $3
       ) pending_adjustments)::text periodic_adjustments,
-      (SELECT COUNT(*) FROM bank_transactions t WHERE t.company_id=$1 AND t.transaction_date BETWEEN $2 AND $3 AND ${UNRESOLVED_BANK_TRANSACTION_SQL})::text bank_transactions,
+      (SELECT COUNT(*) FROM bank_transactions t WHERE t.company_id=$1 AND (t.transaction_date BETWEEN $2 AND $3 OR ${CORRECTED_BANK_ROW_SQL}) AND ${UNRESOLVED_BANK_TRANSACTION_SQL})::text bank_transactions,
       (SELECT COUNT(*) FROM invoice_vat_reviews r JOIN invoices i ON i.id=r.invoice_id AND i.company_id=r.company_id
         JOIN obligations ob ON ob.company_id=i.company_id AND ob.invoice_id=i.id AND ob.source_type='invoice' AND NOT ob.is_cancelled AND ob.verification_status='confirmed'
         JOIN journal_entries je ON je.company_id=ob.company_id AND je.source_type='obligation' AND je.source_id=ob.id AND je.status='posted'

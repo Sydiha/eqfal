@@ -62,7 +62,7 @@ class BankReconciliationRepository{
   'state',CASE WHEN o.is_cancelled THEN 'cancelled' WHEN COALESCE(ds.settled_amount,0)=0 THEN 'open' WHEN COALESCE(ds.settled_amount,0)>=o.original_amount THEN 'settled' ELSE 'partial' END
  ) END AS linked_obligation
  FROM documents d
- LEFT JOIN obligations o ON o.document_id=d.id AND o.company_id=d.company_id AND o.source_type='document'
+ LEFT JOIN obligations o ON o.document_id=d.id AND o.company_id=d.company_id AND o.source_type='document' AND o.corrected_on IS NULL
  LEFT JOIN counterparties c ON c.id=o.counterparty_id AND c.company_id=o.company_id
  -- Paid so far from the one outstanding amount: bank settlements, active custody payments and approved personal payments.
  LEFT JOIN LATERAL (SELECT COALESCE((SELECT SUM(s.amount) FROM document_settlements s WHERE s.document_id=d.id AND s.company_id=d.company_id),0)

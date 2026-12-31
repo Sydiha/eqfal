@@ -83,13 +83,14 @@ const ITEMS_SQL = `WITH raw AS (
   LEFT JOIN journal_entries orig ON orig.id=j.reversal_of_journal_id AND orig.company_id=j.company_id
 ), subject AS (
   SELECT b.o,b.i,b.accounting_date,b.id,b.company_id,
-    COALESCE(c.document_id,o.document_id,ca.document_id,pp.document_id,ds.document_id,oo.document_id,ad.source_sale_document_id) document_id,
+    COALESCE(c.document_id,o.document_id,ca.document_id,pc.document_id,pp.document_id,ds.document_id,oo.document_id,ad.source_sale_document_id) document_id,
     COALESCE(c.invoice_id,o.invoice_id,oo.invoice_id) invoice_id,
     COALESCE(c.invoice_adjustment_id,CASE WHEN b.source_type='invoice_adjustment' THEN b.source_id END) note_id, c.subject_journal_id
   FROM lines b
   LEFT JOIN vat_corrections c ON b.source_type='vat_correction' AND c.id=b.source_id AND c.company_id=b.company_id
   LEFT JOIN obligations o ON b.source_type='obligation' AND o.id=b.source_id AND o.company_id=b.company_id
   LEFT JOIN custody_document_allocations ca ON b.source_type='custody_allocation' AND ca.id=b.source_id AND ca.company_id=b.company_id
+  LEFT JOIN posted_source_corrections pc ON pc.original_journal_id=b.id AND pc.company_id=b.company_id
   LEFT JOIN personal_payments pp ON b.source_type='personal_payment' AND pp.id=b.source_id AND pp.company_id=b.company_id
   LEFT JOIN document_settlements ds ON b.source_type='document_settlement' AND ds.id=b.source_id AND ds.company_id=b.company_id
   LEFT JOIN obligation_settlements os ON b.source_type='obligation_settlement' AND os.id=b.source_id AND os.company_id=b.company_id
@@ -149,7 +150,7 @@ FROM joined x ORDER BY COALESCE(x.tax_date,x.first_on),x.subject_type,x.subject_
  */
 const DATES_SQL = `SELECT x.subject_type,x.subject_id,
   CASE WHEN x.subject_type='document' THEN (SELECT MIN(j.accounting_date) FROM journal_entries j WHERE j.company_id=$1 AND j.status='posted' AND ((j.source_type='obligation' AND j.source_id IN (SELECT o.id FROM obligations o WHERE o.company_id=$1 AND o.document_id=x.subject_id))
-      OR (j.source_type='custody_allocation' AND j.source_id IN (SELECT a.id FROM custody_document_allocations a WHERE a.company_id=$1 AND a.document_id=x.subject_id))
+      OR (j.source_type='custody_allocation' AND (j.source_id IN (SELECT a.id FROM custody_document_allocations a WHERE a.company_id=$1 AND a.document_id=x.subject_id) OR j.id IN (SELECT pc.original_journal_id FROM posted_source_corrections pc WHERE pc.company_id=$1 AND pc.document_id=x.subject_id)))
       OR (j.source_type='personal_payment' AND j.source_id IN (SELECT q.id FROM personal_payments q WHERE q.company_id=$1 AND q.document_id=x.subject_id))))
     WHEN x.subject_type='invoice' THEN (SELECT MIN(j.accounting_date) FROM obligations o JOIN journal_entries j ON j.company_id=o.company_id AND j.source_type='obligation' AND j.source_id=o.id AND j.status='posted' WHERE o.company_id=$1 AND o.invoice_id=x.subject_id)
     ELSE (SELECT MIN(j.accounting_date) FROM journal_entries j WHERE j.company_id=$1 AND j.source_type='invoice_adjustment' AND j.source_id=x.subject_id AND j.status='posted') END::text recognised_on,

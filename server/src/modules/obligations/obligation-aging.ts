@@ -50,7 +50,7 @@ export class ObligationAgingService {
               END::text settled_amount
        FROM obligations o
        JOIN counterparties c ON c.id=o.counterparty_id AND c.company_id=o.company_id
-       WHERE o.company_id=$1 AND NOT o.is_cancelled AND o.verification_status='confirmed' AND o.recognized_on<=$2::date
+       WHERE o.company_id=$1 AND (NOT o.is_cancelled OR o.corrected_on>$2::date) AND o.verification_status='confirmed' AND o.recognized_on<=$2::date
        ORDER BY o.due_on NULLS FIRST,o.recognized_on,o.id`,
       [companyId, asOf],
     )).rows;

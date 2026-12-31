@@ -6,7 +6,7 @@ import { loadCutoverDisclosure } from '../accounting/cutover-disclosure';
 import { CashFlowAvailability, cashFlowAvailability } from '../accounting/cash-flow-statement';
 import { AnnualClosingDomain, AnnualClosingResponse, ReadinessState } from './annual-closing.types';
 import { expectedMonthlyPeriods } from '../../shared/expected-monthly-periods';
-import { CompanyReconciliation, UNRESOLVED_BANK_TRANSACTION_SQL, evaluateCompanyBankReconciliation } from '../banking/bank-reconciliation-core';
+import { CompanyReconciliation, CORRECTED_BANK_ROW_SQL, UNRESOLVED_BANK_TRANSACTION_SQL, evaluateCompanyBankReconciliation } from '../banking/bank-reconciliation-core';
 import { loadCloseCompleteness, monthsToRevalidate } from '../monthly-close/close-completeness';
 import { loadVatLedgerIntegrity } from '../vat/vat-ledger-integrity';
 import { loadVatCoverage, periodList } from '../vat/vat-period-coverage';
@@ -215,7 +215,7 @@ export class AnnualClosingService {
       ) settlements
       GROUP BY obligation_id, company_id
     ) SELECT
-      (SELECT COUNT(*) FROM bank_transactions t WHERE t.company_id=$1 AND t.transaction_date BETWEEN $2 AND $3 AND ${UNRESOLVED_BANK_TRANSACTION_SQL})::text banking,
+      (SELECT COUNT(*) FROM bank_transactions t WHERE t.company_id=$1 AND (t.transaction_date BETWEEN $2 AND $3 OR ${CORRECTED_BANK_ROW_SQL}) AND ${UNRESOLVED_BANK_TRANSACTION_SQL})::text banking,
       (SELECT COUNT(*) FROM documents d WHERE d.company_id=$1 AND d.document_date BETWEEN $2 AND $3 AND (
         d.status IN ('uploaded','needs_review','incomplete') OR (d.status='approved' AND d.document_type IN ('sale','purchase','expense') AND NOT ${DOCUMENT_CARRIED_BY_APPROVED_INVOICE} AND NOT (
           EXISTS (SELECT 1 FROM obligations o JOIN journal_entries j ON j.company_id=o.company_id AND j.source_type='obligation' AND j.source_id=o.id AND j.status='posted' WHERE o.company_id=d.company_id AND o.document_id=d.id AND NOT o.is_cancelled AND o.verification_status='confirmed')

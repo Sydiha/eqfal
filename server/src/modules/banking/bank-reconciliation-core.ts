@@ -57,6 +57,9 @@ export const UNRESOLVED_BANK_TRANSACTION_SQL = `NOT (
         OR COALESCE((SELECT SUM(s.amount) FROM bank_transaction_matches m JOIN document_settlements s ON s.company_id=m.company_id AND s.bank_transaction_id=m.bank_transaction_id AND s.document_id=m.document_id WHERE m.company_id=t.company_id AND m.bank_transaction_id=t.id AND m.match_type='document'),0)=ABS(t.amount) AND t.amount<>0
       )`;
 
+/** A bank row whose settlement was corrected inside $2..$3 is open work of that period, although its own month may be closed (alias `t`). */
+export const CORRECTED_BANK_ROW_SQL = `EXISTS(SELECT 1 FROM posted_source_corrections pc WHERE pc.company_id=t.company_id AND pc.bank_transaction_id=t.id AND pc.reversal_date BETWEEN $2 AND $3)`;
+
 export type OutstandingItem = {
   journal_entry_id: string; journal_entry_ids?: string[]; accounting_date: string; description: string; bank_transaction_id: string; bank_transaction_date: string;
   kind: 'deposit_in_transit' | 'outstanding_payment'; amount: string; days_after_period_end: number; aged: boolean;

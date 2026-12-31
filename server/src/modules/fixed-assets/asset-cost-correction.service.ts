@@ -38,7 +38,7 @@ export class AssetCostCorrectionService {
       const posted = (await client.query<{ net: string; journals: string[] }>(
         `SELECT COALESCE(SUM(l.debit-l.credit),0)::numeric(18,2)::text net,COALESCE(ARRAY_AGG(DISTINCT j.id::text),'{}') journals FROM journal_entries j JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id
           WHERE j.company_id=$1 AND j.status='posted' AND l.account_id=$3 AND (
-            (j.source_type='obligation' AND j.source_id IN (SELECT o.id FROM obligations o WHERE o.company_id=$1 AND (o.document_id=$2 OR o.invoice_id IN (SELECT il.invoice_id FROM invoice_source_links il WHERE il.company_id=$1 AND il.document_id=$2))))
+            (j.source_type='obligation' AND j.source_id IN (SELECT o.id FROM obligations o WHERE o.company_id=$1 AND o.corrected_on IS NULL AND (o.document_id=$2 OR o.invoice_id IN (SELECT il.invoice_id FROM invoice_source_links il WHERE il.company_id=$1 AND il.document_id=$2))))
             OR (j.source_type='document_settlement' AND j.source_id IN (SELECT s.id FROM document_settlements s WHERE s.company_id=$1 AND s.document_id=$2))
             OR (j.source_type='vat_correction' AND j.source_id IN (SELECT v.id FROM vat_corrections v WHERE v.company_id=$1 AND (v.document_id=$2 OR v.invoice_id IN (SELECT il.invoice_id FROM invoice_source_links il WHERE il.company_id=$1 AND il.document_id=$2))))
             OR (j.source_type='custody_allocation' AND j.source_id IN (SELECT a.id FROM custody_document_allocations a WHERE a.company_id=$1 AND a.document_id=$2)))`, [companyId, asset.source_document_id, asset.asset_account_id])).rows[0]!;

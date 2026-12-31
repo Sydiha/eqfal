@@ -17,7 +17,7 @@ export type ControlCheck = { basis: 'recognition' | 'opening_balance' | 'outside
 
 const POSTABLE = (date: string) => `(EXISTS(SELECT 1 FROM fiscal_years f WHERE f.company_id=$1 AND f.status='open' AND ${date} BETWEEN f.start_date AND f.end_date)
   AND NOT EXISTS(SELECT 1 FROM ledger_source_authority a WHERE a.company_id=$1 AND a.status='active' AND ${date} BETWEEN a.from_date AND a.to_date))`;
-const RECOGNISED = `EXISTS(SELECT 1 FROM journal_entries j WHERE j.company_id=$1 AND j.source_type='obligation' AND j.source_id=o.id AND j.status='posted')`;
+const RECOGNISED = `EXISTS(SELECT 1 FROM journal_entries j WHERE j.company_id=$1 AND j.source_type='obligation' AND j.source_id=COALESCE(o.advance_of_obligation_id,o.id) AND j.status='posted')`;
 
 async function loadSource(client: Runner, companyId: string, kind: 'obligation_settlement' | 'document_settlement', settlementId: string): Promise<Source | null> {
   const sql = kind === 'obligation_settlement'
@@ -25,7 +25,7 @@ async function loadSource(client: Runner, companyId: string, kind: 'obligation_s
          FROM obligation_settlements s JOIN obligations o ON o.id=s.obligation_id AND o.company_id=s.company_id WHERE s.id=$2 AND s.company_id=$1`
     : `SELECT o.id obligation_id,d.id document_id,CASE WHEN d.document_type='sale' THEN 'receivable' ELSE 'payable' END direction,FALSE opening,COALESCE(${RECOGNISED},FALSE) recognised,o.original_amount::text,d.document_date::text own_date,${POSTABLE('d.document_date')} postable
          FROM document_settlements s JOIN documents d ON d.id=s.document_id AND d.company_id=s.company_id
-         LEFT JOIN LATERAL (SELECT x.id,x.original_amount FROM obligations x WHERE x.company_id=s.company_id AND NOT x.is_cancelled AND (x.document_id=d.id OR x.invoice_id IN (SELECT i.invoice_id FROM invoice_source_links i WHERE i.company_id=s.company_id AND i.document_id=d.id))
+         LEFT JOIN LATERAL (SELECT x.id,x.original_amount,x.advance_of_obligation_id FROM obligations x WHERE x.company_id=s.company_id AND NOT x.is_cancelled AND (x.document_id=d.id OR x.invoice_id IN (SELECT i.invoice_id FROM invoice_source_links i WHERE i.company_id=s.company_id AND i.document_id=d.id))
                              ORDER BY x.document_id IS NULL,x.created_at LIMIT 1) o ON TRUE
         WHERE s.id=$2 AND s.company_id=$1 AND d.document_type IN ('sale','purchase','expense')`;
   return (await client.query<Source>(sql, [companyId, settlementId])).rows[0] ?? null;
@@ -47,7 +47,7 @@ export async function assertSettlementControl(client: PoolClient, companyId: str
            WHERE p.company_id=$1 AND p.status='posted' AND x.account_id=l.account_id AND ((p.source_type='obligation_settlement' AND p.source_id IN (SELECT s.id FROM obligation_settlements s WHERE s.company_id=$1 AND s.obligation_id=$2))
              OR (p.source_type='document_settlement' AND p.source_id IN (SELECT s.id FROM document_settlements s WHERE s.company_id=$1 AND s.document_id=$3)))),0)::numeric(18,2)::text settled
          FROM journal_entries j JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id
-        WHERE j.company_id=$1 AND j.source_type='obligation' AND j.source_id=$2 AND j.status='posted' AND ${control} GROUP BY l.account_id HAVING SUM(${side})>0`, [companyId, source.obligation_id, source.document_id])).rows;
+        WHERE j.company_id=$1 AND j.source_type='obligation' AND j.source_id=(SELECT COALESCE(q.advance_of_obligation_id,q.id) FROM obligations q WHERE q.id=$2) AND j.status='posted' AND ${control} GROUP BY l.account_id HAVING SUM(${side})>0`, [companyId, source.obligation_id, source.document_id])).rows;
     basis = 'recognition';
     allowed = new Map(rows.map((x) => [x.account_id, rows.length === 1 ? null : toCents(x.net) - toCents(x.settled)]));
   } else if (source.opening) {

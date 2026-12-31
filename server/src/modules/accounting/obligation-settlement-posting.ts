@@ -50,6 +50,9 @@ export type SettlementJournalPlan = {
   controlBasis: 'recognition' | 'review' | 'mapping';
 };
 
+/** Obligations recognised on accounts the accountant chose: the control account is read from their posted entry. The balance of an advance is recognised by the entry of its pair. */
+const EXACT_SOURCES: ReadonlySet<string> = new Set(['manual', 'advance', 'credit_note']);
+
 type Row = {
   amount: string; obligation_id: string; source_type: string; invoice_id: string | null; direction: 'receivable' | 'payable'; verification_status: string;
   is_cancelled: boolean; original_amount: string; bank_account_id: string; bank_amount: string; bank_allocated?: string | null; transaction_date: string; counterparty: string; reference: string | null;
@@ -60,14 +63,14 @@ export async function planObligationSettlementJournal(client: Pick<PoolClient, '
   const row = (await client.query<Row>(
     `SELECT s.amount::text, s.obligation_id, o.source_type, o.invoice_id, o.direction, o.verification_status, o.is_cancelled, o.original_amount::text,
             (SELECT SUM(x.amount)::text FROM obligation_settlements x WHERE x.bank_transaction_id=t.id AND x.company_id=t.company_id) bank_allocated,
-            t.bank_account_id, t.amount::text bank_amount, t.transaction_date::text, c.name counterparty, t.bank_reference reference
+            t.bank_account_id, t.amount::text bank_amount, COALESCE(s.posting_date,t.transaction_date)::text transaction_date, c.name counterparty, t.bank_reference reference
        FROM obligation_settlements s
        JOIN obligations o ON o.id=s.obligation_id AND o.company_id=s.company_id
        JOIN counterparties c ON c.id=o.counterparty_id AND c.company_id=o.company_id
        JOIN bank_transactions t ON t.id=s.bank_transaction_id AND t.company_id=s.company_id
       WHERE s.id=$1 AND s.company_id=$2${lock ? ' FOR SHARE OF s, o' : ''}`, [settlementId, companyId])).rows[0];
   if (!row) throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_NOT_FOUND', 'Settlement not found');
-  const manual = row.source_type === 'manual';
+  const manual = EXACT_SOURCES.has(row.source_type);
   if (!manual && (row.source_type !== 'invoice' || !row.invoice_id)) {
     throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_SOURCE_UNSUPPORTED', 'Only settlements of invoice obligations can be prefilled; prepare this journal manually');
   }
@@ -149,7 +152,7 @@ async function resolveManualControlAccount(
   settlementAmount: string, review?: ControlAllocationInput[], boundJournalId?: string,
 ): Promise<{ account: string; basis: 'recognition' | 'review'; allocations?: Array<{ account_id: string; amount: string }> }> {
   const posted = (await client.query<{ n: string }>(
-    "SELECT COUNT(*)::text n FROM journal_entries WHERE company_id=$1 AND source_type='obligation' AND source_id=$2 AND status='posted'", [companyId, obligationId])).rows[0]!.n;
+    "SELECT COUNT(*)::text n FROM journal_entries WHERE company_id=$1 AND source_type='obligation' AND source_id=(SELECT COALESCE(q.advance_of_obligation_id,q.id) FROM obligations q WHERE q.id=$2) AND status='posted'", [companyId, obligationId])).rows[0]!.n;
   if (Number(posted) === 0) {
     throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_RECOGNITION_NOT_POSTED', 'The obligation recognition journal is not posted yet');
   }
@@ -159,7 +162,7 @@ async function resolveManualControlAccount(
     `SELECT l.account_id, SUM(${net})::text net, a.account_type, SUM(${net})=$3::numeric full
        FROM journal_entries j JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id
        JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id
-      WHERE j.company_id=$1 AND j.source_type='obligation' AND j.source_id=$2 AND j.status='posted'
+      WHERE j.company_id=$1 AND j.source_type='obligation' AND j.source_id=(SELECT COALESCE(q.advance_of_obligation_id,q.id) FROM obligations q WHERE q.id=$2) AND j.status='posted'
       GROUP BY l.account_id, a.account_type
      HAVING SUM(${net})>0`, [companyId, obligationId, originalAmount])).rows;
   // Candidates are restricted to the correct control type: liability for a payable, asset for a receivable.
@@ -221,7 +224,7 @@ export async function verifyObligationSettlementJournal(client: PoolClient, comp
   const src = (await client.query<{ source_type: string }>(
     'SELECT o.source_type FROM obligation_settlements s JOIN obligations o ON o.id=s.obligation_id AND o.company_id=s.company_id WHERE s.id=$1 AND s.company_id=$2', [settlementId, companyId])).rows[0];
   if (!src) throw new SettlementJournalBlockedError('SETTLEMENT_JOURNAL_NOT_FOUND', 'Settlement not found');
-  if (src.source_type !== 'invoice' && src.source_type !== 'manual') return 'manual_exception';
+  if (src.source_type !== 'invoice' && !EXACT_SOURCES.has(src.source_type)) return 'manual_exception';
   let plan: SettlementJournalPlan;
   try { plan = await planObligationSettlementJournal(client, companyId, settlementId, true, undefined, journalId); }
   catch (error) {

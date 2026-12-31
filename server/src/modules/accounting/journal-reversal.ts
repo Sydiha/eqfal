@@ -5,6 +5,7 @@ import { postJournalInTransaction } from './journal-posting';
 import { loadVatSegments } from '../vat/vat-ledger-integrity';
 
 export const JOURNAL_REVERSAL_REASON_MAX = 500;
+export type ReversibleSource = 'custody_return' | 'custody_payment' | 'custody_allocation' | 'custody_funding' | 'obligation' | 'obligation_settlement' | 'document_settlement' | 'obligation_offset';
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 type Original = {
@@ -25,7 +26,7 @@ const validDate = (value: unknown): value is string =>
  * `sourceType` is set only by the correction workflow of that source, which owns the operational link and calls this in the same transaction.
  */
 export async function reverseJournalInTransaction(
-  client: PoolClient, companyId: string, actor: string, journalId: string, input: { accountingDate: unknown; reason: unknown }, sourceType: 'custody_return' | 'custody_payment' | null = null,
+  client: PoolClient, companyId: string, actor: string, journalId: string, input: { accountingDate: unknown; reason: unknown }, sourceType: ReversibleSource | null = null,
 ) {
   if (!validDate(input.accountingDate)) throw new JournalPostingValidationError('A valid reversal date is required');
   const reason = typeof input.reason === 'string' ? input.reason.trim() : '';

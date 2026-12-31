@@ -183,23 +183,27 @@ class CashFlowEngine{
     if(!settlements.length)return shares;
     const recognised=(await db.query<InvestingLine&{settlement_journal_id:string;obligation_amount:string;payment:string;paid_before:string;total:string}>(
       `WITH settled AS (
-         SELECT s.id,'obligation_settlement' source_type,s.obligation_id,s.amount,s.created_at,t.transaction_date FROM obligation_settlements s
+         SELECT s.id,'obligation_settlement' source_type,s.obligation_id,s.amount,s.created_at,COALESCE(s.posting_date,t.transaction_date) transaction_date FROM obligation_settlements s
            JOIN bank_transactions t ON t.id=s.bank_transaction_id AND t.company_id=s.company_id WHERE s.company_id=$1
          UNION ALL
-         SELECT s.id,'document_settlement',o.id,s.amount,s.created_at,t.transaction_date FROM document_settlements s
+         SELECT s.id,'document_settlement',o.id,s.amount,s.created_at,COALESCE(s.posting_date,t.transaction_date) FROM document_settlements s
            JOIN bank_transactions t ON t.id=s.bank_transaction_id AND t.company_id=s.company_id
            JOIN obligations o ON o.document_id=s.document_id AND o.company_id=s.company_id AND o.source_type='document' AND NOT o.is_cancelled WHERE s.company_id=$1
          UNION ALL
          SELECT p.id,'custody_payment',p.obligation_id,p.amount,p.created_at,p.payment_date FROM custody_obligation_payments p WHERE p.company_id=$1
          UNION ALL
          SELECT p.reversal_journal_id,'custody_payment_reversal',p.obligation_id,-p.amount,p.reversed_at,p.reversal_date FROM custody_obligation_payments p WHERE p.company_id=$1 AND p.reversed_at IS NOT NULL
+         UNION ALL -- a settlement corrected later stays an event of its own date, and its reversal is another one
+         SELECT c.source_id,c.source_type,c.obligation_id,c.amount,c.source_created_at,c.original_date FROM posted_source_corrections c WHERE c.company_id=$1 AND c.source_type IN ('obligation_settlement','document_settlement') AND c.obligation_id IS NOT NULL
+         UNION ALL
+         SELECT c.reversal_journal_id,'settlement_correction',c.obligation_id,-c.amount,c.created_at,c.reversal_date FROM posted_source_corrections c WHERE c.company_id=$1 AND c.source_type IN ('obligation_settlement','document_settlement') AND c.obligation_id IS NOT NULL
        ), ordered AS (
          SELECT settled.*,COALESCE(SUM(amount) OVER (PARTITION BY obligation_id ORDER BY transaction_date,created_at,id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) paid_before FROM settled
        )
        SELECT j.id settlement_journal_id,s.amount::text payment,s.paid_before::text,o.original_amount::text obligation_amount,
               a.id account_id,a.code,a.name,a.name_ar,a.name_en,SUM(l.debit-l.credit)::text total
          FROM journal_entries j
-         JOIN ordered s ON (s.id=j.source_id AND s.source_type=j.source_type) OR (s.id=j.id AND s.source_type='custody_payment_reversal')
+         JOIN ordered s ON (s.id=j.source_id AND s.source_type=j.source_type) OR (s.id=j.id AND s.source_type IN ('custody_payment_reversal','settlement_correction'))
          JOIN obligations o ON o.id=s.obligation_id AND o.company_id=j.company_id AND o.direction='payable'
          JOIN journal_entries r ON r.company_id=j.company_id AND r.source_type='obligation' AND r.source_id=o.id AND r.status='posted'
          JOIN journal_lines l ON l.journal_entry_id=r.id AND l.company_id=r.company_id
@@ -231,7 +235,7 @@ class CashFlowEngine{
   private async disposalProceeds(db:QueryRunner,companyId:string,journals:CashFlowLine[][],end:string){
     const settlements=new Map<string,InvestingShare[]>(),direct=new Map<string,InvestingShare>();
     const own=journals.filter(journal=>journal[0]!.source_type==='asset_disposal'&&journal.some(line=>line.cash_role!=='non_cash')).map(journal=>journal[0]!.journal_id);
-    const settling=journals.filter(journal=>['obligation_settlement','document_settlement'].includes(journal[0]!.source_type??'')&&journal[0]!.source_id).map(journal=>journal[0]!.journal_id);
+    const settling=journals.filter(journal=>(['obligation_settlement','document_settlement'].includes(journal[0]!.source_type??'')&&journal[0]!.source_id)||journal[0]!.reversal_of_journal_id).map(journal=>journal[0]!.journal_id);
     if(!own.length&&!settling.length)return{settlements,direct};
     const posted=`posted AS (
       SELECT d.id,j.id journal_id,d.disposal_proceeds proceeds,d.source_sale_document_id document_id,d.source_obligation_id,a.id account_id,a.code,a.name,a.name_ar,a.name_en
@@ -251,18 +255,22 @@ class CashFlowEngine{
       const rows=(await db.query<InvestingLine&{settlement_journal_id:string;payment:string;paid_before:string;gross:string;total:string}>(
         `WITH ${posted}, sold AS (SELECT p.*,COALESCE(p.source_obligation_id,${obligationOf('p.document_id')}) obligation_id FROM posted p),
          settled AS (
-           SELECT s.id,'obligation_settlement' source_type,s.obligation_id,NULL::uuid document_id,s.amount,s.created_at,t.transaction_date FROM obligation_settlements s
+           SELECT s.id,'obligation_settlement' source_type,s.obligation_id,NULL::uuid document_id,s.amount,s.created_at,COALESCE(s.posting_date,t.transaction_date) transaction_date FROM obligation_settlements s
              JOIN bank_transactions t ON t.id=s.bank_transaction_id AND t.company_id=s.company_id WHERE s.company_id=$1 AND s.obligation_id IN (SELECT obligation_id FROM sold)
            UNION ALL
-           SELECT s.id,'document_settlement',${obligationOf('s.document_id')},s.document_id,s.amount,s.created_at,t.transaction_date FROM document_settlements s
+           SELECT s.id,'document_settlement',${obligationOf('s.document_id')},s.document_id,s.amount,s.created_at,COALESCE(s.posting_date,t.transaction_date) FROM document_settlements s
              JOIN bank_transactions t ON t.id=s.bank_transaction_id AND t.company_id=s.company_id WHERE s.company_id=$1 AND EXISTS(SELECT 1 FROM sold)
+           UNION ALL
+           SELECT c.source_id,c.source_type,c.obligation_id,c.document_id,c.amount,c.source_created_at,c.original_date FROM posted_source_corrections c WHERE c.company_id=$1 AND c.source_type IN ('obligation_settlement','document_settlement') AND EXISTS(SELECT 1 FROM sold)
+           UNION ALL
+           SELECT c.reversal_journal_id,'settlement_correction',c.obligation_id,c.document_id,-c.amount,c.created_at,c.reversal_date FROM posted_source_corrections c WHERE c.company_id=$1 AND c.source_type IN ('obligation_settlement','document_settlement') AND EXISTS(SELECT 1 FROM sold)
          ), ordered AS (
            SELECT settled.*,COALESCE(SUM(amount) OVER (PARTITION BY COALESCE(obligation_id,document_id) ORDER BY transaction_date,created_at,id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) paid_before FROM settled
          )
          SELECT j.id settlement_journal_id,s.amount::text payment,s.paid_before::text,
                 COALESCE((SELECT o.original_amount+obligation_adjustment_net(o.id,o.company_id,$3::date) FROM obligations o WHERE o.id=s.obligation_id AND o.company_id=$1),(SELECT d.total_amount FROM documents d WHERE d.id=s.document_id AND d.company_id=$1))::numeric(18,2)::text gross,
                 x.account_id,x.code,x.name,x.name_ar,x.name_en,SUM(x.proceeds)::numeric(18,2)::text total
-           FROM journal_entries j JOIN ordered s ON s.id=j.source_id AND s.source_type=j.source_type
+           FROM journal_entries j JOIN ordered s ON (s.id=j.source_id AND s.source_type=j.source_type) OR (s.id=j.id AND s.source_type='settlement_correction')
            JOIN sold x ON CASE WHEN s.obligation_id IS NOT NULL THEN x.obligation_id=s.obligation_id ELSE x.obligation_id IS NULL AND x.document_id=s.document_id END
           WHERE j.company_id=$1 AND j.id=ANY($2::uuid[])
           GROUP BY j.id,s.amount,s.paid_before,s.obligation_id,s.document_id,x.account_id,x.code,x.name,x.name_ar,x.name_en ORDER BY j.id,x.code`,[companyId,settling,end])).rows;

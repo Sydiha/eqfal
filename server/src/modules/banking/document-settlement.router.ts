@@ -167,7 +167,7 @@ class DocumentSettlementRepository {
 
   async linkedObligation(documentId: string, companyId: string, client: PoolClient): Promise<DocumentObligationRow | null> {
     const { rows } = await client.query<DocumentObligationRow>(
-      "SELECT id,original_amount::text FROM obligations WHERE document_id=$1 AND company_id=$2 AND source_type='document' FOR UPDATE",
+      "SELECT id,original_amount::text FROM obligations WHERE document_id=$1 AND company_id=$2 AND source_type='document' AND corrected_on IS NULL FOR UPDATE",
       [documentId, companyId],
     );
     return rows[0] ?? null;
