@@ -1,3 +1,4 @@
+import { storeEarlierRates } from './helpers/earlier-vat-rate';
 import { randomUUID } from 'crypto';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -43,8 +44,9 @@ describeDatabase('invoice VAT V2.1 purchase recoverability (PostgreSQL)', () => 
   const body = (co: Co, lines: L[], extra: Record<string, unknown> = {}) =>
     ({ counterparty_id: co.supp, issue_date: '2026-03-10', tax_point_date: '2026-03-10', lines, ...extra });
   async function submitted(co: Co, lines: L[]) {
-    const inv = await drafts.create(co.id, creator, 'purchase', parseDraft(body(co, lines)));
+    const inv = await drafts.create(co.id, creator, 'purchase', parseDraft(body(co, lines.map((l) => (l.vat_rate === '5' ? { ...l, vat_rate: '15' } : l)))));
     const sub = await drafts.submit(co.id, creator, inv.id, inv.version);
+    if (lines.some((l) => l.vat_rate === '5')) await storeEarlierRates(pool, inv.id, lines as never);
     return { id: sub.id as string, version: sub.version as number };
   }
   const approve = (co: Co, inv: { id: string; version: number }) => approval.approve(co.id, approver, CAPS, inv.id, inv.version);
@@ -128,7 +130,7 @@ describeDatabase('invoice VAT V2.1 purchase recoverability (PostgreSQL)', () => 
     expect(parse(std(undefined, '50'))).toThrow(/only to partially_recoverable/);
     expect(parse(std('partially_recoverable'))).toThrow(/required/);
     expect(parse(std('needs_review'))).toThrow(/not valid/);
-    expect(parse({ ...zero(), vat_recoverability: 'non_recoverable' })).toThrow(/only to a standard line/);
+    expect(parse({ ...zero(), vat_recoverability: 'non_recoverable' })).toThrow(/only to a line with VAT/);
     // sales lines never carry any recovery
     await expect(drafts.create(co.id, creator, 'sales', parseDraft({ counterparty_id: co.cust, issue_date: '2026-03-10', tax_point_date: '2026-03-10', lines: [std('partially_recoverable', '50')] })))
       .rejects.toMatchObject({ code: 'INVOICE_VALIDATION' });

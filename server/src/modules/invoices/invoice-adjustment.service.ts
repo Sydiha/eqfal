@@ -6,9 +6,10 @@ import { assertAccountingDateWritable, AccountingPeriodClosedError } from '../mo
 import { assertFiscalYearOpen, FiscalYearClosedError } from '../accounting/fiscal-year-posting.guard';
 import { lockVatDates } from '../vat/vat.router';
 import { lockCompanyProfileShared } from '../company-accounting-profile/profile-locks';
-import { fromHalalas, groupInvoiceLines, InvoiceVatGroup, InvoiceVatTreatment, purchaseLineRecoverable, toHalalas } from '../vat/vat-invoice';
+import { CARRIES_VAT, fromHalalas, groupInvoiceLines, InvoiceVatGroup, InvoiceVatTreatment, recoverableOf, toHalalas } from '../vat/vat-invoice';
+import { purchaseLineCost, resolveNoteLines } from './purchase-lines';
 import { loadValidMappings, requiredKeys } from './invoice-account-mapping.service';
-import { computeLine, formatMoney, InvoiceMathError, parseRecoverablePercent } from './invoice-math';
+import { computeLine, formatMoney, importVat, InvoiceMathError, reverseCharge, parseRecoverablePercent } from './invoice-math';
 import { InvoiceError } from './invoice.service';
 
 /**
@@ -32,7 +33,7 @@ export const ADJUSTMENT_VOID_CAPABILITIES = ['invoice.adjust_void'] as const;
 
 type Direction = 'sales' | 'purchase';
 type NoteType = 'credit' | 'debit';
-const TREATMENTS = ['standard', 'zero_rated', 'exempt', 'out_of_scope'] as const;
+const TREATMENTS = ['standard', 'zero_rated', 'exempt', 'out_of_scope', 'reverse_charge', 'import'] as const;
 const RECOVERABILITIES = ['fully_recoverable', 'non_recoverable', 'partially_recoverable'] as const;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -60,6 +61,7 @@ const textOf = (x: unknown, field: string, max: number, required: boolean): stri
 type NoteLine = {
   description: string; vat_treatment: InvoiceVatTreatment; treatment_note: string | null; vat_rate: string;
   net_amount: string; vat_amount: string; total_amount: string; vat_recoverability: string | null; vat_recoverable_percent: string | null;
+  invoice_line_id: string | null; vat_base_amount: string | null; self_vat_rate: string | null; self_vat_amount: string | null;
 };
 export type AdjustmentInput = {
   adjustment_type?: NoteType; external_number: string; adjustment_date: string; reason: string; notes: string | null; source_document_id: string | null;
@@ -79,22 +81,26 @@ export function parseAdjustment(body: unknown, mode: 'create' | 'update'): Adjus
   let subtotal = 0n, vat = 0n;
   const lines = body.lines.map((raw, i): NoteLine => {
     if (!isObject(raw)) throw invalid(`lines[${i}] must be an object`);
-    onlyKeys(raw, ['description', 'vat_treatment', 'treatment_note', 'vat_rate', 'net_amount', 'vat_recoverability', 'vat_recoverable_percent'], `lines[${i}]`);
+    onlyKeys(raw, ['description', 'vat_treatment', 'treatment_note', 'vat_rate', 'net_amount', 'vat_recoverability', 'vat_recoverable_percent', 'vat_base_amount', 'invoice_line_id'], `lines[${i}]`);
     const treatment = raw.vat_treatment;
     if (typeof treatment !== 'string' || !(TREATMENTS as readonly string[]).includes(treatment)) throw invalid(`lines[${i}].vat_treatment is required and must be a valid treatment`);
     let amounts;
-    try { amounts = computeLine({ quantity: '1', unit_price: raw.net_amount, vat_rate: raw.vat_rate }); } catch (error) {
+    try {
+      amounts = computeLine({ quantity: '1', unit_price: treatment === 'import' ? raw.net_amount ?? '0' : raw.net_amount, vat_rate: raw.vat_rate });
+      if (treatment === 'reverse_charge') amounts = reverseCharge(amounts);
+      if (treatment === 'import') amounts = importVat(amounts, raw.vat_base_amount); else if (raw.vat_base_amount != null) throw new InvoiceMathError('vat_base_amount applies only to import VAT');
+    } catch (error) {
       if (error instanceof InvoiceMathError) throw invalid(`lines[${i}]: ${error.message}`);
       throw error;
     }
-    if (amounts.net <= 0n) throw invalid(`lines[${i}].net_amount must be greater than zero`);
+    if (treatment !== 'import' && amounts.net <= 0n) throw invalid(`lines[${i}].net_amount must be greater than zero`);
     if (treatment === 'standard' && !(Number(amounts.vat_rate) > 0)) throw invalid(`lines[${i}]: a standard line needs a VAT rate above zero`);
-    if (treatment !== 'standard' && Number(amounts.vat_rate) !== 0) throw invalid(`lines[${i}]: this treatment carries no VAT, so vat_rate must be 0`);
+    if (treatment !== 'standard' && treatment !== 'import' && Number(amounts.vat_rate) !== 0) throw invalid(`lines[${i}]: this treatment carries no VAT, so vat_rate must be 0`);
     const recoverability = raw.vat_recoverability == null ? null : raw.vat_recoverability;
     let percent: string | null = null;
     if (recoverability !== null) {
       if (typeof recoverability !== 'string' || !(RECOVERABILITIES as readonly string[]).includes(recoverability)) throw invalid(`lines[${i}].vat_recoverability is not valid`);
-      if (treatment !== 'standard') throw invalid(`lines[${i}]: vat_recoverability applies only to a standard line`);
+      if (!CARRIES_VAT.includes(treatment)) throw invalid(`lines[${i}]: vat_recoverability applies only to a line with VAT`);
     }
     if (recoverability === 'partially_recoverable') {
       if (raw.vat_recoverable_percent == null) throw invalid(`lines[${i}].vat_recoverable_percent is required for partially_recoverable`);
@@ -103,12 +109,15 @@ export function parseAdjustment(body: unknown, mode: 'create' | 'update'): Adjus
         throw error;
       }
     } else if (raw.vat_recoverable_percent != null) throw invalid(`lines[${i}].vat_recoverable_percent applies only to partially_recoverable`);
+    const invoiceLineId = raw.invoice_line_id == null ? null : raw.invoice_line_id;
+    if (invoiceLineId !== null && (typeof invoiceLineId !== 'string' || !UUID.test(invoiceLineId))) throw invalid(`lines[${i}].invoice_line_id must be a UUID`);
     subtotal += amounts.net; vat += amounts.vat;
     return {
       description: textOf(raw.description, `lines[${i}].description`, 500, true)!, vat_treatment: treatment as InvoiceVatTreatment,
       treatment_note: textOf(raw.treatment_note, `lines[${i}].treatment_note`, 500, false), vat_rate: amounts.vat_rate,
       net_amount: amounts.net_amount, vat_amount: amounts.vat_amount, total_amount: amounts.total_amount,
       vat_recoverability: recoverability as string | null, vat_recoverable_percent: percent,
+      invoice_line_id: invoiceLineId as string | null, vat_base_amount: amounts.vat_base_amount, self_vat_rate: amounts.self_vat_rate, self_vat_amount: amounts.self_vat_amount,
     };
   });
   const documentId = body.source_document_id == null ? null : body.source_document_id;
@@ -140,7 +149,8 @@ const zero = (): Bucket => ({ net: 0n, vat: 0n, rec: 0n });
 /** Recoverable VAT (halalas) of a note line from its EXPLICIT statement; sales have none. null = missing/incoherent statement. */
 function lineRecoverable(direction: Direction, line: NoteLine): bigint | null {
   if (direction === 'sales') return line.vat_recoverability === null && line.vat_recoverable_percent === null ? 0n : null;
-  return purchaseLineRecoverable({ vat_treatment: line.vat_treatment, vat_amount: line.vat_amount, vat_recoverability: line.vat_recoverability, vat_recoverable_percent: line.vat_recoverable_percent });
+  const supplier = recoverableOf(line, 'supplier'), own = recoverableOf(line, 'self');
+  return supplier === null || own === null ? null : supplier + own;
 }
 
 function noteBuckets(direction: Direction, lines: NoteLine[]): Map<string, Bucket> {
@@ -151,7 +161,7 @@ function noteBuckets(direction: Direction, lines: NoteLine[]): Map<string, Bucke
       ? 'Sales VAT has no recoverability'
       : 'Every standard-rated purchase note line needs an explicit, valid VAT recoverability (and a percent when partial)');
     const bucket = map.get(key(line.vat_treatment, line.vat_rate)) ?? zero();
-    bucket.net += toHalalas(line.net_amount); bucket.vat += toHalalas(line.vat_amount); bucket.rec += rec;
+    bucket.net += toHalalas(line.vat_base_amount ?? line.net_amount); bucket.vat += toHalalas(line.self_vat_amount ?? line.vat_amount); bucket.rec += rec;
     map.set(key(line.vat_treatment, line.vat_rate), bucket);
   }
   return map;
@@ -201,7 +211,8 @@ export class InvoiceAdjustmentService {
        WHERE a.id = $1 AND a.company_id = $2`, [id, companyId])).rows[0];
     if (!header) return null;
     const lines = (await client.query(
-      `SELECT line_number, description, vat_treatment, treatment_note, vat_rate::text, net_amount::text, vat_amount::text, total_amount::text, vat_recoverability, vat_recoverable_percent::text
+      `SELECT line_number, description, vat_treatment, treatment_note, vat_rate::text, net_amount::text, vat_amount::text, total_amount::text, vat_recoverability, vat_recoverable_percent::text,
+              invoice_line_id, vat_base_amount::text, self_vat_rate::text, self_vat_amount::text
        FROM invoice_adjustment_lines WHERE adjustment_id = $1 AND company_id = $2 ORDER BY line_number`, [id, companyId])).rows;
     const { journal_id, journal_status, ...rest } = header;
     return { ...rest, journal: journal_id ? { id: journal_id, status: journal_status } : null, lines } as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -253,6 +264,7 @@ export class InvoiceAdjustmentService {
     // Per-group caps against what EXISTS on the original VAT snapshot. No group on the original = unsupported (no new rate or treatment is invented).
     const { originalGroups, remaining } = await this.remainingByGroup(client, companyId, invoiceId, excludeId);
     const buckets = noteBuckets(original.direction, input.lines);
+    if (original.direction === 'sales' && input.lines.some((l) => l.invoice_line_id || l.vat_treatment === 'reverse_charge' || l.vat_treatment === 'import')) throw invalid('invoice_line_id, reverse charge and import VAT apply only to purchase notes');
     for (const [k, b] of buckets) {
       const left = remaining.get(k);
       if (!originalGroups.has(k) || !left) throw conflict('INVOICE_ADJUSTMENT_GROUP_UNSUPPORTED', `The original invoice has no VAT group ${k.replace('|', ' at ')}%; a note cannot introduce a new treatment or rate`);
@@ -260,19 +272,20 @@ export class InvoiceAdjustmentService {
         throw conflict('INVOICE_ADJUSTMENT_EXCEEDS_ORIGINAL', `The credit exceeds what remains of the original invoice for VAT group ${k.replace('|', ' at ')}%`);
       }
     }
+    const targets = original.direction === 'purchase' ? await resolveNoteLines(client, companyId, invoiceId, type, excludeId, input.lines) : [];
     // The part of a credit above what is still owed (a paid invoice) becomes a balance of the counterparty, refunded or offset later (approve()).
     const open = toHalalas(obligation.original_amount) + toHalalas(obligation.net) - toHalalas(obligation.paid), total = toHalalas(input.totals.total_amount);
     const excess = type === 'credit' && total > open ? total - (open > 0n ? open : 0n) : 0n;
-    const reported = [...buckets.values()].reduce((sum, b) => sum + (original.direction === 'sales' ? b.vat : b.rec), 0n);
+    const reported = [...buckets.values()].reduce((sum, b) => sum + (original.direction === 'sales' ? b.vat : b.rec), 0n) + input.lines.reduce((sum, l) => sum + toHalalas(l.self_vat_amount), 0n);
     await this.assertOpenVatPeriod(client, companyId, input.adjustment_date, reported > 0n);
-    return { original, obligation, excess };
+    return { original, obligation, excess, targets };
   }
 
   /** Original VAT groups of an invoice and what remains of each after the other APPROVED notes (debit +, credit -). Reads only; the caller owns the locks. */
   private async remainingByGroup(client: PoolClient, companyId: string, invoiceId: string, excludeId: string | null) {
     const originalGroups = new Map<string, Bucket>();
     for (const g of (await client.query<{ vat_treatment: string; vat_rate: string; taxable_amount: string; vat_amount: string; recoverable_vat_amount: string | null }>(
-      `SELECT g.vat_treatment, g.vat_rate::text, g.taxable_amount::text, g.vat_amount::text, g.recoverable_vat_amount::text
+      `SELECT g.vat_treatment, g.vat_rate::text, COALESCE(g.vat_base_amount, g.taxable_amount)::text taxable_amount, (g.vat_amount + g.self_vat_amount)::text vat_amount, (g.recoverable_vat_amount + g.self_recoverable_vat_amount)::text recoverable_vat_amount
        FROM invoice_vat_review_groups g JOIN invoice_vat_reviews r ON r.id = g.review_id AND r.company_id = g.company_id
        WHERE r.invoice_id = $1 AND r.company_id = $2`, [invoiceId, companyId])).rows) {
       originalGroups.set(key(g.vat_treatment, g.vat_rate), { net: toHalalas(g.taxable_amount), vat: toHalalas(g.vat_amount), rec: toHalalas(g.recoverable_vat_amount) });
@@ -280,8 +293,8 @@ export class InvoiceAdjustmentService {
     if (!originalGroups.size) throw conflict('INVOICE_ADJUSTMENT_ORIGINAL_UNSUPPORTED', 'The original invoice has no reviewed VAT snapshot');
     const remaining = new Map([...originalGroups].map(([k, b]) => [k, { ...b }]));
     for (const row of (await client.query<{ adjustment_type: NoteType; vat_treatment: string; vat_rate: string; net: string; vat: string; rec: string | null }>(
-      `SELECT a.adjustment_type, l.vat_treatment, l.vat_rate::text, SUM(l.net_amount)::text AS net, SUM(l.vat_amount)::text AS vat,
-              SUM(line_recoverable(a.direction, l.vat_treatment, l.vat_amount, l.vat_recoverability, l.vat_recoverable_percent))::text AS rec
+      `SELECT a.adjustment_type, l.vat_treatment, l.vat_rate::text, SUM(COALESCE(l.vat_base_amount, l.net_amount))::text AS net, SUM(COALESCE(l.self_vat_amount, l.vat_amount))::text AS vat,
+              SUM(line_recoverable(a.direction, CASE WHEN l.self_vat_amount IS NULL THEN l.vat_treatment ELSE 'standard' END, COALESCE(l.self_vat_amount, l.vat_amount), l.vat_recoverability, l.vat_recoverable_percent))::text AS rec
        FROM invoice_adjustments a JOIN invoice_adjustment_lines l ON l.adjustment_id = a.id AND l.company_id = a.company_id
        WHERE a.original_invoice_id = $1 AND a.company_id = $2 AND a.status = 'approved' AND ($3::uuid IS NULL OR a.id <> $3)
        GROUP BY a.adjustment_type, l.vat_treatment, l.vat_rate`, [invoiceId, companyId, excludeId])).rows) {
@@ -316,14 +329,16 @@ export class InvoiceAdjustmentService {
     if (linkedInvoice.rowCount || (linkedNote && linkedNote.adjustment_id !== selfId)) throw conflict('INVOICE_SOURCE_ALREADY_LINKED', 'The document is already linked to an invoice or another note');
   }
 
-  private async writeChildren(client: PoolClient, companyId: string, id: string, actorUserId: string, input: AdjustmentInput) {
+  private async writeChildren(client: PoolClient, companyId: string, id: string, actorUserId: string, input: AdjustmentInput, targets: Array<{ invoice_line_id: string | null }>) {
     let n = 0;
     for (const line of input.lines) {
       n += 1;
       await client.query(
-        `INSERT INTO invoice_adjustment_lines (company_id, adjustment_id, line_number, description, vat_treatment, treatment_note, vat_rate, net_amount, vat_amount, total_amount, vat_recoverability, vat_recoverable_percent)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-        [companyId, id, n, line.description, line.vat_treatment, line.treatment_note, line.vat_rate, line.net_amount, line.vat_amount, line.total_amount, line.vat_recoverability, line.vat_recoverable_percent]);
+        `INSERT INTO invoice_adjustment_lines (company_id, adjustment_id, line_number, description, vat_treatment, treatment_note, vat_rate, net_amount, vat_amount, total_amount, vat_recoverability, vat_recoverable_percent,
+           invoice_line_id, vat_base_amount, self_vat_rate, self_vat_amount)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+        [companyId, id, n, line.description, line.vat_treatment, line.treatment_note, line.vat_rate, line.net_amount, line.vat_amount, line.total_amount, line.vat_recoverability, line.vat_recoverable_percent,
+          targets[n - 1]?.invoice_line_id ?? null, line.vat_base_amount, line.self_vat_rate, line.self_vat_amount]);
     }
     if (input.source_document_id) {
       await client.query('INSERT INTO invoice_adjustment_source_links (company_id, adjustment_id, document_id, created_by_user_id) VALUES ($1,$2,$3,$4)', [companyId, id, input.source_document_id, actorUserId]);
@@ -337,7 +352,7 @@ export class InvoiceAdjustmentService {
       // Serialize registrations on the same invoice so duplicate checks and caps see each other.
       const inv = (await client.query<{ direction: Direction; counterparty_id: string }>('SELECT direction, counterparty_id FROM invoices WHERE id = $1 AND company_id = $2 FOR UPDATE', [invoiceId, companyId])).rows[0];
       if (!inv) throw new InvoiceError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
-      await this.validate(client, companyId, invoiceId, type, input, null);
+      const { targets } = await this.validate(client, companyId, invoiceId, type, input, null);
       await assertAccountingDateWritable(companyId, input.adjustment_date, client);
       await this.checkReferences(client, companyId, input, null);
       const id = (await client.query<{ id: string }>(
@@ -346,7 +361,7 @@ export class InvoiceAdjustmentService {
          VALUES ($1,$2,$3,$4,'draft',$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
         [companyId, invoiceId, inv.direction, type, input.adjustment_date, input.totals.subtotal_amount, input.totals.vat_amount, input.totals.total_amount, input.reason,
           actorUserId, input.external_number, inv.counterparty_id, input.notes])).rows[0]!.id;
-      await this.writeChildren(client, companyId, id, actorUserId, input);
+      await this.writeChildren(client, companyId, id, actorUserId, input, targets);
       const after = await this.read(client, companyId, id);
       await this.audit.logEvent({ company_id: companyId, actor_user_id: actorUserId, action: 'invoice.adjustment.create', entity_type: 'invoice_adjustment', entity_id: id, before_data: null, after_data: after as never }, client);
       return after!;
@@ -451,7 +466,7 @@ export class InvoiceAdjustmentService {
     return this.tx(async (client) => {
       const current = await this.lockDraft(client, companyId, id, expectedVersion);
       await client.query('SELECT 1 FROM invoices WHERE id = $1 AND company_id = $2 FOR UPDATE', [current.original_invoice_id, companyId]);
-      await this.validate(client, companyId, current.original_invoice_id, current.adjustment_type, input, id);
+      const { targets } = await this.validate(client, companyId, current.original_invoice_id, current.adjustment_type, input, id);
       await assertAccountingDateWritable(companyId, input.adjustment_date, client);
       await this.checkReferences(client, companyId, input, id);
       const before = await this.read(client, companyId, id);
@@ -461,7 +476,7 @@ export class InvoiceAdjustmentService {
         `UPDATE invoice_adjustments SET adjustment_date=$3, subtotal_amount=$4, vat_amount=$5, total_amount=$6, reason=$7, external_number=$8, notes=$9, version=version+1, updated_at=NOW()
          WHERE id=$1 AND company_id=$2 AND status='draft'`,
         [id, companyId, input.adjustment_date, input.totals.subtotal_amount, input.totals.vat_amount, input.totals.total_amount, input.reason, input.external_number, input.notes]);
-      await this.writeChildren(client, companyId, id, actorUserId, input);
+      await this.writeChildren(client, companyId, id, actorUserId, input, targets);
       const after = await this.read(client, companyId, id);
       await this.audit.logEvent({ company_id: companyId, actor_user_id: actorUserId, action: 'invoice.adjustment.update', entity_type: 'invoice_adjustment', entity_id: id, before_data: before as never, after_data: after as never }, client);
       return after!;
@@ -494,7 +509,8 @@ export class InvoiceAdjustmentService {
       const invoice = (await client.query<{ direction: Direction }>('SELECT direction FROM invoices WHERE id = $1 AND company_id = $2 FOR UPDATE', [note.original_invoice_id, companyId])).rows[0];
       if (!invoice) throw new InvoiceError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
       const lines = (await client.query<NoteLine>(
-        `SELECT description, vat_treatment, treatment_note, vat_rate::text, net_amount::text, vat_amount::text, total_amount::text, vat_recoverability, vat_recoverable_percent::text
+        `SELECT description, vat_treatment, treatment_note, vat_rate::text, net_amount::text, vat_amount::text, total_amount::text, vat_recoverability, vat_recoverable_percent::text,
+                invoice_line_id, vat_base_amount::text, self_vat_rate::text, self_vat_amount::text
          FROM invoice_adjustment_lines WHERE adjustment_id = $1 AND company_id = $2 ORDER BY line_number`, [id, companyId])).rows;
       const input: AdjustmentInput = { external_number: note.external_number, adjustment_date: note.adjustment_date, reason: note.reason, notes: note.notes, source_document_id: null, lines,
         totals: { subtotal_amount: note.subtotal_amount, vat_amount: note.vat_amount, total_amount: note.total_amount } };
@@ -511,7 +527,7 @@ export class InvoiceAdjustmentService {
       await assertAccountingDateWritable(companyId, note.adjustment_date, client);
       // The obligation row is the serialization point shared with settlement: caps and outstanding are read AFTER this lock.
       await client.query("SELECT 1 FROM obligations WHERE invoice_id = $1 AND company_id = $2 AND source_type = 'invoice' FOR UPDATE", [note.original_invoice_id, companyId]);
-      const { excess } = await this.validate(client, companyId, note.original_invoice_id, note.adjustment_type, input, id);
+      const { excess, targets } = await this.validate(client, companyId, note.original_invoice_id, note.adjustment_type, input, id);
       const creditType = invoice.direction === 'sales' ? 'liability' : 'asset';
       if (excess > 0n && !creditAccountId) {
         throw new InvoiceError(409, 'INVOICE_ADJUSTMENT_CREDIT_ACCOUNT_REQUIRED', `The credit exceeds what is still owed by ${fromHalalas(excess)}: choose the account that carries this balance`, { excess_amount: fromHalalas(excess), account_type: creditType });
@@ -531,19 +547,25 @@ export class InvoiceAdjustmentService {
       // Accounting (owner mappings; nothing is inferred). Sales: Dr receivable / Cr revenue / Cr VAT_OUTPUT. Purchase: Dr expense / Dr VAT_INPUT (recoverable part) /
       // Cr payable, where non-recoverable VAT is part of the expense. A credit note is the exact mirror image; a debit note follows the original invoice's direction.
       const direction = invoice.direction;
-      const recoverableOf = lines.map((l) => lineRecoverable(direction, l) ?? 0n);
-      const groups: InvoiceVatGroup[] = groupInvoiceLines(lines.map((l, i) => ({ ...l, recoverable_vat_halalas: direction === 'purchase' ? recoverableOf[i] : undefined })));
-      const recoverableTotal = recoverableOf.reduce((s, r) => s + r, 0n);
+      const recoverable = lines.map((l) => (direction === 'purchase' ? recoverableOf(l, 'supplier') ?? 0n : 0n)), own = lines.map((l) => (direction === 'purchase' ? recoverableOf(l, 'self') ?? 0n : 0n));
+      const selfVat = lines.reduce((s, l) => s + toHalalas(l.self_vat_amount), 0n), costs = direction === 'purchase' ? lines.map((l) => purchaseLineCost(l) ?? 0n) : [];
+      const groups: InvoiceVatGroup[] = groupInvoiceLines(lines.map((l, i) => ({ ...l, recoverable_vat_halalas: direction === 'purchase' ? recoverable[i] : undefined, self_recoverable_vat_halalas: own[i] })));
+      const recoverableTotal = [...recoverable, ...own].reduce((s, r) => s + r, 0n);
       const mapped = await loadValidMappings(client, companyId);
-      const needed = requiredKeys(direction, direction === 'sales' ? toHalalas(note.vat_amount) > 0n : recoverableTotal > 0n);
+      const needed = requiredKeys(direction, direction === 'sales' ? toHalalas(note.vat_amount) > 0n : recoverableTotal > 0n).filter((k) => k !== 'purchase_expense' || targets.some((x, i) => !x.account_id && costs[i]! > 0n));
+      if (selfVat > 0n) needed.push('vat_output');
       const missing = needed.filter((k) => !mapped[k]);
       if (missing.length) throw conflict('INVOICE_MAPPING_MISSING', `Missing or invalid account mappings: ${missing.join(', ')}`);
-      const vatGroups = groups.filter((g) => g.vat_treatment === 'standard' && toHalalas(direction === 'sales' ? g.vat_amount : g.recoverable_vat_amount) > 0n);
+      const inputOf = (g: InvoiceVatGroup) => (g.vat_treatment === 'reverse_charge' ? g.self_recoverable_vat_amount! : g.recoverable_vat_amount!);
+      const vatGroups = groups.filter((g) => CARRIES_VAT.includes(g.vat_treatment) && toHalalas(direction === 'sales' ? g.vat_amount : inputOf(g)) > 0n);
+      const costByAccount = new Map<string, bigint>();
+      for (const [i, cost] of costs.entries()) if (cost > 0n) costByAccount.set(targets[i]!.account_id ?? mapped.purchase_expense!, (costByAccount.get(targets[i]!.account_id ?? mapped.purchase_expense!) ?? 0n) + cost);
       const natural: Array<[string, string, string, string | null]> = direction === 'sales'
         ? [[mapped.receivable!, note.total_amount, '0', null], [mapped.sales_revenue!, '0', note.subtotal_amount, null],
           ...vatGroups.map((g) => [mapped.vat_output!, '0', g.vat_amount, 'VAT_OUTPUT'] as [string, string, string, string])]
-        : [[mapped.purchase_expense!, fromHalalas(toHalalas(note.subtotal_amount) + toHalalas(note.vat_amount) - recoverableTotal), '0', null],
-          ...vatGroups.map((g) => [mapped.vat_input!, g.recoverable_vat_amount!, '0', 'VAT_INPUT'] as [string, string, string, string]),
+        : [...[...costByAccount].map(([account, cost]) => [account, fromHalalas(cost), '0', null] as [string, string, string, null]),
+          ...vatGroups.map((g) => [mapped.vat_input!, inputOf(g), '0', 'VAT_INPUT'] as [string, string, string, string]),
+          ...(selfVat > 0n ? [[mapped.vat_output!, '0', fromHalalas(selfVat), 'VAT_OUTPUT'] as [string, string, string, string]] : []),
           [mapped.payable!, '0', note.total_amount, null]];
       const journalLines = note.adjustment_type === 'credit' ? natural.map(([a, d, c, m]) => [a, c, d, m] as [string, string, string, string | null]) : natural;
 
@@ -562,7 +584,7 @@ export class InvoiceAdjustmentService {
           [companyId, journal.id, account, debit, credit, i + 1, memo]);
       }
       const balanced = (await client.query<{ ok: boolean }>(
-        'SELECT SUM(debit) = SUM(credit) AND SUM(debit) = $3::numeric AS ok FROM journal_lines WHERE journal_entry_id = $1 AND company_id = $2', [journal.id, companyId, note.total_amount])).rows[0]!.ok;
+        'SELECT SUM(debit) = SUM(credit) AND SUM(debit) = $3::numeric AS ok FROM journal_lines WHERE journal_entry_id = $1 AND company_id = $2', [journal.id, companyId, fromHalalas(toHalalas(note.total_amount) + selfVat)])).rows[0]!.ok;
       if (!balanced) throw new Error('Note draft journal is not balanced');
 
       const creditJournalId = excess > 0n ? await this.createCreditBalance(client, companyId, actorUserId, { ...note, fiscal_year_id: fiscalYearId }, fromHalalas(excess), mapped[direction === 'sales' ? 'receivable' : 'payable']!, creditAccountId!, label) : null;

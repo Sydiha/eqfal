@@ -52,6 +52,22 @@ export class VatCorrectionService {
     throw refuse('VAT_CORRECTION_NOTHING_TO_CORRECT', 'The ledger already agrees with the reported VAT of this item');
   }
 
+  /** Accounts of the entries that recognised the item, without VAT, bank and cash accounts, and without the receivable or payable (the total owed was right). Empty when nothing was posted. */
+  private async originalAccounts(client: PoolClient, companyId: string, type: VatSubjectType, id: string): Promise<Array<{ id: string; code: string }>> {
+    const entries = { journal: 'j.id=$2',
+      invoice_adjustment: "j.source_type='invoice_adjustment' AND j.source_id=$2",
+      invoice: "j.source_type='obligation' AND j.source_id IN (SELECT o.id FROM obligations o WHERE o.company_id=$1 AND o.invoice_id=$2)",
+      document: `(j.source_type='obligation' AND j.source_id IN (SELECT o.id FROM obligations o WHERE o.company_id=$1 AND o.document_id=$2 AND o.corrected_on IS NULL))
+        OR (j.source_type='custody_allocation' AND j.source_id IN (SELECT x.id FROM custody_document_allocations x WHERE x.company_id=$1 AND x.document_id=$2)) OR (j.source_type='personal_payment' AND j.source_id IN (SELECT q.id FROM personal_payments q WHERE q.company_id=$1 AND q.document_id=$2))` }[type];
+    return (await client.query<{ id: string; code: string }>(
+      `SELECT a.id,a.code,a.name,a.name_ar,a.name_en,a.account_type FROM accounts a WHERE a.company_id=$1 AND a.is_active AND a.cash_role='non_cash' AND NOT EXISTS(SELECT 1 FROM vat_accounts v WHERE v.company_id=a.company_id AND v.account_id=a.id)
+          AND NOT EXISTS(SELECT 1 FROM bank_account_ledger_links b WHERE b.company_id=a.company_id AND b.account_id=a.id)
+          AND EXISTS(SELECT 1 FROM journal_entries j JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id WHERE j.company_id=$1 AND j.status='posted' AND (${entries}) AND l.account_id=a.id
+            AND ($3 OR NOT (EXISTS(SELECT 1 FROM invoice_account_mappings m WHERE m.company_id=a.company_id AND m.account_id=a.id AND m.mapping_key IN ('receivable','payable'))
+              OR EXISTS(SELECT 1 FROM obligations o WHERE o.company_id=$1 AND j.source_type='obligation' AND o.id=j.source_id AND CASE o.direction WHEN 'payable' THEN l.credit ELSE l.debit END=o.original_amount)
+              OR j.source_type IN ('custody_allocation','personal_payment') AND l.credit>0))) ORDER BY a.code`, [companyId, id, type === 'journal'])).rows;
+  }
+
   private async offsetAccount(client: PoolClient, companyId: string, id: string, type: VatSubjectType, subjectId: string) {
     const account = (await client.query<{ account_type: string; ok: boolean; control: boolean }>(
       `SELECT a.account_type,a.is_active AND a.cash_role='non_cash' AND NOT EXISTS(SELECT 1 FROM vat_accounts v WHERE v.company_id=a.company_id AND v.account_id=a.id)
@@ -62,6 +78,10 @@ export class VatCorrectionService {
          FROM accounts a WHERE a.id=$1 AND a.company_id=$2`, [id, companyId, subjectId])).rows[0];
     // The total owed by or to the other party was right: only the split between VAT and the net amount was wrong.
     if (!account?.ok || (account.control && type !== 'journal')) throw new VatCorrectionError(400, 'VAT_CORRECTION_OFFSET_INVALID', 'Choose the income, expense or balance account that carried the VAT; not a VAT, bank, receivable or payable account');
+    const original = await this.originalAccounts(client, companyId, type, subjectId);
+    if (original.length && !original.some((x) => x.id === id)) {
+      throw new VatCorrectionError(400, 'VAT_CORRECTION_OFFSET_NOT_ORIGINAL', 'Choose an account of the original entry: the correction moves the amount between that account and VAT', { accounts: original.map((x) => x.code).join(', ') });
+    }
     return account;
   }
 
@@ -81,7 +101,7 @@ export class VatCorrectionService {
       const offset = offsetAccountId && plan.offset !== 0n ? { account_id: offsetAccountId, income: isIncomeAccount((await this.offsetAccount(client, companyId, offsetAccountId, type, id)).account_type) } : null;
       const amount = (x: bigint) => ({ debit: x > 0n ? fromHalalas(x) : '0.00', credit: x < 0n ? fromHalalas(-x) : '0.00' });
       const accounts = new Map((await client.query<{ id: string }>('SELECT id,code,name,name_ar,name_en FROM accounts WHERE company_id=$1 AND id=ANY($2::uuid[])', [companyId, plan.vatLines.map((x) => x.account_id)])).rows.map((x) => [x.id, x]));
-      return { item: plan.item, vat_lines: plan.vatLines.map((x) => ({ account: accounts.get(x.account_id) ?? null, ...amount(x.amount) })), offset: plan.offset === 0n ? null : amount(plan.offset),
+      return { item: plan.item, vat_lines: plan.vatLines.map((x) => ({ account: accounts.get(x.account_id) ?? null, ...amount(x.amount) })), offset: plan.offset === 0n ? null : amount(plan.offset), offset_accounts: plan.offset === 0n ? [] : await this.originalAccounts(client, companyId, type, id),
         prior_period: plan.errorYear && { fiscal_year_id: plan.errorYear.id, name: plan.errorYear.name, material_needs_retained_earnings: offset?.income ?? null, required_restatements: (await this.required(client, companyId, plan, offset, today)).view } };
     } finally { await client.query('ROLLBACK').catch(() => undefined); client.release(); }
   }

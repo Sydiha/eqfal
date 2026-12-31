@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import { expectedVatLines, fromHalalas, InvoiceReconciliationStatus, InvoiceVatDirection, InvoiceVatGroup, toHalalas } from './vat-invoice';
+import { cleanGroup, expectedSelfOutput, expectedVatLines, fromHalalas, selfOutputIsExact, InvoiceReconciliationStatus, InvoiceVatDirection, InvoiceVatGroup, toHalalas } from './vat-invoice';
 
 /**
  * VAT side of externally issued credit / debit notes (F4 completion). Approved notes are reported by their issue date (== tax date): a credit note
@@ -15,6 +15,8 @@ export interface VatInvoiceAdjustmentRow {
   total_amount: string; taxable_amount: string; vat_amount: string;
   /** Purchases only: recoverable input VAT stated on the note (explicit per line). */
   recoverable_vat_amount?: string;
+  /** Reverse charge, present only when the note has any. */
+  self_vat_amount?: string; self_recoverable_vat_amount?: string;
   journal_entry_id: string | null; journal_status: 'draft' | 'posted' | null; ledger_vat_amount: string | null;
   reconciliation_status: InvoiceReconciliationStatus; groups: InvoiceVatGroup[];
 }
@@ -35,12 +37,13 @@ function vatSide(direction: InvoiceVatDirection, type: AdjustmentType) {
 }
 
 const GROUPS_SQL = `SELECT a.id adjustment_id, l.vat_treatment, l.vat_rate::text vat_rate, COUNT(*)::int line_count, SUM(l.net_amount)::text taxable_amount, SUM(l.vat_amount)::text vat_amount,
-  SUM(line_recoverable(a.direction, l.vat_treatment, l.vat_amount, l.vat_recoverability, l.vat_recoverable_percent))::text recoverable_vat_amount
+  SUM(line_recoverable(a.direction, l.vat_treatment, l.vat_amount, l.vat_recoverability, l.vat_recoverable_percent))::text recoverable_vat_amount, SUM(l.self_vat_amount)::text self_vat_amount,
+  (SUM(line_recoverable(a.direction, 'standard', l.self_vat_amount, l.vat_recoverability, l.vat_recoverable_percent)) FILTER (WHERE l.self_vat_amount IS NOT NULL))::text self_recoverable_vat_amount, SUM(l.vat_base_amount)::text vat_base_amount
   FROM invoice_adjustments a JOIN invoice_adjustment_lines l ON l.adjustment_id=a.id AND l.company_id=a.company_id
   WHERE a.company_id=$1 AND a.id = ANY($2::uuid[]) GROUP BY a.id, l.vat_treatment, l.vat_rate ORDER BY l.vat_treatment, l.vat_rate`;
 
 function toGroups(direction: InvoiceVatDirection, rows: Array<InvoiceVatGroup & { recoverable_vat_amount: string | null }>): InvoiceVatGroup[] {
-  return rows.map(({ recoverable_vat_amount, ...g }) => (direction === 'purchase' ? { ...g, recoverable_vat_amount: recoverable_vat_amount ?? '0.00' } : g));
+  return rows.map((g) => cleanGroup({ ...g, recoverable_vat_amount: direction === 'purchase' ? g.recoverable_vat_amount ?? '0.00' : undefined }));
 }
 
 /** Approved notes dated in [start,end], with their exact reconciliation against their own POSTED journal. */
@@ -74,13 +77,14 @@ export async function loadInvoiceAdjustmentVat(db: QueryRunner, companyId: strin
       original_invoice_id: note.original_invoice_id, original_internal_number: note.original_internal_number, adjustment_date: note.adjustment_date, tax_date: note.adjustment_date,
       total_amount: note.total_amount, taxable_amount: note.subtotal_amount, vat_amount: note.vat_amount,
       ...(note.direction === 'purchase' ? { recoverable_vat_amount: fromHalalas(recoverable) } : {}),
+      ...(expectedSelfOutput(own).length ? { self_vat_amount: fromHalalas(own.reduce((s, g) => s + toHalalas(g.self_vat_amount), 0n)), self_recoverable_vat_amount: fromHalalas(own.reduce((s, g) => s + toHalalas(g.self_recoverable_vat_amount), 0n)) } : {}),
       journal_entry_id: journal?.id ?? null, journal_status: journal?.status ?? null, groups: own,
     };
     if (!journal || journal.status !== 'posted') return { ...base, ledger_vat_amount: null, reconciliation_status: 'missing_posted_journal' as const };
     const lines = memoLines.filter((l) => l.journal_entry_id === journal.id);
     const vatLines = lines.filter((l) => l.memo === side.memo);
     const ledger = vatLines.length ? fromHalalas(vatLines.reduce((sum, l) => sum + side.amount(l), 0n)) : null;
-    const wrong = lines.some((l) => l.memo === side.other) || vatLines.some((l) => !(l.account_type === side.accountType && side.amount(l) > 0n && side.offside(l) === 0n));
+    const wrong = (note.direction === 'purchase' ? !selfOutputIsExact(own, lines, note.adjustment_type === 'credit') : lines.some((l) => l.memo === side.other)) || vatLines.some((l) => !(l.account_type === side.accountType && side.amount(l) > 0n && side.offside(l) === 0n));
     if (wrong) return { ...base, ledger_vat_amount: ledger, reconciliation_status: 'wrong_vat_direction' as const };
     const expected = expectedVatLines(own);
     const actual = vatLines.map((l) => side.amount(l)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
@@ -103,8 +107,10 @@ export async function invoiceAdjustmentJournalIsExact(client: QueryRunner, compa
     `SELECT l.memo, l.debit::text debit, l.credit::text credit, a.account_type
      FROM journal_lines l JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id
      WHERE l.company_id=$1 AND l.journal_entry_id=$2 AND l.memo IN ('VAT_INPUT','VAT_OUTPUT')`, [companyId, journalId])).rows;
-  if (lines.some((l) => l.memo !== side.memo || l.account_type !== side.accountType || side.offside(l) !== 0n || side.amount(l) <= 0n)) return false;
+  if (note.direction === 'purchase' && !selfOutputIsExact(own, lines, note.adjustment_type === 'credit')) return false;
+  const main = note.direction === 'purchase' ? lines.filter((l) => l.memo === side.memo) : lines;
+  if (main.some((l) => l.memo !== side.memo || l.account_type !== side.accountType || side.offside(l) !== 0n || side.amount(l) <= 0n)) return false;
   const expected = expectedVatLines(own);
-  const actual = lines.map((l) => side.amount(l)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const actual = main.map((l) => side.amount(l)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return expected.length === actual.length && expected.every((v, i) => v === actual[i]);
 }

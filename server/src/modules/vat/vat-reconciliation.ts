@@ -94,14 +94,16 @@ async function loadMemoVatReconciliation(db:QueryRunner,companyId:string,periodS
  let reviewed=0n,ledger=0n,grossIn=0n,recoverableIn=0n,ledgerIn=0n,reconciled=0,purchases=0;
  for(const invoice of invoices){
   const purchase=invoice.direction==='purchase';if(purchase)purchases++;
-  if(purchase){grossIn+=toHalalas(invoice.reviewed_vat_amount);recoverableIn+=toHalalas(invoice.recoverable_vat_amount);}else reviewed+=toHalalas(invoice.reviewed_vat_amount);
-  if(invoice.reconciliation_status==='reconciled'){reconciled++;if(purchase)ledgerIn+=toHalalas(invoice.ledger_vat_amount);else ledger+=toHalalas(invoice.ledger_vat_amount);}
+  // Reverse charge: output and input VAT of the same purchase.
+  const own=toHalalas(invoice.self_vat_amount);
+  if(purchase){grossIn+=toHalalas(invoice.reviewed_vat_amount)+own;recoverableIn+=toHalalas(invoice.recoverable_vat_amount)+toHalalas(invoice.self_recoverable_vat_amount);reviewed+=own;}else reviewed+=toHalalas(invoice.reviewed_vat_amount);
+  if(invoice.reconciliation_status==='reconciled'){reconciled++;if(purchase){ledgerIn+=toHalalas(invoice.ledger_vat_amount);ledger+=own;}else ledger+=toHalalas(invoice.ledger_vat_amount);}
  }
  // Notes: signed (credit -, debit +) on the same figures as the invoices they correct; their ledger side is their own posted journal.
  for(const note of notes){
-  const purchase=note.direction==='purchase',sign=adjustmentSign(note.adjustment_type);if(purchase)purchases++;
-  if(purchase){grossIn+=sign*toHalalas(note.vat_amount);recoverableIn+=sign*toHalalas(note.recoverable_vat_amount);}else reviewed+=sign*toHalalas(note.vat_amount);
-  if(note.reconciliation_status==='reconciled'){reconciled++;if(purchase)ledgerIn+=sign*toHalalas(note.ledger_vat_amount);else ledger+=sign*toHalalas(note.ledger_vat_amount);}
+  const purchase=note.direction==='purchase',sign=adjustmentSign(note.adjustment_type),own=sign*toHalalas(note.self_vat_amount);if(purchase)purchases++;
+  if(purchase){grossIn+=sign*toHalalas(note.vat_amount)+own;recoverableIn+=sign*(toHalalas(note.recoverable_vat_amount)+toHalalas(note.self_recoverable_vat_amount));reviewed+=own;}else reviewed+=sign*toHalalas(note.vat_amount);
+  if(note.reconciliation_status==='reconciled'){reconciled++;if(purchase){ledgerIn+=sign*toHalalas(note.ledger_vat_amount);ledger+=own;}else ledger+=sign*toHalalas(note.ledger_vat_amount);}
  }
  // The document totals are whole halalas already, so adding to them stays exact.
  const plus=(total:number,halalas:bigint)=>halalasToNumber(BigInt(Math.round(total*100))+halalas);

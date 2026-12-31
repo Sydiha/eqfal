@@ -20,11 +20,14 @@ export async function documentAssetCost(client: QueryRunner, companyId: string, 
   const total = cents(document.total_amount)!;
   const result = (vat: bigint, recoverable: bigint, source: DocumentAssetCost['source']): DocumentAssetCost => ({ total: money(total), vat: money(vat), recoverable_vat: money(recoverable), cost: money(total - recoverable), source });
 
-  const invoices = (await client.query<{ id: string; total_amount: string; vat_amount: string; recoverable: string | null }>(
-    `SELECT i.id,i.total_amount::text,i.vat_amount::text,(SELECT r.recoverable_vat_amount::text FROM invoice_vat_reviews r WHERE r.invoice_id=i.id AND r.company_id=i.company_id) recoverable
+  const invoices = (await client.query<{ id: string; total_amount: string; vat_amount: string; recoverable: string | null; own: string; asset_lines: boolean }>(
+    `SELECT COALESCE((SELECT r.self_vat_amount-r.self_recoverable_vat_amount FROM invoice_vat_reviews r WHERE r.invoice_id=i.id AND r.company_id=i.company_id),0)::text own,EXISTS(SELECT 1 FROM invoice_lines a WHERE a.invoice_id=i.id AND a.company_id=i.company_id AND a.asset_category_id IS NOT NULL) asset_lines,i.id,i.total_amount::text,i.vat_amount::text,(SELECT r.recoverable_vat_amount::text FROM invoice_vat_reviews r WHERE r.invoice_id=i.id AND r.company_id=i.company_id) recoverable
        FROM invoice_source_links l JOIN invoices i ON i.id=l.invoice_id AND i.company_id=l.company_id AND i.status='approved' AND i.direction='purchase'
       WHERE l.company_id=$1 AND l.document_id=$2`, [companyId, document.id])).rows;
   if (invoices.length) {
+    if (invoices.some((x) => x.asset_lines)) throw new AssetRuleError(409, 'ASSET_REGISTERED_FROM_INVOICE', 'The invoice this document supports registers its assets from its own lines; use the draft assets it created');
+    // Reverse-charge VAT the company cannot recover is not on the document, so the document total alone does not give the cost.
+    if (invoices.some((x) => toHalalas(x.own) > 0n)) throw new AssetRuleError(409, 'ASSET_COST_INVOICE_MISMATCH', 'The invoice carries reverse-charge VAT that is part of the cost; register the asset manually with its cost');
     if (invoices.length > 1 || cents(invoices[0]!.total_amount) !== total) {
       throw new AssetRuleError(409, 'ASSET_COST_INVOICE_MISMATCH', 'The document total differs from the approved invoice it supports, so the recoverable VAT of the asset cannot be determined; register the asset manually with its cost');
     }

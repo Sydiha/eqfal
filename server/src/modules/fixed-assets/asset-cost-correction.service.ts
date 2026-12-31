@@ -1,3 +1,4 @@
+import { lineAssetCost } from '../invoices/purchase-lines';
 import { Pool, PoolClient } from 'pg';
 import { OPERATIONAL_TODAY_SQL } from '../../operational-date';
 import { linkRestatements, RequiredRestatement } from '../accounting/asset-disposal-posting';
@@ -15,7 +16,7 @@ import { documentAssetCost } from './document-asset-cost';
  */
 export type CostCorrectionInput = { newCost: string; reason: string; accountingDate: string; materiality: 'not_material' | 'material' | null; basis: string | null; retainedAccountId: string | null; restatementIds: string[] };
 type AssetRow = {
-  id: string; asset_number: string; status: string; source_type: 'document' | 'manual_opening'; source_document_id: string | null; acquisition_cost: string; opening_accumulated_depreciation: string; residual_value: string;
+  id: string; asset_number: string; status: string; source_type: 'document' | 'manual_opening' | 'invoice_line'; source_document_id: string | null; source_invoice_line_id: string | null; acquisition_cost: string; opening_accumulated_depreciation: string; residual_value: string;
   useful_life_months: number | null; depreciation_start_date: string | null; asset_account_id: string | null; accumulated_account_id: string | null; expense_account_id: string | null;
 };
 type Year = { id: string; name: string; start_date: string; end_date: string; status: string };
@@ -30,6 +31,18 @@ export class AssetCostCorrectionService {
 
   /** The ledger must already carry the new cost. A gross purchase journal is a VAT error of the ledger, and is refused here instead of being hidden in the register. */
   private async ledgerEvidence(client: PoolClient, companyId: string, asset: AssetRow, newCost: bigint): Promise<Record<string, unknown>> {
+    if (asset.source_type === 'invoice_line' && asset.source_invoice_line_id) {
+      // The cost follows the invoice line and its credit and debit notes; every entry behind it must be posted.
+      const line = await lineAssetCost(client, companyId, asset.source_invoice_line_id);
+      if (!line) throw new AssetNotFoundError();
+      if (cents(line.cost) !== newCost) throw rule('ASSET_COST_POLICY_MISMATCH', 'The new cost must be the cost of the invoice line after its credit and debit notes', { expected_cost: line.cost });
+      const journals = (await client.query<{ id: string; status: string }>(
+        `SELECT j.id,j.status FROM journal_entries j WHERE j.company_id=$1 AND j.status<>'voided' AND ((j.source_type='obligation' AND j.source_id IN (SELECT o.id FROM obligations o WHERE o.company_id=$1 AND o.invoice_id=$2))
+            OR (j.source_type='invoice_adjustment' AND j.source_id IN (SELECT a.id FROM invoice_adjustments a JOIN invoice_adjustment_lines l ON l.adjustment_id=a.id AND l.company_id=a.company_id WHERE a.company_id=$1 AND a.status='approved' AND l.invoice_line_id=$3)))`,
+        [companyId, line.invoice_id, line.line_id])).rows;
+      if (!journals.length || journals.some((j) => j.status !== 'posted')) throw rule('ASSET_COST_LEDGER_DIFFERS', 'Post the entries of the invoice and its notes first, the register must not be changed alone');
+      return { basis: 'invoice_line', invoice_id: line.invoice_id, invoice_line_id: line.line_id, ledger_cost: line.cost, journal_ids: journals.map((j) => j.id) };
+    }
     if (asset.source_type === 'document' && asset.source_document_id) {
       const document = (await client.query<{ id: string; total_amount: string; document_date: string }>('SELECT id,total_amount::text,document_date::text FROM documents WHERE id=$1 AND company_id=$2', [asset.source_document_id, companyId])).rows[0];
       if (!document) throw new AssetNotFoundError();
@@ -62,7 +75,7 @@ export class AssetCostCorrectionService {
 
   private async plan(client: PoolClient, companyId: string, assetId: string, newCostText: string, accountingDate: string | null): Promise<Plan> {
     const asset = (await client.query<AssetRow>(
-      `SELECT a.id,a.asset_number,a.status,a.source_type,a.source_document_id,a.acquisition_cost::text,a.opening_accumulated_depreciation::text,a.residual_value::text,a.useful_life_months,a.depreciation_start_date::text,
+      `SELECT a.id,a.asset_number,a.status,a.source_type,a.source_document_id,a.source_invoice_line_id,a.acquisition_cost::text,a.opening_accumulated_depreciation::text,a.residual_value::text,a.useful_life_months,a.depreciation_start_date::text,
               COALESCE(p.asset_account_id,c.asset_account_id) asset_account_id,COALESCE(p.accumulated_depreciation_account_id,c.accumulated_depreciation_account_id) accumulated_account_id,COALESCE(p.depreciation_expense_account_id,c.depreciation_expense_account_id) expense_account_id
          FROM fixed_assets a JOIN asset_categories c ON c.id=a.asset_category_id AND c.company_id=a.company_id LEFT JOIN asset_category_depreciation_policies p ON p.id=a.depreciation_policy_version_id AND p.company_id=a.company_id
         WHERE a.id=$1 AND a.company_id=$2 FOR UPDATE OF a`, [assetId, companyId])).rows[0];

@@ -201,7 +201,8 @@ class CashFlowEngine{
          SELECT settled.*,COALESCE(SUM(amount) OVER (PARTITION BY obligation_id ORDER BY transaction_date,created_at,id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) paid_before FROM settled
        )
        SELECT j.id settlement_journal_id,s.amount::text payment,s.paid_before::text,o.original_amount::text obligation_amount,
-              a.id account_id,a.code,a.name,a.name_ar,a.name_en,SUM(l.debit-l.credit)::text total
+              a.id account_id,a.code,a.name,a.name_ar,a.name_en,(SUM(l.debit-l.credit)-COALESCE((SELECT SUM(x.self_vat_amount-line_recoverable('purchase','standard',x.self_vat_amount,x.vat_recoverability,x.vat_recoverable_percent)) FROM invoice_lines x
+                WHERE x.company_id=j.company_id AND x.invoice_id=o.invoice_id AND x.account_id=a.id AND x.self_vat_amount IS NOT NULL),0))::text total -- reverse-charge VAT in the cost is paid with the VAT return, not to the supplier
          FROM journal_entries j
          JOIN ordered s ON (s.id=j.source_id AND s.source_type=j.source_type) OR (s.id=j.id AND s.source_type IN ('custody_payment_reversal','settlement_correction'))
          JOIN obligations o ON o.id=s.obligation_id AND o.company_id=j.company_id AND o.direction='payable'
@@ -209,7 +210,7 @@ class CashFlowEngine{
          JOIN journal_lines l ON l.journal_entry_id=r.id AND l.company_id=r.company_id
          JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id AND a.cash_role='non_cash' AND a.cash_flow_category='investing'
         WHERE j.company_id=$1 AND j.id=ANY($2::uuid[])
-        GROUP BY j.id,s.amount,s.paid_before,o.original_amount,a.id,a.code,a.name,a.name_ar,a.name_en
+        GROUP BY j.id,j.company_id,o.invoice_id,s.amount,s.paid_before,o.original_amount,a.id,a.code,a.name,a.name_ar,a.name_en
        HAVING SUM(l.debit-l.credit)>0
         ORDER BY j.id,a.code,a.id`,
       [companyId,settlements.map(journal=>journal[0]!.journal_id)],

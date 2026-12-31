@@ -2,6 +2,7 @@ import { Pool, PoolClient } from 'pg';
 import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import { operationalDate } from '../../operational-date';
 import logger from '../../shared/logger';
+import { resolveLineAccounts } from './purchase-lines';
 import { DraftInput, InvoiceDraftService, InvoiceError, parseDraft } from './invoice.service';
 import { addDays, anchorDayOf, firstOccurrenceOnOrAfter, Frequency, FREQUENCIES, nextOccurrence } from './recurrence';
 
@@ -57,6 +58,7 @@ export function parseTemplate(body: unknown, extraKeys: string[] = []): Template
   }
   // Lines are validated and normalized by the draft parser; amounts it computes are discarded (a template stores inputs only).
   const parsed = parseDraft({ counterparty_id: body.counterparty_id, issue_date: start, lines: body.lines });
+  if (parsed.lines.some((l) => l.vat_treatment === 'import' || l.asset_category_id)) throw invalid('import VAT and fixed asset lines cannot recur; enter them on an invoice');
   return { name, counterparty_id: body.counterparty_id, frequency: body.frequency as Frequency, start_date: start, end_date: end, due_days: dueDays, notes, lines: parsed.lines };
 }
 
@@ -101,6 +103,7 @@ export class RecurringInvoiceService {
   }
 
   private assertRecoverabilityDirection(direction: Direction, lines: unknown[]) {
+    if (direction === 'sales' && (lines as Array<{ account_id: string | null; vat_treatment: string | null }>).some((l) => l.account_id || l.vat_treatment === 'reverse_charge')) throw invalid('line accounts and reverse charge apply only to purchase invoice lines');
     if (direction === 'sales' && (lines as Array<{ vat_recoverability: unknown; vat_recoverable_percent: unknown }>).some((l) => l.vat_recoverability !== null || l.vat_recoverable_percent !== null)) {
       throw invalid('vat_recoverability and vat_recoverable_percent apply only to purchase invoice lines');
     }
@@ -108,12 +111,13 @@ export class RecurringInvoiceService {
 
   private async writeLines(client: PoolClient, companyId: string, templateId: string, lines: unknown[]) {
     let n = 0;
+    await resolveLineAccounts(client, companyId, lines as Array<{ account_id: string | null }>);
     for (const raw of lines as Array<Record<string, string | null>>) {
       n += 1;
       await client.query(
-        `INSERT INTO recurring_invoice_template_lines (company_id, template_id, line_number, description, quantity, unit_price, discount_amount, vat_rate, vat_treatment, treatment_note, vat_recoverability, vat_recoverable_percent)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-        [companyId, templateId, n, raw.description, raw.quantity, raw.unit_price, raw.discount_amount, raw.vat_rate, raw.vat_treatment, raw.treatment_note, raw.vat_recoverability, raw.vat_recoverable_percent]);
+        `INSERT INTO recurring_invoice_template_lines (company_id, template_id, line_number, description, quantity, unit_price, discount_amount, vat_rate, vat_treatment, treatment_note, vat_recoverability, vat_recoverable_percent, account_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [companyId, templateId, n, raw.description, raw.quantity, raw.unit_price, raw.discount_amount, raw.self_vat_rate ?? raw.vat_rate, raw.vat_treatment, raw.treatment_note, raw.vat_recoverability, raw.vat_recoverable_percent, raw.account_id]);
     }
   }
 
@@ -124,7 +128,7 @@ export class RecurringInvoiceService {
        WHERE t.id = $1 AND t.company_id = $2${lock ? ' FOR UPDATE OF t' : ''}`, [id, companyId])).rows[0];
     if (!header) return null;
     const lines = (await client.query(
-      `SELECT line_number, description, quantity::text, unit_price::text, discount_amount::text, vat_rate::text, vat_treatment, treatment_note, vat_recoverability, vat_recoverable_percent::text
+      `SELECT line_number, description, quantity::text, unit_price::text, discount_amount::text, vat_rate::text, vat_treatment, treatment_note, vat_recoverability, vat_recoverable_percent::text, account_id
        FROM recurring_invoice_template_lines WHERE template_id = $1 AND company_id = $2 ORDER BY line_number`, [id, companyId])).rows;
     return { ...header, lines };
   }
@@ -240,7 +244,7 @@ export class RecurringInvoiceService {
           if (!row || row.status !== 'active' || row.next_run_date > asOf) return { kind: 'stop' as const };
           const occurrence = row.next_run_date;
           const lines = (await client.query(
-            `SELECT description, quantity::text, unit_price::text, discount_amount::text, vat_rate::text, vat_treatment, treatment_note, vat_recoverability, vat_recoverable_percent::text
+            `SELECT description, quantity::text, unit_price::text, discount_amount::text, vat_rate::text, vat_treatment, treatment_note, vat_recoverability, vat_recoverable_percent::text, account_id
              FROM recurring_invoice_template_lines WHERE template_id = $1 AND company_id = $2 ORDER BY line_number`, [row.id, row.company_id])).rows;
           const existing = (await client.query<{ id: string }>(
             "SELECT id FROM invoices WHERE company_id=$1 AND recurring_template_id=$2 AND recurrence_occurrence_date=$3 AND origin='recurring'", [row.company_id, row.id, occurrence])).rows[0];

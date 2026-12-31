@@ -1,6 +1,6 @@
 import { Pool } from 'pg';
 import { loadVatReconciliation, VatReconciliation } from './vat-reconciliation';
-import { halalasToNumber, toHalalas, VatInvoiceReconciliationRow } from './vat-invoice';
+import { CARRIES_VAT, halalasToNumber, InvoiceVatTreatment, reportedGroup, toHalalas, VatInvoiceReconciliationRow } from './vat-invoice';
 import { adjustmentSign, VatInvoiceAdjustmentRow } from './vat-invoice-adjustment';
 
 type QueryRunner = Pick<Pool, 'query'>;
@@ -31,11 +31,13 @@ export interface VatReportDocument {
   reconciliation_status?: string;
 }
 
+type TreatmentTotal = { count: number; taxable_amount: number; vat_amount: number };
 export interface VatClosingReport {
   period: { id: string; period_start: string; period_end: string; status: 'closed' };
   company: { id: string; name: string };
   totals: { output_vat:number;input_vat:number;net_vat:number;sales_total:number;purchase_expense_total:number;gross_reviewed_input_vat:number;recoverable_input_vat:number;non_recoverable_input_vat:number;recoverability_needs_review:number;fully_recoverable_documents:number;partially_recoverable_documents:number;non_recoverable_documents:number;output_vat_adjustments?:number;gross_input_vat_adjustments?:number;recoverable_input_vat_adjustments?:number;final_output_vat?:number;final_recoverable_input_vat?:number;base_net_vat?:number;net_adjustment_effect?:number;final_net_vat?:number };
-  treatments: Record<VatTreatment, { count: number; taxable_amount: number; vat_amount: number }>;
+  /** Reverse charge and import VAT appear only when the period has any, so earlier approved snapshots keep their shape. */
+  treatments: Record<VatTreatment, TreatmentTotal> & Partial<Record<InvoiceVatTreatment, TreatmentTotal>>;
   documents: VatReportDocument[];
   reconciliation: VatReconciliation;
   adjustments?: VatReportAdjustment[];
@@ -50,7 +52,7 @@ export interface VatReportAdjustment { id:string; document_vat_review_id:string;
 export class VatReportNotFoundError extends Error {}
 export class VatReportOpenPeriodError extends Error {}
 
-const treatments: VatTreatment[] = ['standard', 'zero_rated', 'exempt', 'out_of_scope'];
+const treatments: VatTreatment[] = ['standard', 'zero_rated', 'exempt', 'out_of_scope'], PURCHASE_ONLY = ['reverse_charge', 'import'] as const;
 
 export async function loadVatClosingReport(db: QueryRunner, companyId: string, periodId: string): Promise<VatClosingReport> {
   const periodResult = await db.query<{
@@ -83,7 +85,7 @@ export async function loadVatClosingReport(db: QueryRunner, companyId: string, p
   });
 
   // Every sum below is an exact integer sum (halalas), converted once at the end.
-  const buckets = Object.fromEntries(treatments.map(t => [t, { count: 0, taxable: 0n, vat: 0n }])) as Record<VatTreatment, { count: number; taxable: bigint; vat: bigint }>;
+  const buckets = Object.fromEntries([...treatments, ...PURCHASE_ONLY].map(t => [t, { count: 0, taxable: 0n, vat: 0n }])) as Record<InvoiceVatTreatment, { count: number; taxable: bigint; vat: bigint }>;
   let output=0n,input=0n,recoverableInput=0n,nonRecoverableInput=0n,salesTotal=0n,purchaseExpenseTotal=0n,needsReview=0,fully=0,partially=0,nonRecoverable=0;
   for (const document of documentResult.rows) {
     const vat = toHalalas(document.vat_amount), total = toHalalas(document.total_amount);
@@ -99,23 +101,27 @@ export async function loadVatClosingReport(db: QueryRunner, companyId: string, p
   for (const invoice of invoices) {
     const vat = toHalalas(invoice.reviewed_vat_amount), total = toHalalas(invoice.total_amount);
     if (invoice.direction === 'purchase') {
-      const recoverable = toHalalas(invoice.recoverable_vat_amount);
-      input += vat; recoverableInput += recoverable; nonRecoverableInput += vat - recoverable; purchaseExpenseTotal += total;
+      const own = toHalalas(invoice.self_vat_amount), recoverable = toHalalas(invoice.recoverable_vat_amount) + toHalalas(invoice.self_recoverable_vat_amount), vat = toHalalas(invoice.reviewed_vat_amount) + own;
+      // Reverse charge: the same VAT is output VAT and, for its recoverable part, input VAT.
+      output += own; input += vat; recoverableInput += recoverable; nonRecoverableInput += vat - recoverable; purchaseExpenseTotal += total;
       if (vat > 0n) { if (recoverable === vat) fully++; else if (recoverable === 0n) nonRecoverable++; else partially++; }
     } else { output += vat; salesTotal += total; }
     for (const treatment of new Set(invoice.groups.map(g => g.vat_treatment))) buckets[treatment].count += 1;
-    for (const group of invoice.groups) { buckets[group.vat_treatment].taxable += toHalalas(group.taxable_amount); buckets[group.vat_treatment].vat += toHalalas(group.vat_amount); }
+    for (const group of invoice.groups.map(reportedGroup)) { buckets[group.vat_treatment].taxable += toHalalas(group.taxable_amount); buckets[group.vat_treatment].vat += toHalalas(group.vat_amount); }
   }
 
   // Externally issued credit/debit notes (F4): the same figures as the invoices they correct, signed (credit -, debit +). Document counts are not touched.
   const notes = reconciliation.invoice_adjustments ?? [];
   for (const note of notes) {
     const sign = adjustmentSign(note.adjustment_type), vat = sign * toHalalas(note.vat_amount), total = sign * toHalalas(note.total_amount);
-    if (note.direction === 'purchase') { const recoverable = sign * toHalalas(note.recoverable_vat_amount); input += vat; recoverableInput += recoverable; nonRecoverableInput += vat - recoverable; purchaseExpenseTotal += total; }
+    if (note.direction === 'purchase') {
+      const own = sign * toHalalas(note.self_vat_amount), recoverable = sign * (toHalalas(note.recoverable_vat_amount) + toHalalas(note.self_recoverable_vat_amount));
+      output += own; input += vat + own; recoverableInput += recoverable; nonRecoverableInput += vat + own - recoverable; purchaseExpenseTotal += total;
+    }
     else { output += vat; salesTotal += total; }
-    for (const group of note.groups) { buckets[group.vat_treatment].taxable += sign * toHalalas(group.taxable_amount); buckets[group.vat_treatment].vat += sign * toHalalas(group.vat_amount); }
+    for (const group of note.groups.map(reportedGroup)) { buckets[group.vat_treatment].taxable += sign * toHalalas(group.taxable_amount); buckets[group.vat_treatment].vat += sign * toHalalas(group.vat_amount); }
   }
-  const treatmentTotals = Object.fromEntries(treatments.map(t => [t, { count: buckets[t].count, taxable_amount: halalasToNumber(buckets[t].taxable), vat_amount: halalasToNumber(buckets[t].vat) }])) as VatClosingReport['treatments'];
+  const treatmentTotals = Object.fromEntries([...treatments, ...PURCHASE_ONLY.filter(t => buckets[t].count > 0 || buckets[t].taxable !== 0n)].map(t => [t, { count: buckets[t].count, taxable_amount: halalasToNumber(buckets[t].taxable), vat_amount: halalasToNumber(buckets[t].vat) }])) as VatClosingReport['treatments'];
   const net = halalasToNumber(output - recoverableInput);
 
   const result: VatClosingReport = {
@@ -179,7 +185,8 @@ function zipStore(files: Array<{name:string;data:Buffer}>): Buffer {
 const typeLabel: Record<VatDocumentType,string> = {
   purchase:'شراء / Purchase', expense:'مصروف / Expense', sale:'بيع / Sale',
 };
-const treatmentLabel: Record<VatTreatment,string> = {
+const treatmentLabel: Record<InvoiceVatTreatment,string> = {
+  reverse_charge:'احتساب عكسي / Reverse charge', import:'ضريبة استيراد / Import VAT',
   standard:'النسبة الأساسية / Standard', zero_rated:'نسبة صفر / Zero rated', exempt:'معفى / Exempt', out_of_scope:'خارج النطاق / Out of scope',
 };
 
@@ -218,8 +225,11 @@ export function buildVatWorkingPaperXlsx(report: VatClosingReport): Buffer {
     ['Fully Recoverable Documents',report.totals.fully_recoverable_documents],['Partially Recoverable Documents',report.totals.partially_recoverable_documents],['Non-Recoverable Documents',report.totals.non_recoverable_documents],['Recoverability Review Pending',report.totals.recoverability_needs_review],[],
     ['VAT Reconciliation Summary'],['Reviewed Output VAT (after adjustments)',reconciliation.totals.reviewed_output_vat],['Ledger Output VAT',reconciliation.totals.ledger_output_vat],['Output Difference',reconciliation.totals.output_difference],['Recoverable Input VAT (after adjustments)',reconciliation.totals.recoverable_input_vat],['Ledger Input VAT',reconciliation.totals.ledger_input_vat],['Input Difference',reconciliation.totals.input_difference],['Total in-scope documents',reconciliation.counts.total_in_scope],['Reconciled documents',reconciliation.counts.reconciled],['Unreconciled documents',reconciliation.counts.unreconciled],[],headers,
     // Credit/debit notes: amounts are signed (credit -, debit +) so the sheet sums to the report totals.
-    ...(report.invoice_adjustments??[]).flatMap(n=>n.groups.map((g,gi)=>{const sg=adjustmentSign(n.adjustment_type);const sv=(v:string)=>Number(sg*toHalalas(v))/100;const purchase=n.direction==='purchase';return [`${n.adjustment_type==='credit'?'Credit note':'Debit note'} ${n.external_number} (invoice ${n.original_internal_number??n.original_invoice_id})`,n.counterparty_name,purchase?typeLabel.purchase:typeLabel.sale,n.adjustment_date,n.tax_date,gi===0?sv(n.total_amount):'',`${treatmentLabel[g.vat_treatment]} ${g.vat_rate}%`,sv(g.taxable_amount),sv(g.vat_amount),purchase?(g.vat_treatment==='standard'?recoverabilityOf(g.vat_amount,g.recoverable_vat_amount):'not_applicable'):'not_applicable',purchase?sv(g.recoverable_vat_amount??'0'):'',purchase?Number(sg*(toHalalas(g.vat_amount)-toHalalas(g.recoverable_vat_amount??'0')))/100:'','','','','',n.journal_entry_id??'',purchase?'VAT_INPUT':'VAT_OUTPUT',n.ledger_vat_amount===null||gi!==0?'':Number(n.ledger_vat_amount),n.reconciliation_status]})),
-    ...(report.invoices??[]).flatMap(inv=>inv.groups.map((g,gi)=>[`Invoice ${inv.internal_number??inv.invoice_id}`,inv.counterparty_name,inv.direction==='purchase'?typeLabel.purchase:typeLabel.sale,inv.issue_date,inv.tax_date,gi===0?Number(inv.total_amount):'',`${treatmentLabel[g.vat_treatment]} ${g.vat_rate}%`,Number(g.taxable_amount),Number(g.vat_amount),inv.direction==='purchase'?(g.vat_treatment==='standard'?recoverabilityOf(g.vat_amount,g.recoverable_vat_amount):'not_applicable'):'not_applicable',inv.direction==='purchase'?Number(g.recoverable_vat_amount??0):'',inv.direction==='purchase'?Number(toHalalas(g.vat_amount)-toHalalas(g.recoverable_vat_amount??'0'))/100:'','','','',inv.obligation_id??'',inv.journal_entry_id??'',inv.expected_memo,inv.ledger_vat_amount===null||gi!==0?'':Number(inv.ledger_vat_amount),inv.reconciliation_status])),
+    ...(report.invoice_adjustments??[]).flatMap(n=>n.groups.map(reportedGroup).map((g,gi)=>{const sg=adjustmentSign(n.adjustment_type);const sv=(v:string)=>Number(sg*toHalalas(v))/100;const purchase=n.direction==='purchase';return [`${n.adjustment_type==='credit'?'Credit note':'Debit note'} ${n.external_number} (invoice ${n.original_internal_number??n.original_invoice_id})`,n.counterparty_name,purchase?typeLabel.purchase:typeLabel.sale,n.adjustment_date,n.tax_date,gi===0?sv(n.total_amount):'',`${treatmentLabel[g.vat_treatment]} ${g.vat_rate}%`,sv(g.taxable_amount),sv(g.vat_amount),purchase?(CARRIES_VAT.includes(g.vat_treatment)?recoverabilityOf(g.vat_amount,g.recoverable_vat_amount):'not_applicable'):'not_applicable',purchase?sv(g.recoverable_vat_amount??'0'):'',purchase?Number(sg*(toHalalas(g.vat_amount)-toHalalas(g.recoverable_vat_amount??'0')))/100:'','','','','',n.journal_entry_id??'',purchase?'VAT_INPUT':'VAT_OUTPUT',n.ledger_vat_amount===null||gi!==0?'':Number(n.ledger_vat_amount),n.reconciliation_status]})),
+    ...(report.invoices??[]).flatMap(inv=>inv.groups.map(reportedGroup).map((g,gi)=>[`Invoice ${inv.internal_number??inv.invoice_id}`,inv.counterparty_name,inv.direction==='purchase'?typeLabel.purchase:typeLabel.sale,inv.issue_date,inv.tax_date,gi===0?Number(inv.total_amount):'',`${treatmentLabel[g.vat_treatment]} ${g.vat_rate}%`,Number(g.taxable_amount),Number(g.vat_amount),inv.direction==='purchase'?(CARRIES_VAT.includes(g.vat_treatment)?recoverabilityOf(g.vat_amount,g.recoverable_vat_amount):'not_applicable'):'not_applicable',inv.direction==='purchase'?Number(g.recoverable_vat_amount??0):'',inv.direction==='purchase'?Number(toHalalas(g.vat_amount)-toHalalas(g.recoverable_vat_amount??'0'))/100:'','','','',inv.obligation_id??'',inv.journal_entry_id??'',inv.expected_memo,inv.ledger_vat_amount===null||gi!==0?'':Number(inv.ledger_vat_amount),inv.reconciliation_status])),
+    // Reverse charge: the output side of the purchases above. The taxable amount is left out, because the input row already shows it.
+    ...[...(report.invoice_adjustments??[]).map(n=>({name:`${n.adjustment_type==='credit'?'Credit note':'Debit note'} ${n.external_number}`,date:n.adjustment_date,sign:adjustmentSign(n.adjustment_type),row:n})),...(report.invoices??[]).map(i=>({name:`Invoice ${i.internal_number??i.invoice_id}`,date:i.issue_date,sign:1n,row:i}))]
+      .filter(x=>toHalalas(x.row.self_vat_amount)>0n).map(x=>[x.name,x.row.counterparty_name,'ضريبة مخرجات باحتساب عكسي / Reverse-charge output VAT',x.date,x.row.tax_date,'',treatmentLabel.reverse_charge,'',Number(x.sign*toHalalas(x.row.self_vat_amount))/100,'not_applicable','','','','','','',x.row.journal_entry_id??'','VAT_OUTPUT','',x.row.reconciliation_status]),
     ...report.documents.map(d=>[d.original_filename,d.counterparty_name??'',typeLabel[d.document_type],d.document_date??'',d.tax_date,Number(d.total_amount??0),treatmentLabel[d.treatment],Number(d.taxable_amount),Number(d.vat_amount),d.document_type==='sale'?'not_applicable':d.recoverability_status,d.document_type==='sale'?'':Number(d.recoverable_vat_amount??0),d.document_type==='sale'?'':Number(d.non_recoverable_vat_amount??0),d.document_type==='sale'?'':d.recoverability_reason??'',d.document_type==='sale'?'':d.recoverability_reviewed_by_user_id??'',d.document_type==='sale'?'':d.recoverability_reviewed_at??'',d.obligation_id??'',d.journal_entry_id??'',d.expected_memo??'',d.ledger_vat_amount===undefined?'':Number(d.ledger_vat_amount),d.reconciliation_status??'']),
   ];
   const sheetRows=rows.map((row,r)=>`<row r="${r+1}">${row.map((v,c)=>typeof v==='number'?`<c r="${colName(c)}${r+1}"><v>${Number.isFinite(v)?v:0}</v></c>`:`<c r="${colName(c)}${r+1}" t="inlineStr"><is><t>${xml(v)}</t></is></c>`).join('')}</row>`).join('');

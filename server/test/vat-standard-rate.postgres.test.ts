@@ -176,10 +176,12 @@ describeDatabase('standard VAT rate resolution (PostgreSQL)', () => {
       const row = (await q(`SELECT vat_amount::text v, total_amount::text t FROM invoices WHERE id=$1`, [d.id]))[0];
       expect(row).toEqual({ v: '15.00', t: '115.00' });
     });
-    it('does not apply to purchase invoices or other tenants’ data', async () => {
+    it('applies to purchase invoices, and never reads other tenants’ data', async () => {
       const supplier = (await q(`INSERT INTO counterparties(company_id,name,type,created_by_user_id) VALUES($1,'S','supplier',$2) RETURNING id`, [ids.coA, ids.user]))[0].id;
-      const p = await drafts.create(ids.coA, ids.user, 'purchase', parseDraft({ counterparty_id: supplier, issue_date: '2026-03-10', tax_point_date: '2026-03-10', lines: [std('5')] }));
-      expect(p.lines[0].vat_rate).toBe('5.00');
+      const purchase = (date: string, rate: string) => drafts.create(ids.coA, ids.user, 'purchase', parseDraft({ counterparty_id: supplier, issue_date: date, tax_point_date: date, lines: [std(rate)] }));
+      expect(await errCode(purchase('2026-03-10', '5'))).toBe('INVOICE_VAT_RATE_MISMATCH');
+      expect((await purchase('2020-06-30', '5')).lines[0].vat_rate).toBe('5.00'); // the rate of the tax point date, not of today
+      expect((await purchase('2026-03-10', '15')).lines[0].vat_rate).toBe('15.00');
       // a company cannot read or submit another company's draft through the rate-validated path
       const d = await drafts.create(ids.coA, ids.user, 'sales', draft([std('15')]));
       expect(await errCode(drafts.submit(ids.coB, ids.user, d.id, d.version))).toBe('INVOICE_NOT_FOUND');

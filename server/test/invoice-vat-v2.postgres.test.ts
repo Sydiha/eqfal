@@ -1,3 +1,4 @@
+import { storeEarlierRates } from './helpers/earlier-vat-rate';
 import { randomUUID } from 'crypto';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -46,11 +47,12 @@ describeDatabase('invoice VAT V2 purchase integration (PostgreSQL)', () => {
     const issue = o.issue ?? '2026-03-10';
     const direction = o.direction ?? 'purchase';
     const body: Record<string, unknown> = { counterparty_id: direction === 'sales' ? co.cust : co.supp, issue_date: issue,
-      lines: direction === 'sales' ? lines.map(({ vat_recoverability: _r, ...l }) => l) : lines };
+      lines: direction === 'sales' ? lines.map(({ vat_recoverability: _r, ...l }) => l) : lines.map((l) => (l.vat_rate === '5' ? { ...l, vat_rate: '15' } : l)) };
     if (o.tax !== null) body.tax_point_date = o.tax ?? issue;
     if (o.doc) body.source_document_id = o.doc;
     const inv = await drafts.create(co.id, o.creatorId ?? creator, direction, parseDraft(body));
     const sub = await drafts.submit(co.id, o.creatorId ?? creator, inv.id, inv.version);
+    if (lines.some((l) => l.vat_rate === '5')) await storeEarlierRates(pool, inv.id, lines);
     return { id: sub.id as string, version: sub.version as number };
   }
   const approve = (co: Co, inv: { id: string; version: number }, actor = approver) => approval.approve(co.id, actor, CAPS, inv.id, inv.version);
@@ -159,7 +161,7 @@ describeDatabase('invoice VAT V2 purchase integration (PostgreSQL)', () => {
     await expect(drafts.submit(co.id, creator, missing.id, missing.version)).rejects.toMatchObject({ code: 'INVOICE_VAT_INCOMPLETE', details: { reason: 'recoverability_missing' } });
     // values outside the approved set (e.g. a UI-style 'needs_review') are rejected, never defaulted
     expect(() => parseDraft({ counterparty_id: co.supp, issue_date: '2026-03-10', lines: [{ ...line('standard', '15'), vat_recoverability: 'needs_review' }] })).toThrow(/not valid/);
-    expect(() => parseDraft({ counterparty_id: co.supp, issue_date: '2026-03-10', lines: [{ ...line('exempt', '0'), vat_recoverability: 'fully_recoverable' }] })).toThrow(/only to a standard line/);
+    expect(() => parseDraft({ counterparty_id: co.supp, issue_date: '2026-03-10', lines: [{ ...line('exempt', '0'), vat_recoverability: 'fully_recoverable' }] })).toThrow(/only to a line with VAT/);
     // sales lines never carry recoverability
     await expect(drafts.create(co.id, creator, 'sales', parseDraft({ counterparty_id: co.cust, issue_date: '2026-03-10', tax_point_date: '2026-03-10', lines: [line('standard', '15')] })))
       .rejects.toMatchObject({ code: 'INVOICE_VALIDATION' });
