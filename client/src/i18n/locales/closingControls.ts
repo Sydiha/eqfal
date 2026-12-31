@@ -81,7 +81,7 @@ const subledger = {
   run: ['Compare', 'مطابقة'],
   title: ['Receivables and payables against the ledger', 'مطابقة الذمم مع الدفاتر'],
   help: ['Compares open balances in Obligations with the receivable and payable accounts on one date.', 'تقارن الأرصدة المفتوحة في الذمم بحسابات العملاء والموردين في تاريخ واحد.'],
-  temporary: ['A difference is only a warning for now and does not block closing. It must be explained and resolved before real accounting operations; closing with it does not mean the books are ready for them.', 'الفرق تنبيه مؤقت ولا يمنع الإقفال. يجب تفسيره ومعالجته قبل التشغيل المحاسبي الفعلي، والإقفال مع وجوده لا يعني جاهزية الدفاتر له.'],
+  temporary: ['A difference blocks closing the month. Correct its cause: post what is not posted, correct a posted entry from the journal, or reverse a manual entry on the account.', 'يمنع الفرق إقفال الشهر. عالج سببه: رحّل ما لم يُرحَّل، أو صحّح القيد المرحّل من شاشة القيد، أو اعكس القيد اليدوي على الحساب.'],
   asOf: ['As of', 'حتى تاريخ'],
   loadError: ['Unable to load the comparison.', 'تعذر تحميل المطابقة.'],
   loading: ['Comparing…', 'جارٍ المطابقة…'],
@@ -109,6 +109,7 @@ const subledger = {
 
 const monthlyClose = {
   payroll: ['Payroll not posted or corrections pending', 'رواتب غير مرحّلة أو تصحيحات معلّقة'],
+  subledger: ['Receivables and payables against the ledger', 'مطابقة الذمم مع الدفاتر'],
   revalidation: ['Earlier months to revalidate', 'أشهر سابقة تحتاج إعادة تحقق'],
   needsRevalidation: ['The opening entry of this year was posted after this month was closed. Revalidate the month: later months and the year cannot be closed before that.', 'رُحّل القيد الافتتاحي لهذه السنة بعد إقفال هذا الشهر. أعد التحقق منه، ولا يمكن إقفال الأشهر التالية ولا السنة قبل ذلك.'],
   needsRevalidationShort: ['Needs revalidation', 'يحتاج إعادة تحقق'],
@@ -179,13 +180,13 @@ const blockers = {
   cash_flow_unmapped_accounts: ['Accounts without a cash flow activity ({{count}}). Classify them in the chart of accounts.', 'حسابات دون نشاط تدفق نقدي ({{count}}). صنّفها من دليل الحسابات.'],
   cash_flow_ambiguous_journals: ['Entries whose cash flow activity is not clear ({{count}}).', 'قيود نشاطها النقدي غير واضح ({{count}}).'],
   cash_flow_not_reconciled: ['The cash flow statement does not agree with the cash balances.', 'قائمة التدفقات النقدية لا تطابق أرصدة النقد.'],
+  receivable_subledger_difference: ['Receivables differ from the ledger. Open "Match with ledger" in Obligations to see the cause and correct it.', 'أرصدة العملاء تختلف عن الدفاتر. افتح «مطابقة الدفاتر» في الذمم لمعرفة السبب وتصحيحه.'],
+  payable_subledger_difference: ['Payables differ from the ledger. Open "Match with ledger" in Obligations to see the cause and correct it.', 'أرصدة الموردين تختلف عن الدفاتر. افتح «مطابقة الدفاتر» في الذمم لمعرفة السبب وتصحيحه.'],
 } as const satisfies Record<string, Pair>;
 const warnings = {
   vat_timing_difference: ['VAT posted in another period than its return ({{count}}).', 'ضريبة مرحّلة في فترة غير فترة إقرارها ({{count}}).'],
   draft_invoices: ['Draft invoices dated in this year ({{count}}).', 'فواتير مسودة بتاريخ هذه السنة ({{count}}).'],
   employees_without_payroll: ['Employees without payroll in one or more months ({{count}}).', 'موظفون دون مسير رواتب في شهر أو أكثر ({{count}}).'],
-  receivable_subledger_difference: ['Receivables differ from the ledger. This does not block closing now, but the books are not ready for real accounting operations until it is resolved.', 'أرصدة العملاء تختلف عن الدفاتر. لا يمنع ذلك الإقفال حالياً، لكن الدفاتر غير جاهزة للتشغيل المحاسبي الفعلي حتى يُعالج.'],
-  payable_subledger_difference: ['Payables differ from the ledger. This does not block closing now, but the books are not ready for real accounting operations until it is resolved.', 'أرصدة الموردين تختلف عن الدفاتر. لا يمنع ذلك الإقفال حالياً، لكن الدفاتر غير جاهزة للتشغيل المحاسبي الفعلي حتى يُعالج.'],
 } as const satisfies Record<string, Pair>;
 const pick = (source: Record<string, Pair>, i: 0 | 1) => Object.fromEntries(Object.entries(source).map(([key, value]) => [key, value[i]]));
 const build = (i: 0 | 1) => ({ vatLedger: pick(vatLedger, i), subledger: pick(subledger, i), closingMonth: pick(monthlyClose, i), payrollRestore: pick(payroll, i), closingYear: pick(annual, i), vatMapping: pick(mapping, i) });

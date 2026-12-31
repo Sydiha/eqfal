@@ -251,11 +251,11 @@ describeDatabase('external credit/debit notes (PostgreSQL)', () => {
     expect(await code(create(co, inv.id, noteBody('debit', [nl('10.00', { vat_rate: '5' })])))).toBe('INVOICE_ADJUSTMENT_GROUP_UNSUPPORTED');
   });
 
-  it('settlement interplay: no credit beyond the outstanding balance (no credit balance / refund), and settlement can never exceed the adjusted amount', async () => {
+  it('settlement interplay: a credit beyond the outstanding balance needs the account of the remaining balance, and settlement can never exceed the adjusted amount', async () => {
     const co = await company('set');
     const inv = await posted(co, 'sales', [std()]);
     await settle(co, inv.obligation, '1000.00'); // outstanding 150
-    expect(await code(create(co, inv.id, noteBody('credit', [nl('400.00')])))).toBe('INVOICE_ADJUSTMENT_EXCEEDS_OUTSTANDING');
+    const over = await create(co, inv.id, noteBody('credit', [nl('400.00')])); expect(await code(approveNote(co, over.id, over.version))).toBe('INVOICE_ADJUSTMENT_CREDIT_ACCOUNT_REQUIRED');
     const fits = await create(co, inv.id, noteBody('credit', [nl('100.00')])); // 115 <= 150
     await approveNote(co, fits.id, fits.version);
     expect(await drafts.get(co.id, inv.id)).toMatchObject({ paid_amount: '1000.00', adjusted_amount: '1035.00', outstanding_amount: '35.00' });
@@ -263,18 +263,17 @@ describeDatabase('external credit/debit notes (PostgreSQL)', () => {
     expect(await code(settle(co, inv.obligation, '35.01'))).toBe('23514');
     expect(await code(settle(co, inv.obligation, '35.00'))).toBe('ok');
     expect(await drafts.get(co.id, inv.id)).toMatchObject({ outstanding_amount: '0.00', actionable_status: 'settled' });
-    // a fully paid invoice can no longer be credited (would be a refund)
-    expect(await code(create(co, inv.id, noteBody('credit', [nl('1.00')])))).toBe('INVOICE_ADJUSTMENT_EXCEEDS_OUTSTANDING');
+    // a fully paid invoice: the whole credit is a balance of the customer (payment-corrections.postgres.test.ts follows it to the refund)
+    expect(await code(approveNote(co, over.id, over.version))).toBe('INVOICE_ADJUSTMENT_CREDIT_ACCOUNT_REQUIRED');
   });
 
-  it('closed periods: accounting month, fiscal year and VAT period block registration/approval; ambiguous VAT-period treatment is refused', async () => {
+  it('closed periods: accounting month, fiscal year and VAT period block registration/approval; a note needs the VAT period of its own date', async () => {
     const co = await company('per');
     const inv = await posted(co, 'sales', [std()]);
     // accounting month closed -> refused at registration, nothing written
     await q(`INSERT INTO monthly_close_periods(company_id,fiscal_year_id,period_start,period_end,status) VALUES($1,$2,'2026-05-01','2026-05-31','closed')`, [co.id, co.fy]);
     await q(`INSERT INTO vat_periods (company_id, fiscal_year_id, period_start, period_end, status) VALUES ($1,$2,'2026-05-01','2026-05-31','open')`, [co.id, co.fy]);
-    // different VAT period than the original tax point: ambiguous -> refused
-    expect(await code(create(co, inv.id, noteBody('credit', [nl('10.00')], { adjustment_date: '2026-05-10' })))).toBe('INVOICE_ADJUSTMENT_VAT_PERIOD_UNSUPPORTED');
+    expect(await code(create(co, inv.id, noteBody('credit', [nl('10.00')], { adjustment_date: '2026-05-10' })))).toBe('INVOICE_PERIOD_CLOSED');
     // no VAT period at all for the note date -> refused
     expect(await code(create(co, inv.id, noteBody('credit', [nl('10.00')], { adjustment_date: '2026-09-10' })))).toBe('INVOICE_ADJUSTMENT_VAT_PERIOD_UNSUPPORTED');
     // before the original invoice -> validation

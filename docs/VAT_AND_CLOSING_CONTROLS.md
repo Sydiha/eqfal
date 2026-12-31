@@ -30,9 +30,9 @@ A period is a calendar month or quarter, shortened only by the registration wind
 | Undated document, refused cash flow statement | notice / no | blocks | enter the date or reject; classify the account |
 | Month closed before the opening entry | later months | blocks | "Revalidate month"; if it fails, reopen, fix and close it |
 | Draft invoice, employee without payroll | notice | notice | complete it if it is due |
-| Receivables or payables differ from the ledger | notice | notice | "Match with ledger" lists the causes |
+| Receivables or payables differ from the ledger | blocks | blocks | "Match with ledger" lists the causes; see [PAYMENT_CORRECTIONS.md](PAYMENT_CORRECTIONS.md) |
 
-The sub-ledger notice is temporary. **Closing with it does not mean that the books are ready for real accounting operations.** Companies without a control account that EQFAL can recognise (a posted obligation, an opening balance or an account mapping) have nothing to compare, and the page says so.
+The sub-ledger difference was a notice until migration 154 gave every cause a correction. Companies without a control account that EQFAL can recognise (a posted obligation, an opening balance or an account mapping) have nothing to compare, and the page says so.
 
 Nothing here reopens a period, changes a posted journal, or touches a closed year or an approved annual package.
 
@@ -42,7 +42,7 @@ Nothing here reopens a period, changes a posted journal, or touches a closed yea
 
 ## 7. Known limits
 - Reverse-charge VAT on imported services and import VAT have no treatment yet (Package 3). A manual entry for them on the VAT accounts is refused.
-- A posted settlement, disposal or VAT correction cannot be reversed (G-08, Package 3). The amount of a VAT correction is always computed; a wrong choice of the other account is moved by a manual entry between the two accounts.
+- A posted disposal or VAT correction cannot be reversed. A posted settlement or recognition can (PAYMENT_CORRECTIONS.md). The amount of a VAT correction is always computed; a wrong choice of the other account is moved by a manual entry between the two accounts.
 - The part of a tax period before the first day of the books, or inside a cut-over range, is not checked by EQFAL.
 - An adjustment is entered while the first month of its tax period is open; otherwise that month is reopened first.
 - The month of disposal is not depreciated (unchanged from PR-2, awaiting the accountant).

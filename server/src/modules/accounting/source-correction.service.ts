@@ -70,12 +70,10 @@ export class SourceCorrectionService {
         const o = source.obligation;
         await client.query('UPDATE obligations SET is_cancelled=TRUE,corrected_on=$3,version=version+1,updated_at=NOW() WHERE company_id=$1 AND (id=$2 OR advance_of_obligation_id=$2)', [companyId, o.id, reversalDate]);
         if (replace && (o.source_type === 'document' || o.source_type === 'manual')) {
-          const date = await firstOpenDate(client, companyId, o.recognized_on);
-          if (!date) throw refuse('CORRECTION_NO_OPEN_DATE', 'No open period up to today can take the new entry');
           replacement = (await client.query<ObligationRow>(
             `INSERT INTO obligations(company_id,direction,counterparty_id,document_id,original_amount,recognized_on,due_on,verification_status,source_type,source_note,created_by_user_id)
              VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $7::date>=$6::date THEN $7::date END,'confirmed',$8,$9,$10) RETURNING *,original_amount::text,recognized_on::text,due_on::text`,
-            [companyId, o.direction, o.counterparty_id, o.document_id, o.original_amount, date, o.due_on, o.source_type, o.source_note, actor])).rows[0]!;
+            [companyId, o.direction, o.counterparty_id, o.document_id, o.original_amount, reversalDate, o.due_on, o.source_type, o.source_note, actor])).rows[0]!;
           await this.audit.logEvent({ company_id: companyId, actor_user_id: actor, action: 'obligation.create', entity_type: 'obligation', entity_id: replacement.id, before_data: null, after_data: { ...replacement, replaces_obligation_id: o.id } as never, reason }, client);
         }
       } else {

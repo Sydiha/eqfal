@@ -12,13 +12,13 @@ const stub = (body: object, status = 200) => { const f = vi.fn(async (_url: stri
 beforeEach(async () => { await i18n.changeLanguage('en'); vi.restoreAllMocks(); });
 
 describe('Receivables and payables against the ledger', () => {
-  it('shows a difference with what explains it, and says that closing with it is not readiness for real accounting', async () => {
+  it('shows a difference with what explains it, and says that it blocks closing the month', async () => {
     const f = stub(report(side()));
     render(<SubledgerReconciliation onUnauthorized={vi.fn()} />);
     const receivable = await screen.findByRole('region', { name: 'Receivables' });
     expect(within(receivable).getByText('Difference 50.00')).toBeInTheDocument();
     expect(within(receivable).getByText('Manual entry on the account')).toBeInTheDocument();
-    expect(screen.getByRole('note')).toHaveTextContent('closing with it does not mean the books are ready');
+    expect(screen.getByRole('note')).toHaveTextContent('A difference blocks closing the month');
     // No known payable account: nothing was compared, so the side is not called matched.
     const payable = within(screen.getByRole('region', { name: 'Payables' })); expect(payable.getByText(/no known control account/)).toBeInTheDocument(); expect(payable.queryByText('Matched')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Compare' }));

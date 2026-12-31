@@ -9,7 +9,7 @@ const ctx=(caps:string[])=>mocks.context={user:{id:USER},activeCompanyId:COMPANY
 const tx=['BEGIN','ROLLBACK','COMMIT'];
 const ob=(over:Record<string,unknown>={})=>({id:O,company_id:COMPANY,source_type:'manual',direction:'receivable',original_amount:'100.00',is_cancelled:false,...over});
 function run(o:Record<string,unknown>,bank:{amount:string}|null,opts:{linked?:boolean;prior?:string}={}){
-  mocks.pool={query:vi.fn(),connect:vi.fn(async()=>({release:vi.fn(),query:async(s:string)=>{const sql=s.replace(/\s+/g,' ');
+  mocks.pool={query:vi.fn(),connect:vi.fn(async()=>({release:vi.fn(),query:async(s:string,a:unknown[]=[])=>{const sql=s.replace(/\s+/g,' ');if(/FROM posted_source_corrections/.test(s))return{rows:[],rowCount:0};if(/obligation_adjustment_net\(\$1,\$2\)\)::numeric/.test(s))return{rows:[{x:String(a[2])}],rowCount:1};
     if(tx.includes(sql))return{rows:[],rowCount:0};
     if(sql.includes('FROM obligations WHERE'))return{rows:[o],rowCount:1};
     if(sql.includes("source_type='obligation'"))return{rows:[],rowCount:0};

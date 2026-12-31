@@ -17,7 +17,7 @@ describeDatabase('receivables and payables against the ledger (PostgreSQL)', () 
     let r = await load();
     expect(r.payable).toMatchObject({ ledger_balance: '1150.00', register_balance: '1150.00', difference: '0.00' }); expect(r.receivable).toMatchObject({ ledger_balance: '2300.00', register_balance: '2300.00', difference: '0.00' });
     expect((await load('2025-02-28')).receivable).toMatchObject({ ledger_balance: '0.00', register_balance: '0.00' });
-    expect((await co.yearFindings()).warning('payable_subledger_difference')).toBeUndefined();
+    expect((await co.yearFindings()).codes).not.toContain('payable_subledger_difference');
 
     // A settlement without its entry: the register falls, the ledger does not.
     const line = await co.bankLine('2025-04-01', '-400.00');
@@ -35,7 +35,7 @@ describeDatabase('receivables and payables against the ledger (PostgreSQL)', () 
     expect(r.payable.accounts[0].items.map((i: { type: string }) => i.type).sort()).toEqual(['manual_entry', 'unposted_recognition', 'unposted_settlement']);
 
     // The difference is a visible notice at year close, never a blocker.
-    const findings = await co.yearFindings(); expect(findings.warning('payable_subledger_difference')).toBeTruthy(); expect(findings.codes).not.toContain('payable_subledger_difference'); expect(findings.warning('receivable_subledger_difference')).toBeUndefined();
+    const findings = await co.yearFindings(); expect(findings.codes).toContain('payable_subledger_difference'); expect(findings.warning('payable_subledger_difference')).toBeUndefined(); expect(findings.codes).not.toContain('receivable_subledger_difference');
     expect(sold.total).toBe('2300.00');
   });
 

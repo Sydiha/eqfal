@@ -3,6 +3,9 @@ import {useTranslation} from 'react-i18next';
 import {formatDisplayDate} from '../date-format';
 import { formatMoney, normalizeMoneyInput, parseMoneyInput } from '../money-format';
 import { DateInput } from './DateInput';
+import { localizedAccountName } from './accounting-contracts';
+
+type CreditChoice={note:Note;excess:string;account:string;options:Array<{id:string;code:string;name:string;name_ar:string|null;name_en:string|null}>};
 
 /**
  * External credit / debit notes registered against one approved invoice. EQFAL registers notes issued elsewhere; it never issues them.
@@ -18,19 +21,21 @@ const toPayload=(f:Form,purchase:boolean)=>({adjustment_type:f.adjustment_type,e
 
 export function InvoiceNotes({invoiceId,purchase,currency,canAdjust,canApprove,canVoid=false,onChanged,onUnauthorized}:{invoiceId:string;purchase:boolean;currency:string;canAdjust:boolean;canApprove:boolean;canVoid?:boolean;onChanged:()=>void;onUnauthorized:()=>void}){
  const{t,i18n}=useTranslation();
- const[notes,setNotes]=useState<Note[]|null>(null),[loadError,setLoadError]=useState(false),[form,setForm]=useState<Form|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[cancelling,setCancelling]=useState<{id:string;reason:string}|null>(null),[voiding,setVoiding]=useState<{id:string;reason:string}|null>(null);
+ const[notes,setNotes]=useState<Note[]|null>(null),[loadError,setLoadError]=useState(false),[form,setForm]=useState<Form|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[cancelling,setCancelling]=useState<{id:string;reason:string}|null>(null),[voiding,setVoiding]=useState<{id:string;reason:string}|null>(null),[credit,setCredit]=useState<CreditChoice|null>(null);
  const money=(v:string)=>formatMoney(v,'0.00');
  const errorText=(code?:string,status?:number)=>{if(!code&&status===403)code='INVOICE_FORBIDDEN';const key=`invoiceNotes.errors.${code}`;const text=t(key);return code&&text!==key?text:t('invoiceNotes.errors.generic')};
  const load=useCallback(async()=>{
   try{const response=await fetch(`/api/invoices/${invoiceId}/adjustments`);if(response.status===401){onUnauthorized();return;}if(!response.ok)throw new Error();const payload=await response.json() as {adjustments:Note[]};setNotes(payload.adjustments);setLoadError(false);}catch{setLoadError(true);}
  },[invoiceId,onUnauthorized]);
  useEffect(()=>{void load()},[load]);
- const send=async(url:string,method:'POST'|'PUT',body:unknown):Promise<boolean>=>{
+ // A credit above what is still owed leaves a balance: the user names the account that carries it, then approves again.
+ const askCreditAccount=async(note:Note,excess:string,type:string)=>{const response=await fetch('/api/accounts');if(response.status===401){onUnauthorized();return;}if(!response.ok)throw new Error();const list=(await response.json() as {accounts:Array<CreditChoice['options'][number]&{account_type:string;is_active:boolean;cash_role?:string}>}).accounts;setCredit({note,excess,account:'',options:list.filter(a=>a.is_active&&a.account_type===type&&(a.cash_role??'non_cash')==='non_cash')});};
+ const send=async(url:string,method:'POST'|'PUT',body:unknown,noteToApprove?:Note):Promise<boolean>=>{
   setBusy(true);setError(null);
   try{
    const response=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
    if(response.status===401){onUnauthorized();return false;}
-   if(!response.ok){const payload=await response.json().catch(()=>({})) as {code?:string};setError(errorText(payload.code,response.status));return false;}
+   if(!response.ok){const payload=await response.json().catch(()=>({})) as {code?:string;details?:{excess_amount?:string;account_type?:string}};if(payload.code==='INVOICE_ADJUSTMENT_CREDIT_ACCOUNT_REQUIRED'&&noteToApprove&&payload.details?.excess_amount){await askCreditAccount(noteToApprove,payload.details.excess_amount,payload.details.account_type??'liability');return false;}setError(errorText(payload.code,response.status));return false;}
    await load();onChanged();return true;
   }catch{setError(errorText(undefined));return false;}finally{setBusy(false);}
  };
@@ -45,13 +50,17 @@ export function InvoiceNotes({invoiceId,purchase,currency,canAdjust,canApprove,c
    <span>{formatDisplayDate(n.adjustment_date,'en')} | {n.reason}</span>
    <strong>{money(n.total_amount)} {currency}</strong>
    {n.status==='draft'&&<span className="modal-actions">
-    {canApprove&&<button type="button" disabled={busy} onClick={()=>void send(`/api/invoice-adjustments/${n.id}/approve`,'POST',{version:n.version})}>{t('invoiceNotes.approve')}</button>}
+    {canApprove&&<button type="button" disabled={busy} onClick={()=>void send(`/api/invoice-adjustments/${n.id}/approve`,'POST',{version:n.version},n)}>{t('invoiceNotes.approve')}</button>}
     {canAdjust&&<button type="button" disabled={busy} onClick={()=>setCancelling({id:n.id,reason:''})}>{t('invoiceNotes.cancel')}</button>}
    </span>}
    {n.status==='approved'&&n.journal_status==='draft'&&canVoid&&<span className="modal-actions"><button type="button" disabled={busy} onClick={()=>{setError(null);setVoiding({id:n.id,reason:''})}}>{t('invoiceNotes.voidAction')}</button></span>}
    {(n.status==='approved'||n.status==='cancelled')&&n.journal_status&&<span>{t('invoiceNotes.journal',{status:t(`invoiceWorkspace.journalStatuses.${n.journal_status}`)})}</span>}
   </li>)}</ul>}
   {error&&<p role="alert" className="sales-invoices__error">{error}</p>}
+  {credit&&<div className="sales-invoices__confirm" role="group" aria-label={t(purchase?'paymentCorrections.creditAccountTitlePurchase':'paymentCorrections.creditAccountTitle')}><p>{t('paymentCorrections.creditAccountHelp',{amount:money(credit.excess)})}</p>
+   <label>{t(purchase?'paymentCorrections.creditAccountTitlePurchase':'paymentCorrections.creditAccountTitle')}<select value={credit.account} onChange={e=>setCredit({...credit,account:e.target.value})}><option value="">{t('paymentCorrections.choose')}</option>{credit.options.map(a=><option key={a.id} value={a.id}>{a.code} — {localizedAccountName(a,i18n.language)}</option>)}</select></label>
+   <div className="modal-actions"><button type="button" disabled={busy} onClick={()=>setCredit(null)}>{t('common.cancel')}</button>
+    <button type="button" className="primary" disabled={busy||!credit.account} onClick={()=>void send(`/api/invoice-adjustments/${credit.note.id}/approve`,'POST',{version:credit.note.version,credit_account_id:credit.account}).then(ok=>{if(ok)setCredit(null)})}>{t('invoiceNotes.approve')}</button></div></div>}
   {voiding&&<div className="sales-invoices__confirm" role="group" aria-label={t('invoiceNotes.voidTitle')}><p><strong>{t('invoiceNotes.voidTitle')}</strong></p><p className="sales-invoices__hint">{t('invoiceNotes.voidBody')}</p>
    <label>{t('invoiceNotes.voidReason')}<textarea value={voiding.reason} maxLength={500} onChange={e=>setVoiding({...voiding,reason:e.target.value})}/></label>
    <div className="modal-actions"><button type="button" disabled={busy} onClick={()=>setVoiding(null)}>{t('invoiceNotes.voidKeep')}</button>

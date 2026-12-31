@@ -199,10 +199,12 @@ describeDatabase('Fiscal-year close readiness gate with PostgreSQL', () => {
 
   it('warning-only domains do not block (13)', async () => {
     const w = await world();
-    await obligation(w, '2025-05-01', 'confirmed');
+    const unposted = await world(); await obligation(unposted, '2025-05-01', 'confirmed');
     const client = await pool.connect();
     try {
-      const readiness = await getFiscalYearCloseReadiness(client, w.company, { id: w.fy, start_date: '2026-01-01', end_date: '2026-12-31' });
+      const year = { start_date: '2026-01-01', end_date: '2026-12-31' }, readiness = await getFiscalYearCloseReadiness(client, w.company, { id: w.fy, ...year });
+      // An open receivable that no entry carries is a difference with the ledger, and blocks.
+      expect((await getFiscalYearCloseReadiness(client, unposted.company, { id: unposted.fy, ...year })).blockers.map((x) => x.code)).toEqual(['receivable_subledger_difference']);
       expect(readiness.ready).toBe(true);
       expect(readiness.warnings.map((x) => x.code)).toContain('annual_closing_package_not_approved');
     } finally { client.release(); }

@@ -71,7 +71,7 @@ describe('InvoiceNotes',()=>{
   fireEvent.click(await screen.findByRole('button',{name:'Register a note'}));
   for(const[l,v]of[['External note number','A'],['Note date','2026-09-01'],['Reason','r'],['Description','d'],['Net amount','1.00']])fireEvent.change(screen.getByLabelText(l),{target:{value:v}});
   fireEvent.click(screen.getByRole('button',{name:'Save draft'}));
-  expect(await screen.findByRole('alert')).toHaveTextContent('amended VAT return');
+  expect(await screen.findByRole('alert')).toHaveTextContent('existing open VAT period');
   expect(screen.getByRole('button',{name:'Save draft'})).toBeInTheDocument();
   expect(props.onChanged).not.toHaveBeenCalled();
  });

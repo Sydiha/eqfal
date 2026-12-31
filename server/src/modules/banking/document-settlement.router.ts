@@ -22,7 +22,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const AMOUNT_RE = /^\d{1,16}(?:\.\d{1,2})?$/;
 
 type ActiveAuthContext = AuthSessionContext & { activeCompanyId: string };
-type DocumentRow = { id: string; company_id: string; status: string; total_amount: string | null; original_filename: string };
+type DocumentRow = { id: string; company_id: string; status: string; total_amount: string | null; original_filename: string; counterparty_type?: string | null };
 type TransactionRow = { id: string; company_id: string; transaction_date: string; amount: string };
 type MatchRow = { bank_transaction_id: string; company_id: string; document_id: string };
 type DocumentObligationRow = { id: string; original_amount: string };
@@ -122,7 +122,7 @@ class DocumentSettlementRepository {
   async document(id: string, companyId: string, client?: PoolClient, lock = false): Promise<DocumentRow | null> {
     const db = client ?? this.db;
     const { rows } = await db.query<DocumentRow>(
-      `SELECT id,company_id,status,total_amount,original_filename FROM documents WHERE id=$1 AND company_id=$2${lock ? ' FOR UPDATE' : ''}`,
+      `SELECT id,company_id,status,total_amount,original_filename,(SELECT c.type FROM counterparties c WHERE c.id=documents.counterparty_id AND c.company_id=documents.company_id) counterparty_type FROM documents WHERE id=$1 AND company_id=$2${lock ? ' FOR UPDATE' : ''}`,
       [id, companyId],
     );
     return rows[0] ?? null;
@@ -258,7 +258,7 @@ export class DocumentSettlementService {
     const remaining = total === null ? null : total > settled ? total - settled : 0n;
     const paymentStatus = total === null || settled === 0n ? 'unpaid' : settled < total ? 'partially_paid' : 'paid';
     return {
-      document: { id: document.id, status: document.status, original_filename: document.original_filename, total_amount: document.total_amount },
+      document: { id: document.id, status: document.status, original_filename: document.original_filename, total_amount: document.total_amount, counterparty_type: document.counterparty_type ?? null },
       settled_amount: centsToMoney(settled),
       remaining_amount: remaining === null ? null : centsToMoney(remaining),
       payment_status: paymentStatus,

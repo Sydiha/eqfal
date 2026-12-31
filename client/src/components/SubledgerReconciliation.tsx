@@ -20,10 +20,10 @@ type Report = { as_of_date: string; receivable: Side; payable: Side };
 const zero = (value: string) => Number(value) === 0;
 
 /** `asOf` fixes the date (the end of the year being closed); without it the user chooses one. */
-export function SubledgerReconciliation({ asOf, onUnauthorized }: { asOf?: string; onUnauthorized: () => void }) {
+export function SubledgerReconciliation({ asOf, initialDate, onUnauthorized }: { asOf?: string; /** first date shown; the user can change it */ initialDate?: string; onUnauthorized: () => void }) {
   const { t, i18n } = useTranslation(), lang = i18n.language.startsWith('ar') ? 'ar' : 'en';
   const s = (key: string, values?: Record<string, unknown>) => t(`subledger.${key}`, values ?? {});
-  const [report, setReport] = useState<Report | null>(null), [date, setDate] = useState(asOf ?? ''), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(true);
+  const [report, setReport] = useState<Report | null>(null), [date, setDate] = useState(asOf ?? initialDate ?? ''), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(true);
   const ticket = useRef(0);
   const load = useCallback(async (day?: string) => {
     const mine = ++ticket.current;
@@ -36,7 +36,7 @@ export function SubledgerReconciliation({ asOf, onUnauthorized }: { asOf?: strin
       if (mine === ticket.current) { setReport(next); setDate(next.as_of_date); }
     } catch (reason) { if (mine === ticket.current) setError(screenErrorMessage(reason, t, t('subledger.loadError'))); } finally { if (mine === ticket.current) setBusy(false); }
   }, [onUnauthorized, t]);
-  useEffect(() => { setReport(null); void load(asOf); return () => { ticket.current++; }; }, [asOf, load]);
+  useEffect(() => { setReport(null); void load(asOf ?? initialDate); return () => { ticket.current++; }; }, [asOf, initialDate, load]);
   const money = (value: string) => <span className="fin-amount" dir="ltr">{formatMoney(value)}</span>;
   const row = (key: 'receivable' | 'payable') => {
     const side = report![key];

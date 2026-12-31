@@ -171,7 +171,7 @@ async function adjustmentWork(res: Response, work: (svc: InvoiceAdjustmentServic
   try {
     await work(new InvoiceAdjustmentService(pool));
   } catch (error) {
-    if (error instanceof InvoiceError) { res.status(error.status).json({ error: error.message, code: error.code }); return; }
+    if (error instanceof InvoiceError) { res.status(error.status).json({ error: error.message, code: error.code, ...(error.details ? { details: error.details } : {}) }); return; }
     throw error;
   }
 }

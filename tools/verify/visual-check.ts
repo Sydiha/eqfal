@@ -93,6 +93,11 @@ const SCREENS: Screen[] = [
     await page.evaluate(async (first: string) => { const w = globalThis as any; const periods = (await (await fetch('/api/monthly-close-periods')).json()).periods; const p = periods.find((x: any) => x.period_start === first); w.localStorage.setItem(`eqfal_periodMode_${p.company_id}`, 'specific'); w.localStorage.setItem(`eqfal_selectedPeriodId_${p.company_id}`, p.id); }, month);
     await page.reload(); await page.waitForTimeout(1500); } },
   { name: 'closing-subledger', company: 'closing', query: 'page=obligations&obligationsView=ledger', open: press('مطابقة', 'Compare') },
+  // EQFAL-REMEDIATION-002 batch B: advances and offsets, the advance form, and the correction of a posted entry.
+  { name: 'advances', query: 'page=obligations&obligationsView=advances', open: async (page, t) => { await page.getByRole('button', { name: t('تسجيل دفعة مقدمة', 'Record an advance') }).click({ timeout: 5000 });
+    const row = page.locator('dialog select, [role=dialog] select').first(); await row.locator('option').nth(1).waitFor({ state: 'attached', timeout: 5000 }); await row.selectOption({ index: 1 }); await page.waitForTimeout(400); } },
+  { name: 'advances-apply', query: 'page=obligations&obligationsView=advances', open: press('تطبيق على رصيد', 'Apply to a balance') },
+  { name: 'journal-correct', query: 'page=accounting&accountingTab=journals', open: async (page, t) => { await page.locator('tr:visible, li:visible, button:visible').filter({ hasText: t('دفعة مقدمة', 'advance') }).first().click({ timeout: 5000 }); await page.waitForTimeout(800); await page.getByRole('button', { name: t('تصحيح هذا القيد', 'Correct this entry') }).click({ timeout: 5000 }); } },
   { name: 'opening-cash', company: 'opening', query: 'page=openingBalances&openingBalanceTab=recon' },
   // EQFAL-UIUX-001 interactive flows: validation errors and the scope-note toggle.
   { name: 'flow-obligation-validation', query: 'page=obligations&obligationsView=register', open: async (page, t) => { await page.getByRole('button', { name: t('إنشاء ذمة', 'Create obligation') }).first().click({ timeout: 5000 }); await page.locator('[role=dialog] button[type=submit]').click({ timeout: 5000 }); } },
@@ -175,6 +180,12 @@ async function seed(h: Awaited<ReturnType<typeof startHarness>>) {
     await journalWith(date, [[expense, total, '0'], [payable, '0', total]], { source_type: 'obligation', source_id: ob });
     return doc;
   };
+  // An over-payment recorded as an advance on the incoming bank row (EQFAL-REMEDIATION-002 batch B).
+  const advances = await typed('2310', 'دفعات مقدمة من العملاء', 'Customer advances', 'liability', 'current_liability');
+  const incoming = (await h.q<{ id: string }>('SELECT id FROM bank_transactions WHERE company_id=$1 AND amount>0 ORDER BY transaction_date LIMIT 1', [co]))[0]!.id;
+  await must('POST', '/obligation-advances', { bank_transaction_id: incoming, counterparty_id: customer, amount: '150000.00', balance_account_id: advances, control_account_id: receivable, not_consideration: true, note: 'زيادة في سداد العميل - Over-payment' });
+  await must('POST', '/bank-transactions/manual', { bank_account_id: bankAccount, transaction_date: month, direction: 'incoming', category: 'other', amount: '20000.00', description: 'حوالة عميل - Customer transfer', reference: 'REF-ADV-2' });
+
   const fundingTx = (await h.q<{ id: string }>("SELECT id FROM bank_transactions WHERE company_id=$1 AND amount<0 ORDER BY transaction_date LIMIT 1", [co]))[0]!.id;
   const custody = (await must('POST', '/custodies', { bank_transaction_id: fundingTx, purpose: 'عهدة موقع المشروع - Project site petty cash', recipient_user_id: owner.id })).custody.id as string;
   const fundingMatch = (await h.q<{ id: string }>("SELECT id FROM bank_transaction_matches WHERE bank_transaction_id=$1 AND match_type='custody_funding'", [fundingTx]))[0]!.id;

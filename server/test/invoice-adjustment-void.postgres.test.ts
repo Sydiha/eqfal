@@ -220,7 +220,7 @@ describeDatabase('V3.3 cancel an approved credit/debit note while its journal is
     expect(await jrow(jid)).toMatchObject({ status: 'posted' });
   });
 
-  it('closed accounting month, closed VAT period and a different VAT period block the cancellation', async () => {
+  it('closed accounting month and closed VAT period block the cancellation', async () => {
     const { co, note, journal: jid } = await setup('per');
     await q(`INSERT INTO monthly_close_periods(company_id,fiscal_year_id,period_start,period_end,status) VALUES($1,$2,'2026-03-01','2026-03-31','closed')`, [co.id, co.fy]);
     expect(await code(voidNote(co, note.id, note.version))).toBe('INVOICE_PERIOD_CLOSED');
@@ -228,10 +228,6 @@ describeDatabase('V3.3 cancel an approved credit/debit note while its journal is
     await q(`UPDATE vat_periods SET status='closed' WHERE id=$1`, [co.vatPeriod]);
     expect(await code(voidNote(co, note.id, note.version))).toBe('INVOICE_VAT_PERIOD_CLOSED');
     await q(`UPDATE vat_periods SET status='open' WHERE id=$1`, [co.vatPeriod]);
-    // the VAT period of the original tax point disappearing / splitting is the same unsupported case as at approval
-    await q(`UPDATE vat_periods SET period_end='2026-03-15' WHERE id=$1`, [co.vatPeriod]);
-    await q(`INSERT INTO vat_periods (company_id, fiscal_year_id, period_start, period_end, status) VALUES ($1,$2,'2026-03-16','2026-03-31','open')`, [co.id, co.fy]);
-    expect(await code(voidNote(co, note.id, note.version))).toBe('INVOICE_ADJUSTMENT_VAT_PERIOD_UNSUPPORTED');
     expect(await noteRow(note.id)).toMatchObject({ status: 'approved' });
     expect(await jrow(jid)).toMatchObject({ status: 'draft' });
     await q(`UPDATE fiscal_years SET status='closed' WHERE id=$1`, [co.fy]).catch(() => undefined);

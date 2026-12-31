@@ -28,7 +28,8 @@
 --   $$ LANGUAGE sql STABLE;
 --   CREATE OR REPLACE FUNCTION document_obligation_peak_settled(p_obligation UUID, p_company UUID, p_from DATE, p_except UUID DEFAULT NULL) RETURNS NUMERIC AS $$
 --     WITH events AS (
---       SELECT t.transaction_date AS on_date, s.amount FROM obligations o JOIN document_settlements s ON s.document_id=o.document_id AND s.company_id=o.company_id
+--       SELECT t.transaction_date AS on_date, s.amount FROM obligations o
+--         JOIN document_settlements s ON s.document_id=o.document_id AND s.company_id=o.company_id
 --         JOIN bank_transactions t ON t.id=s.bank_transaction_id AND t.company_id=s.company_id
 --        WHERE o.id=p_obligation AND o.company_id=p_company AND o.source_type='document' AND s.id IS DISTINCT FROM p_except
 --       UNION ALL SELECT p.payment_date, p.amount FROM custody_obligation_payments p WHERE p.obligation_id=p_obligation AND p.company_id=p_company

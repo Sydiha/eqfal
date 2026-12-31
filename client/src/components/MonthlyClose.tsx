@@ -14,7 +14,7 @@ import { generatedStamp, monthlyCloseExport } from '../export/reportExport';
 import './MonthlyClose.css';
 import { DateInput } from './DateInput';
 
-type Blockers={documents:number;obligations:number;bank_transactions:number;vat:number;ledger:number;assets:number;opening_balances:number;periodic_adjustments:number;bank_reconciliation:number;payroll:number;revalidation:number};
+type Blockers={documents:number;obligations:number;bank_transactions:number;vat:number;ledger:number;assets:number;opening_balances:number;periodic_adjustments:number;bank_reconciliation:number;payroll:number;revalidation:number;subledger:number};
 type Period={id:string;fiscal_year_id:string;period_start:string;period_end:string;status:'open'|'closed';ready:boolean;external_period?:boolean;blockers:Partial<Blockers>;disclosed_total:number;has_hidden_blockers:boolean;warnings?:Record<string,number>;needs_revalidation?:boolean};
 type FiscalYear={id:string;name:string;start_date:string;end_date:string};
 type DestinationPage='documents'|'banks'|'obligations'|'vat'|'accounting'|'assets'|'openingBalances'|'periodicAdjustments'|'monthlyPayroll';
@@ -85,6 +85,7 @@ export function MonthlyClose({canView,canViewFiscalYears,canCreate,canClose,canR
   {key:'periodicAdjustments',allowed:viewCapabilities.periodicAdjustments,label:t('monthlyClose.periodicAdjustments'),count:selected.blockers.periodic_adjustments,icon:<IcCalendar/>,go:()=>drill('periodicAdjustments',{adjustmentFrom:selected.period_start,adjustmentTo:selected.period_end})},
   {key:'ledger',allowed:viewCapabilities.accounting,label:`${t('accounting.title')} / ${t('accounting.tabs.ledger')}`,count:selected.blockers.ledger,icon:<IcBook/>,go:()=>drill('accounting',{accountingTab:'sources',sourceFrom:selected.period_start,sourceTo:selected.period_end})},
   {key:'payroll',allowed:!!viewCapabilities.payroll,label:t('closingMonth.payroll'),count:selected.blockers.payroll,icon:<IcUsers/>,go:()=>drill('monthlyPayroll',{})},
+  {key:'subledger',allowed:viewCapabilities.accounting,label:t('closingMonth.subledger'),count:selected.blockers.subledger,icon:<IcBook/>,go:()=>drill('obligations',{obligationsView:'ledger',ledgerAsOf:selected.period_end.slice(0,10)})},
   // Earlier months of the year that were closed before the opening entry: opens the first of them.
   {key:'revalidation',allowed:true,label:t('closingMonth.revalidation'),count:selected.blockers.revalidation,icon:<IcCalendar/>,go:()=>{const first=periods.filter(period=>period.fiscal_year_id===selected.fiscal_year_id&&period.needs_revalidation).sort((a,b)=>a.period_start.localeCompare(b.period_start))[0];if(first)selectPeriod(first.id)}},
  ].filter(domain=>domain.allowed&&domain.count!==undefined):[];
