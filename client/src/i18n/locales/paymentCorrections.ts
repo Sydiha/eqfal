@@ -79,7 +79,7 @@ const errors = {
   CORRECTION_USE_CREDIT_NOTE: ['A posted invoice is corrected with a credit or debit note on the invoice.', 'تُصحَّح الفاتورة المرحّلة بإشعار دائن أو مدين عليها.'],
   CORRECTION_USE_DEBIT_NOTE: ['This credit comes from a posted credit note. Correct it with a debit note on the same invoice.', 'هذا الرصيد ناتج عن إشعار دائن مرحّل. صحّحه بإشعار مدين على الفاتورة نفسها.'],
   CORRECTION_CUSTODY_CLOSED: ['The custody is closed. Reopen it before correcting its entries.', 'العهدة مغلقة. أعد فتحها قبل تصحيح قيودها.'],
-  CORRECTION_BANK_RECONCILED: ['The bank transaction is reconciled. Reopen its reconciliation first.', 'الحركة البنكية مطابقة نهائياً. أعد فتح مطابقتها أولاً.'],
+  OBLIGATION_FROM_CREDIT_NOTE: ['This balance comes from a credit note. Void the note while it is not posted, or correct it with a debit note on the same invoice.', 'هذا الرصيد ناتج عن إشعار دائن. ألغِ الإشعار ما دام غير مرحّل، أو صحّحه بإشعار مدين على الفاتورة نفسها.'],
   PAYMENT_CORRECTION_INVALID: ['The request is incomplete or invalid.', 'الطلب ناقص أو غير صالح.'],
   ADVANCE_NOT_FOUND: ['The bank transaction or the party was not found. Refresh the page.', 'لم يُعثر على الحركة البنكية أو الجهة. حدّث الصفحة.'],
   ADVANCE_COUNTERPARTY_INVALID: ['Money received belongs to a customer and money paid to a supplier. Choose a suitable active party.', 'المقبوض يخص عميلاً والمدفوع يخص مورداً. اختر جهة نشطة مناسبة.'],

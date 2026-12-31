@@ -78,8 +78,13 @@ export class SourceCorrectionService {
         }
       } else {
         await client.query(`DELETE FROM ${source.table} WHERE id=$1 AND company_id=$2`, [found.source_id, companyId]);
+        // The row lost the entry that closed it. Its own month may be closed, so the ordinary reopening is refused there: the correction reopens it, and it is linked and reconciled again.
+        const reopened = kind === 'custody_funding' ? 'unmatched' : source.bankStatus === 'reconciled' ? 'matched' : null;
+        if (reopened) {
+          await client.query('UPDATE bank_transactions SET reconciliation_status=$3,reconciled_by_user_id=NULL,reconciled_at=NULL WHERE id=$1 AND company_id=$2', [source.bankTransactionId, companyId, reopened]);
+          if (source.bankStatus === 'reconciled') await this.audit.logEvent({ company_id: companyId, actor_user_id: actor, action: 'bank_transaction.reopen_reconciliation', entity_type: 'bank_transaction', entity_id: source.bankTransactionId!, before_data: { reconciliation_status: 'reconciled' }, after_data: { reconciliation_status: reopened }, reason }, client);
+        }
         if (kind === 'custody_funding') {
-          await client.query("UPDATE bank_transactions SET reconciliation_status='unmatched',reconciled_by_user_id=NULL,reconciled_at=NULL WHERE id=$1 AND company_id=$2", [source.bankTransactionId, companyId]);
           await client.query('DELETE FROM custody_advances WHERE id=$1 AND company_id=$2', [source.custodyId, companyId]);
         }
       }
@@ -115,7 +120,7 @@ export class SourceCorrectionService {
     const notBefore = (await client.query<{ d: string | null }>(
       `SELECT GREATEST((SELECT MAX(reversal_date) FROM posted_source_corrections WHERE company_id=$1 AND obligation_id=ANY($2::uuid[])),(SELECT MAX(reversal_date) FROM custody_obligation_payments WHERE company_id=$1 AND obligation_id=ANY($2::uuid[])),
          (SELECT MAX(reversal_date) FROM obligation_offsets WHERE company_id=$1 AND (payable_obligation_id=ANY($2::uuid[]) OR receivable_obligation_id=ANY($2::uuid[]))))::text d`, [companyId, [id, ...pair]])).rows[0]!.d;
-    return { obligation: o, table: null, custodyId: null, notBefore, amount: o.original_amount, obligationId: id, documentId: o.document_id, bankTransactionId: null as string | null, snapshot: o as Record<string, unknown>, createdAt: o.created_at };
+    return { obligation: o, table: null, custodyId: null, notBefore, amount: o.original_amount, obligationId: id, documentId: o.document_id, bankTransactionId: null as string | null, bankStatus: null as string | null, snapshot: o as Record<string, unknown>, createdAt: o.created_at };
   }
 
   private async rowSource(client: PoolClient, companyId: string, kind: Exclude<CorrectableSource, 'obligation'>, id: string) {
@@ -133,9 +138,9 @@ export class SourceCorrectionService {
       }
     }
     const bankTransactionId = peek['bank_transaction_id'] ?? null;
+    let bankStatus: string | null = null;
     if (bankTransactionId) {
-      const bank = (await client.query<{ reconciliation_status: string }>('SELECT reconciliation_status FROM bank_transactions WHERE id=$1 AND company_id=$2 FOR UPDATE', [bankTransactionId, companyId])).rows[0];
-      if (kind === 'custody_funding' && bank?.reconciliation_status === 'reconciled') throw refuse('CORRECTION_BANK_RECONCILED', 'Reopen the bank reconciliation of this row first');
+      bankStatus = (await client.query<{ reconciliation_status: string }>('SELECT reconciliation_status FROM bank_transactions WHERE id=$1 AND company_id=$2 FOR UPDATE', [bankTransactionId, companyId])).rows[0]?.reconciliation_status ?? null;
     }
     const documentId = peek['document_id'] ?? null;
     if (documentId) await client.query('SELECT 1 FROM documents WHERE id=$1 AND company_id=$2 FOR UPDATE', [documentId, companyId]);
@@ -145,6 +150,6 @@ export class SourceCorrectionService {
     const row = (await client.query<{ row: Record<string, unknown>; created_at: Date; amount: string }>(
       `SELECT to_jsonb(s) "row",${kind === 'custody_funding' ? 's.matched_at' : 's.created_at'} created_at,${kind === 'custody_funding' ? 'ABS((SELECT t.amount FROM bank_transactions t WHERE t.id=s.bank_transaction_id))' : 's.amount'}::text amount FROM ${table} s WHERE s.id=$1 AND s.company_id=$2 FOR UPDATE`, [id, companyId])).rows[0];
     if (!row) throw refuse('CORRECTION_ALREADY_DONE', 'This entry was already corrected');
-    return { obligation: null, table, custodyId, notBefore: null, amount: row.amount, obligationId, documentId, bankTransactionId, snapshot: row.row, createdAt: row.created_at };
+    return { obligation: null, table, custodyId, notBefore: null, amount: row.amount, obligationId, documentId, bankTransactionId, bankStatus, snapshot: row.row, createdAt: row.created_at };
   }
 }
