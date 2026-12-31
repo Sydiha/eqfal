@@ -211,8 +211,9 @@ export class MonthlyCloseService {
       ...(Object.keys(warnings).length?{warnings}:{})};
   }
   async fiscalYears(companyId:string){const {rows}=await this.db.query<FiscalYearOption>(`SELECT id,company_id,name,to_char(start_date,'YYYY-MM-DD') start_date,to_char(end_date,'YYYY-MM-DD') end_date,status,created_at,updated_at FROM fiscal_years WHERE company_id=$1 ORDER BY fiscal_years.start_date`,[companyId]);return{fiscalYears:rows};}
-  async list(companyId:string,capabilities:readonly string[]){
-    const {rows}=await this.db.query<Period>(`SELECT m.*,m.period_start::text,m.period_end::text,(${NEEDS_REVALIDATION_SQL} AND f.status='open') needs_revalidation FROM monthly_close_periods m JOIN fiscal_years f ON f.id=m.fiscal_year_id AND f.company_id=m.company_id WHERE m.company_id=$1 ORDER BY m.period_start DESC`,[companyId]);
+  /** `only`: check just these months (the home alerts need the ended open ones). */
+  async list(companyId:string,capabilities:readonly string[],only:(period:Period)=>boolean=()=>true){
+    const rows=(await this.db.query<Period>(`SELECT m.*,m.period_start::text,m.period_end::text,(${NEEDS_REVALIDATION_SQL} AND f.status='open') needs_revalidation FROM monthly_close_periods m JOIN fiscal_years f ON f.id=m.fiscal_year_id AND f.company_id=m.company_id WHERE m.company_id=$1 ORDER BY m.period_start DESC`,[companyId])).rows.filter(only);
     const sources=rows.length?await loadOperationalSources(companyId,this.db):[];
     return {periods:await mapLimited(rows,3,async period=>{
       const blockers=await this.blockers(companyId,period.fiscal_year_id,period.period_start,period.period_end,this.db,undefined,sources);

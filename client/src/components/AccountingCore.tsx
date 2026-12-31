@@ -1,3 +1,4 @@
+import { ListPager, PageNumbers, usePagedRows } from './listPaging';
 import { apiFieldErrors, dateRangeErrors, focusFirstInvalid, type FieldErrors } from "../forms/apiFieldErrors";
 import { FieldError, fieldA11y } from "./FieldError";
 import { localizeJournalDescription, sourceTypeLabel } from "../labels/generatedText";
@@ -515,6 +516,8 @@ export function Accounting({
           Number(source.amount) <= Number(sourceFilters.amountMax)),
     );
   }, [sources, sourceFilters, sourceTypes]);
+  const pagedSources = usePagedRows(visibleSources, sourceFilters);
+  const pagedJournals = usePagedRows(visibleJournals, journalFilters);
   const changesInEquityYear = years.find((year) => year.id === changesInEquityYearId) ?? years[0];
   const resolvedScope = financialScope ? resolveReportScope(financialScope, years) : null;
   const globalReports = !!financialScope && !reportOverride;
@@ -1108,9 +1111,7 @@ export function Accounting({
                 {accountPageCount > 1 && (
                   <nav className="ac-approved__pager" aria-label={t("accounting.chart.pagination")}>
                     <button type="button" aria-label={t("accounting.chart.previousPage")} disabled={currentAccountPage <= 1} onClick={() => setAccountPage(currentAccountPage - 1)}>{i18n.language === "ar" ? "›" : "‹"}</button>
-                    {Array.from({ length: accountPageCount }, (_, i) => i + 1).map((n) => (
-                      <button type="button" key={n} className={n === currentAccountPage ? "is-current" : undefined} aria-current={n === currentAccountPage ? "page" : undefined} onClick={() => setAccountPage(n)}>{n}</button>
-                    ))}
+                    <PageNumbers current={currentAccountPage} count={accountPageCount} activeClass="is-current" onPage={setAccountPage} />
                     <button type="button" aria-label={t("accounting.chart.nextPage")} disabled={currentAccountPage >= accountPageCount} onClick={() => setAccountPage(currentAccountPage + 1)}>{i18n.language === "ar" ? "‹" : "›"}</button>
                   </nav>
                 )}
@@ -1372,6 +1373,7 @@ export function Accounting({
                 {t("accounting.discovery.noSourceResults")}
               </WorkspaceState>
             ) : (
+              <>
               <div className="table-wrap ac-tab__table ac-tab__table--sources">
                 <table>
                   <thead>
@@ -1385,7 +1387,7 @@ export function Accounting({
                     </tr>
                   </thead>
                   <tbody>
-                    {visibleSources.map((source) => (
+                    {pagedSources.pageRows.map((source) => (
                       <tr key={`${source.source_type}-${source.source_id}`}>
                         <td className="ac-tab__num">{source.accounting_date}</td>
                         <td>{sourceTypeLabel(source.source_type, i18n.language.startsWith("ar") ? "ar" : "en")}</td>
@@ -1463,6 +1465,8 @@ export function Accounting({
                   </tbody>
                 </table>
               </div>
+              <ListPager className="ac-approved__pager" current={pagedSources.current} count={pagedSources.count} onPage={pagedSources.setPage} />
+              </>
             )}
           </section>
         </div>
@@ -1644,6 +1648,7 @@ export function Accounting({
                   {t("accounting.discovery.noJournalResults")}
                 </WorkspaceState>
               ) : (
+                <>
                 <div className="table-wrap ac-tab__table ac-tab__table--register">
                   <table>
                     <thead>
@@ -1654,7 +1659,7 @@ export function Accounting({
                       </tr>
                     </thead>
                     <tbody>
-                      {visibleJournals.map((j) => (
+                      {pagedJournals.pageRows.map((j) => (
                         <tr key={j.id} className={selected?.id === j.id ? "is-selected" : undefined}>
                           <td className="ac-tab__num">{j.accounting_date}</td>
                           <td className="ac-tab__wide">
@@ -1673,6 +1678,8 @@ export function Accounting({
                     </tbody>
                   </table>
                 </div>
+                <ListPager className="ac-approved__pager" current={pagedJournals.current} count={pagedJournals.count} onPage={pagedJournals.setPage} />
+                </>
               )}
             </section>
             {selected && (

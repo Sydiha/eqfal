@@ -46,10 +46,32 @@ export const OPENING_OBLIGATION_RECOGNISED=`(o.source_type='opening_balance' AND
           FROM opening_balance_items oi WHERE oi.company_id=orv.company_id AND oi.review_id=orv.id AND oi.category=o.direction)))`;
 
 export async function openingObligationRecognised(client:QueryRunner,companyId:string,source:OperationalSource){
-  if(source.source_type!=='obligation'||source.context?.['obligation_source_type']!=='opening_balance')return false;
-  return Boolean((await client.query(`SELECT 1 FROM obligations o WHERE o.id=$1 AND o.company_id=$2 AND ${OPENING_OBLIGATION_RECOGNISED}`,[source.source_id,companyId])).rowCount);
+  return(await recognisedOpeningObligations(client,companyId,[source])).has(source.source_id);
+}
+
+async function recognisedOpeningObligations(client:QueryRunner,companyId:string,sources:readonly OperationalSource[]){
+  const ids=sources.filter(source=>source.source_type==='obligation'&&source.context?.['obligation_source_type']==='opening_balance').map(source=>source.source_id);
+  return new Set(ids.length?(await client.query<{id:string}>(`SELECT o.id FROM obligations o WHERE o.id=ANY($1::uuid[]) AND o.company_id=$2 AND ${OPENING_OBLIGATION_RECOGNISED}`,[ids,companyId])).rows.map(row=>row.id):[]);
 }
 
 function operationalSourceIdsQuery(type:OperationalSourceType){return type==='invoice_adjustment'?"SELECT id FROM invoice_adjustments WHERE company_id=$1 AND status='approved'":type==='obligation'?"SELECT id FROM obligations WHERE company_id=$1 AND verification_status='confirmed' AND NOT is_cancelled AND advance_of_obligation_id IS NULL":type==='document_settlement'?'SELECT id FROM document_settlements WHERE company_id=$1':type==='obligation_settlement'?'SELECT id FROM obligation_settlements WHERE company_id=$1':type==='custody_allocation'?'SELECT a.id FROM custody_document_allocations a JOIN documents d ON d.id=a.document_id AND d.company_id=a.company_id WHERE a.company_id=$1 AND d.document_date IS NOT NULL':type==='custody_payment'?'SELECT id FROM custody_obligation_payments WHERE company_id=$1':type==='employee_advance_funding'?"SELECT m.id FROM bank_transaction_matches m JOIN employee_salary_advances a ON a.id=m.employee_salary_advance_id AND a.company_id=m.company_id WHERE m.company_id=$1 AND m.match_type='employee_advance_funding' AND a.status='pending_posting'":type==='asset_depreciation'?`SELECT d.id FROM asset_depreciation_entries d JOIN fixed_assets a ON a.id=d.asset_id AND a.company_id=d.company_id WHERE d.company_id=$1 AND d.status='pending' AND d.period_end<=${OPERATIONAL_TODAY_SQL} AND a.status IN ('active','fully_depreciated')`:type==='asset_disposal'?"SELECT d.id FROM asset_disposals d JOIN fixed_assets a ON a.id=d.asset_id AND a.company_id=d.company_id WHERE d.company_id=$1 AND a.status='disposed'":`SELECT id FROM bank_transaction_matches WHERE company_id=$1 AND match_type='${type}'`;}
 
-export async function loadOperationalSources(companyId:string,client:QueryRunner,filter?:OperationalSourceType){const sources:OperationalSource[]=[];for(const type of filter?[filter]:OPERATIONAL_SOURCE_TYPES){for(const {id} of (await client.query<{id:string}>(operationalSourceIdsQuery(type),[companyId])).rows){const source=(await client.query<OperationalSource>(operationalSourceQuery(type),[id,companyId])).rows[0];if(source&&!await openingObligationRecognised(client,companyId,source))sources.push(source);}}return sources;}
+/** The query of one source, for a list of sources: the same columns and conditions, so both always agree. */
+export function operationalSourcesQuery(type:JournalOperationalSourceType){
+  const parts=operationalSourceQuery(type).split(/ WHERE (\w+)\.id=\$1 AND /);
+  if(parts.length!==3)throw new Error(`Operational source ${type} has no single id condition`);
+  return `${parts[0]} WHERE ${parts[1]}.id=ANY($1::uuid[]) AND ${parts[2]}`;
+}
+
+/** Every operational source of the company, in the order of its register. A fixed number of queries, whatever the number of records (G-23). */
+export async function loadOperationalSources(companyId:string,client:QueryRunner,filter?:OperationalSourceType){
+  const sources:OperationalSource[]=[];
+  for(const type of filter?[filter]:OPERATIONAL_SOURCE_TYPES){
+    const ids=(await client.query<{id:string}>(operationalSourceIdsQuery(type),[companyId])).rows.map(row=>row.id);
+    if(!ids.length)continue;
+    const found=new Map((await client.query<OperationalSource>(operationalSourcesQuery(type),[ids,companyId])).rows.map(source=>[source.source_id,source]));
+    const recognised=await recognisedOpeningObligations(client,companyId,[...found.values()]);
+    for(const id of ids){const source=found.get(id);if(source&&!recognised.has(id))sources.push(source);}
+  }
+  return sources;
+}

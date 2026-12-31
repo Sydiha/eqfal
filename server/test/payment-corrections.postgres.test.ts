@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness } from './helpers/http-pg';
-import { useOwnDatabase } from './helpers/own-database';
 import { reply as ok, vatCompany, VatCompany } from './helpers/vat-company';
 
 // EQFAL-REMEDIATION-002 batch B: corrections of posted payments and recognitions (G-08), credit notes (G-12), advances (G-13), government payments (G-14), sub-ledger blocker.
@@ -8,9 +7,9 @@ import { reply as ok, vatCompany, VatCompany } from './helpers/vat-company';
 const describeDatabase = process.env['DATABASE_URL'] ? describe : describe.skip;
 
 describeDatabase('corrections, advances and credit notes (PostgreSQL)', () => {
-  let h: Awaited<ReturnType<typeof startHarness>>, release: () => Promise<void>;
-  beforeAll(async () => { release = await useOwnDatabase(); h = await startHarness(); });
-  afterAll(async () => { await h?.close(); await release?.(); });
+  let h: Awaited<ReturnType<typeof startHarness>>;
+  beforeAll(async () => { h = await startHarness(); });
+  afterAll(async () => { await h?.close(); });
 
   const DAYS = ['01-31', '02-28', '03-31', '04-30', '06-30', '12-31'];
   /** The registers equal the ledger on every date, and the ledger balances. */

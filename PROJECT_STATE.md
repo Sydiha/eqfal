@@ -17,7 +17,8 @@
 - **PR-2 = #683, merged 2026-12-31 (migration 151), experimental operation only.** Policies and limits: `docs/FIXED_ASSETS_DISPOSAL_AND_CASH_FLOW.md`.
 - **PR-3 = #684, merged 2026-12-31 (migration 152) after independent review, experimental operation only; Package 1 is complete (PR-1 #682, PR-2 #683, PR-3 #684).** VAT against the ledger and correction entries (G-04), tax period coverage (G-05), payroll and completeness (G-06, G-15), settlement accounts and sub-ledger warning (G-07), self-review of privileged roles (G-17), revalidation after carry-forward. Policies and limits: `docs/VAT_AND_CLOSING_CONTROLS.md`.
 - **Replit stays on PR-1 (deferred by the Owner).** One later update applies 151 and 152; instructions: `docs/REPLIT_PACKAGE_1_UPDATE.md`. After it, VAT-registered companies must map the three VAT accounts, and existing VAT differences block closing until corrected.
-- **Qualified accountant confirmation of every policy is mandatory before real accounting operations.** Open after Package 1: depreciation of the disposal month; G-08 and reverse charge / import VAT (Package 3); VAT correction other-account restriction (Package 3: limit it to accounts used by the original entry); PostgreSQL test concurrency/deadlock risks (Package 4; audit-log test now isolated in its own database); mobile Arabic fiscal-year select shows a clipped label (next low-risk UI improvement); sub-ledger differences are still only a warning; VAT timing differences after year end are a warning, not a blocker. Package 2 not started.
+- **Remaining 14 gaps (Owner GO 2026-12-31): four PRs on top of each other, open and NOT merged.** A access and security #686; B payment corrections and advances #687; C purchase lines, reverse-charge and import VAT #688; D large companies, alerts, CI. Merge in that order. Migrations 153–156. Policies: `docs/VAT_AND_CLOSING_CONTROLS.md`, `docs/PURCHASE_LINES_AND_SELF_ASSESSED_VAT.md`.
+- **Qualified accountant confirmation of every policy is mandatory before real accounting operations.** Still open: G-11 (Production/Staging and a restore drill, paid infrastructure deferred); depreciation of the disposal month; warnings only for VAT timing differences.
 
 ## Phase Status (A–F)
 | Phase | Status |
@@ -37,7 +38,7 @@ Note: `TODO.md`/`docs/EXECUTION_ROADMAP.md` use a separate 1–15 numbering (las
 - **R3 historical years rebuild:** historical-records foundation exists (mig 096); completeness not assessed.
 - **Mode 3 external accounting (098), extended opening reconciliation, CoA import navigation:** Deferred.
 
-## Migration Inventory (repo: 001–097, 099–152; **098 intentionally absent**, reserved, NOT authorized)
+## Migration Inventory (repo: 001–097, 099–156; **098 intentionally absent**, reserved, NOT authorized)
 Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical report = a past report, not re-verified. Unknown = no evidence.
 | Mig | Feature | Status |
 |-----|---------|--------|
@@ -49,15 +50,14 @@ Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical repor
 | 138 | Employee advance installments (ADVANCE-PLAN-01 PR-A) | Current application status unverified; last historical report says not applied. |
 | 148–149 | Custody payments + reversal (148, #670); custody balance rule on every date (149, #671) | Applied on Replit (Owner, 2026-12-28). |
 | 150–152 | Audit log append-only (150, #679); asset disposal, cost corrections, cash flow exemptions (151, #683); VAT accounts and corrections, month revalidation (152, PR-3) | 150: not recorded here. 151–152: merged on main (#683, #684), NOT applied on Replit (deferred by the Owner); apply together later. |
+| 153–156 | Batches A–D (#686 to #688 and batch D) | In open PRs only; not applied on any shared environment. |
 | 139–143 | Banking/partners/related parties (139–140), corrections (141), group reporting (142), eliminations/restatements (143) | Applied only on disposable local/CI databases; NOT applied on any shared environment. |
 Other environments (Production/Staging): Unknown for all. Server start applies pending migrations, so applying anywhere needs Owner approval. The historical 059/060 failure on an empty DB no longer occurs: all 146 files apply to an empty PostgreSQL 16 and re-run as a no-op (2026-12-25, `tools/verify/with-temp-postgres.js`).
 
 ## Release Blockers (pending verification)
-- PostgreSQL integration verification (Replit Shell, dev DB only; commands in project files `audits/wave02-final-acceptance-2026-12-06/`).
 - Full AR/EN desktop (1440) and mobile (390) UAT for Wave 02.
 - Manual Cutover error verification.
 - Functional UAT checklist below, at one SHA on Replit TEST.
-- **Monthly-close concurrency flake (EQFAL-CLOSE-CONCURRENCY-001, 2026-12-27, test-only PR, not merged):** cause = test synchronisation, not an application race. The test detected "close is waiting" by statement text over all of `pg_stat_activity`, which a parallel test file could satisfy, so creation could take the FY row lock first and succeed (valid order). Reproduced deterministically on a temp DB (decoy waiter + delayed close); fixed by binding the wait check to each operation's own backend pid. Both orders under `required`/`optional` verified; app logic unchanged (close re-reads readiness after the lock; `optional` leaves open months by approved policy). Unverified: which query tripped the one CI failure. `cutover-activation.postgres.test.ts` (same pattern, HTTP path) now matches only a Lock wait blocked by its own closer backend (`pg_blocking_pids`).
 
 ## Deferred Features
 Mode 3 (098); extended opening reconciliation; CoA import navigation; Phase 13 (inventory, e-invoicing, paid integrations); bank ownership activation (#578, mig 119 staging only); localization remainder (Home, Obligations, PersonalPayments tables); WHT mobile table.
@@ -82,7 +82,7 @@ Merge to main; applying any migration in any environment (incl. 138); Zakat poli
 14. Zakat preview and approval (no calculation).
 
 ## Next Exact Step
-- Package 1 is merged. Wait for the Owner's instruction: Replit update (`docs/REPLIT_PACKAGE_1_UPDATE.md`) when they choose, or the next package. Do not start Package 2 unasked. Older Phase F note:
+- Owner: one merge approval for batches A–D, then the Replit update (`docs/REPLIT_PACKAGE_1_UPDATE.md`, plus 153–156) when they choose. Older Phase F note:
 - Owner decides whether to approve applying migrations 104–138 to Replit TEST. After that, run UAT on Replit TEST at one SHA (payroll and bonuses first), together with the PostgreSQL verification and the Wave 02 AR/EN desktop/mobile and Cutover checks. No new features.
 
 ## CI and PostgreSQL coverage (read from `.github/workflows/ci.yml`)
