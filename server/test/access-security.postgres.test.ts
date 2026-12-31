@@ -95,15 +95,36 @@ describeDatabase('access and session security (PostgreSQL)', () => {
     expect((await u.client.req('POST', '/auth/mfa/verify', { code: recovery[0] })).status).toBe(200);
     await u.client.login();
     expect((await u.client.req('POST', '/auth/mfa/verify', { code: recovery[0] })).status).toBe(400);
-    for (let i = 0; i < 4; i += 1) await u.client.req('POST', '/auth/mfa/verify', { code: '000000' });
-    expect((await u.client.req('POST', '/auth/mfa/verify', { code: recovery[1] })).status).toBe(429);
+    for (let i = 0; i < 5; i += 1) await u.client.req('POST', '/auth/mfa/verify', { code: '000000' });
+    expect((await u.client.req('POST', '/auth/mfa/verify', { code: '000001' })).status).toBe(429);
+    expect((await u.client.req('POST', '/auth/mfa/verify', { code: recovery[1] })).status, 'guesses of someone else do not block a recovery code').toBe(200);
+    expect((await u.client.req('POST', '/auth/change-password', { currentPassword: PASSWORD, newPassword: 'Another-Pass-9!' })).status).toBeLessThan(300);
+    expect((await u.client.req('GET', '/home-alerts')).status, 'the session that passed the second step stays usable after a password change').toBe(200);
+    await h.q('UPDATE users SET password_hash=(SELECT password_hash FROM users WHERE email<>$2 AND password_hash IS NOT NULL ORDER BY created_at DESC LIMIT 1) WHERE id=$1', [u.id, u.client.email]);
 
     const admin = await h.user('mfa-admin'); await h.q('UPDATE users SET is_system_admin=TRUE WHERE id=$1', [admin.id]); await admin.client.login();
     expect((await admin.client.req('DELETE', `/admin/users/${u.id}/mfa`)).status).toBe(204);
     await u.client.login();
     expect((await u.client.req('GET', '/home-alerts')).status).toBe(200);
+    await enroll(admin);
+    const own = await admin.client.req('DELETE', `/admin/users/${admin.id}/mfa`);
+    expect([own.status, own.json.code]).toEqual([403, 'ACCESS_SELF_MFA_RESET']);
+    expect((await admin.client.req('GET', '/admin/sign-in-events')).json.events.some((e: { action: string; reason: string | null }) => e.action === 'auth.login' && e.reason === 'second_factor_pending')).toBe(true);
     expect((await admin.client.req('GET', '/admin/sign-in-events')).json.events.map((e: { action: string }) => e.action)).toContain('auth.mfa.reset');
     expect((await u.client.req('GET', '/admin/sign-in-events')).status).toBe(403);
+  });
+
+  it('a sign-in that runs while the second factor is turned on never keeps a password-only session', async () => {
+    const u = await h.user('mfa-race'); await h.company('mfa-race', u.id); await u.client.login();
+    await u.client.req('POST', '/auth/mfa/enroll', { password: PASSWORD });
+    const confirm = await h.db.connect();
+    try {
+      await confirm.query('BEGIN'); await confirm.query('UPDATE user_mfa SET enabled_at=NOW() WHERE user_id=$1', [u.id]);
+      const login = u.client.login();
+      await vi.waitFor(async () => expect(await h.count("SELECT COUNT(*) n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%INSERT INTO sessions%'")).toBe(1), 5000);
+      await confirm.query('COMMIT'); await login;
+    } finally { confirm.release(); }
+    expect((await u.client.req('GET', '/home-alerts')).json.code).toBe('MFA_REQUIRED');
   });
 
   it('with MFA_REQUIRED=privileged a manager must enroll before working, other users are not affected', async () => {
@@ -138,6 +159,10 @@ describeDatabase('access and session security (PostgreSQL)', () => {
     expect((await admin.client.req('POST', `/admin/policy-activation/${co}`, {})).json).toMatchObject({ active: true, reconciliation_mode: 'enforce', issues: [] });
     expect(await alert()).toBeUndefined();
     expect(await h.count("SELECT COUNT(*) n FROM audit_log WHERE company_id=$1 AND action='authorization.policy.activate' AND actor_user_id=$2", [co, admin.id])).toBe(2);
+
+    await h.q("UPDATE company_bank_reconciliation_settings SET enforce_from='2099-01-01' WHERE company_id=$1", [co]);
+    expect(await status(), 'mandatory from a later date is not active yet').toMatchObject({ active: false });
+    expect((await admin.client.req('POST', `/admin/policy-activation/${co}`, {})).json).toMatchObject({ active: true });
 
     const version = (await boss.client.req('GET', '/bank-reconciliation/settings')).json.version;
     const relax = (reason?: string) => boss.client.req('PUT', '/bank-reconciliation/settings', { mode: 'warn', enforce_from: null, version, ...(reason ? { reason } : {}) });

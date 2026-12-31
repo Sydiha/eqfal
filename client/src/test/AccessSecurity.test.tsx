@@ -60,6 +60,26 @@ describe('inactivity', () => {
   });
 });
 
+describe('inactivity, edge cases', () => {
+  it('contacts the server after the last input even when that input came shortly after a request', async () => {
+    vi.useFakeTimers();
+    render(<AuthProvider><IdleGuard /></AuthProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(4 * 60_000); });
+    fireEvent.keyDown(window, { key: 'a' });
+    const before = server.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(20 * 60_000); });
+    expect(server.mock.calls.slice(before).map((c) => c[0])).toEqual(['/api/auth/session']); // once, not again and again
+  });
+  it('asks instead of replacing the page when the kept-alive session moved to another company', async () => {
+    vi.useFakeTimers();
+    render(<AuthProvider><IdleGuard /><CompanyChangedGuard companyId="co-a" companyName="Alpha" /></AuthProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    server.mockImplementation(async () => json({ ...session, activeCompanyId: 'co-b' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(6 * 60_000); fireEvent.keyDown(window, { key: 'a' }); await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByRole('button', { name: /Return to Alpha/ })).toBeInTheDocument();
+  });
+});
+
 describe('second factor', () => {
   it('shows a clear message for a wrong code', async () => {
     render(<AuthProvider><MfaChallenge /></AuthProvider>);

@@ -72,6 +72,7 @@ describe('validateProductionConfig', () => {
     expect(productionConfigWarnings({ NODE_ENV: 'development' })).toEqual([]);
     expect(validateProductionConfig({ ...good, MFA_REQUIRED: 'priviledged' })).toHaveLength(1);
     expect(validateProductionConfig({ ...good, SESSION_SECRET: '' })).toHaveLength(1);
+    expect(validateProductionConfig({ ...good, SESSION_SECRET: 'change-this-to-a-long-random-string' }), 'the published example value').toHaveLength(1);
   });
   it('never echoes secret values in messages', () => {
     const msg = validateProductionConfig({ NODE_ENV: 'production', DATABASE_URL: '', APP_PUBLIC_ORIGINS: 'http://secret-host', TRUST_PROXY: 'true' }).join(' ');
