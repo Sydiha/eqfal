@@ -169,6 +169,8 @@ describeDatabase('purchase invoice lines: accounts, assets, reverse charge, impo
     ok(await patch({ useful_life_months: 60, residual_value: '0.00', depreciation_start_date: '2026-02-01' }), 200);
     // The draft is cancelled by mistake: it is registered again from the invoice line, once.
     ok(await co.req('POST', `/assets/${draft.id}/cancel`, { reason: 'x' }), 200);
+    expect(await closeMonths(co, ['02']), 'the ledger has the cost, the register has no asset').toMatchObject({ code: 'MONTHLY_CLOSE_BLOCKED' });
+    expect(ok(await co.req('GET', '/monthly-close-periods'), 200).periods.find((m: any) => m.period_start === '2026-02-01').blockers.assets).toBe(1);
     const again = ok(await co.req('POST', '/assets/from-invoice-line', { invoice_line_id: inv.lines[0].id }));
     expect((await co.req('POST', '/assets/from-invoice-line', { invoice_line_id: inv.lines[0].id })).status).toBe(409);
     ok(await co.req('PATCH', `/assets/${again.id}`, { useful_life_months: 60, residual_value: '0.00', depreciation_start_date: '2026-02-01' }, { 'if-match': String(again.version ?? 1) }), 200);
@@ -218,6 +220,34 @@ describeDatabase('purchase invoice lines: accounts, assets, reverse charge, impo
     expect((await entry(back.journal)).sort()).toEqual([['AP', '1035.00', null], ['LOSS', '-900.00', null], ['VATIN', '-135.00', 'VAT_INPUT']]);
     expect(JSON.stringify(await fx.register())).not.toMatch(/"difference":"-?(?!0\.00")[0-9]/);
     expect(quarter).toBeTruthy(); expect(await agree(co)).toEqual(['0.00', '315.00']);
+  });
+
+  it('a disposal waits until the register carries the cost after a credit note, before it is recorded and before it is posted', async () => {
+    const { co, fx } = await company('pl-asset-disp'); await vatPeriod(co);
+    const inv = await invoice(co, [std('1000.00', { ...full, asset_category_id: fx.category() })]), asset = inv.lines[0].asset, line = { ...full, invoice_line_id: inv.lines[0].id };
+    const x = ok(await co.req('GET', `/assets/${asset.id}`), 200);
+    ok(await co.req('PATCH', `/assets/${asset.id}`, { useful_life_months: 60, residual_value: '0.00', depreciation_start_date: '2026-03-01' }, { 'if-match': String(x.version ?? 1) }), 200); ok(await co.req('POST', `/assets/${asset.id}/approve`, {}), 200);
+    const scrap = () => fx.dispose(asset, { disposal_type: 'scrap_write_off', disposal_date: '2026-02-25' });
+    const correct = (cost: string) => co.req('POST', `/assets/${asset.id}/cost-corrections`, { new_cost: cost, reason: 'Credit note', accounting_date: '2026-02-24' });
+    await note(co, inv.id, 'credit', [noteLine('standard', '200.00', line)]);
+    expect((await scrap()).json).toMatchObject({ code: 'ASSET_COST_CORRECTION_REQUIRED', details: { expected_cost: '800.00' } });
+    ok(await correct('800.00')); ok(await scrap());
+    await note(co, inv.id, 'credit', [noteLine('standard', '100.00', line)]); // between recording and posting
+    expect((await fx.post(asset, { result_account_id: co.a.loss })).json.code).toBe('ASSET_COST_CORRECTION_REQUIRED');
+    ok(await co.req('POST', `/assets/${asset.id}/disposal/cancel`, { reason: 'cost changed' }), 200); ok(await correct('700.00')); ok(await scrap());
+    ok(await fx.post(asset, { result_account_id: co.a.loss }), 200);
+    expect((await h.q<{ x: string }>("SELECT SUM(l.debit-l.credit)::text x FROM journal_lines l JOIN journal_entries j ON j.id=l.journal_entry_id WHERE l.account_id=$1 AND j.status='posted'", [co.a.fa]))[0]!.x).toBe('0.00');
+    expect(await agree(co)).toEqual(['0.00', '105.00']);
+  });
+
+  it('a note keeps the VAT recoverability of the line it corrects', async () => {
+    const { co } = await company('pl-note-rec'); await vatPeriod(co);
+    const inv = await invoice(co, [std('1000.00'), std('200.00', part('40'))]), [a, b] = inv.lines;
+    expect((await addNote(co, inv.id, 'credit', [noteLine('standard', '500.00', { ...none, invoice_line_id: a.id })])).json).toMatchObject({ code: 'INVOICE_ADJUSTMENT_RECOVERABILITY_MISMATCH' });
+    expect((await addNote(co, inv.id, 'credit', [noteLine('standard', '50.00', { ...part('60'), invoice_line_id: b.id })])).json.code).toBe('INVOICE_ADJUSTMENT_RECOVERABILITY_MISMATCH');
+    expect((await addNote(co, inv.id, 'credit', [noteLine('standard', '50.00', full)])).json.code).toBe('INVOICE_ADJUSTMENT_LINE_REQUIRED');
+    await note(co, inv.id, 'credit', [noteLine('standard', '500.00', { ...full, invoice_line_id: a.id }), noteLine('standard', '50.00', { ...part('40'), invoice_line_id: b.id })]);
+    expect(await agree(co)).toEqual(['0.00', '84.00']);
   });
 
   it('the entry of an invoice cannot be posted after its asset line was moved to another account', async () => {

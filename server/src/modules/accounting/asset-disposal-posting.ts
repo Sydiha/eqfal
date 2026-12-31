@@ -1,5 +1,6 @@
 import { PoolClient } from 'pg';
 import { cents, money, signedCents } from '../fixed-assets/depreciation-schedule';
+import { pendingLineAssetCost } from '../invoices/purchase-lines';
 
 /**
  * Accounting contract of an asset disposal (EQFAL-REMEDIATION-001, G-02), IAS 16.67-71:
@@ -11,7 +12,7 @@ import { cents, money, signedCents } from '../fixed-assets/depreciation-schedule
 type QueryRunner = Pick<PoolClient, 'query'>;
 
 export const DISPOSAL_ERROR_CODES = [
-  'ASSET_DISPOSAL_NOT_FOUND', 'ASSET_DISPOSAL_ALREADY_POSTED', 'ASSET_DISPOSAL_ACCOUNTS_INCOMPLETE', 'ASSET_DISPOSAL_PROCEEDS_SOURCE_REQUIRED', 'ASSET_DISPOSAL_PROCEEDS_NOT_POSTED',
+  'ASSET_DISPOSAL_NOT_FOUND', 'ASSET_DISPOSAL_ALREADY_POSTED', 'ASSET_COST_CORRECTION_REQUIRED', 'ASSET_DISPOSAL_ACCOUNTS_INCOMPLETE', 'ASSET_DISPOSAL_PROCEEDS_SOURCE_REQUIRED', 'ASSET_DISPOSAL_PROCEEDS_NOT_POSTED',
   'ASSET_DISPOSAL_PROCEEDS_EXCEED_SOURCE', 'ASSET_DISPOSAL_EXCESS_DEPRECIATION_NOT_CORRECTED', 'ASSET_RESTATEMENT_REQUIRED', 'ASSET_DISPOSAL_JOURNAL_MISMATCH',
 ] as const;
 export type DisposalErrorCode = (typeof DISPOSAL_ERROR_CODES)[number];
@@ -110,6 +111,8 @@ export async function loadClearingAccounts(client: QueryRunner, companyId: strin
 export async function planAssetDisposal(client: QueryRunner, companyId: string, disposalId: string, lock = false): Promise<DisposalPlan> {
   const row = await loadDisposal(client, companyId, disposalId, lock);
   if (!row.asset_account_id || !row.accumulated_depreciation_account_id) throw new DisposalJournalBlockedError('ASSET_DISPOSAL_ACCOUNTS_INCOMPLETE', 'The asset category accounts are incomplete');
+  const cost = await pendingLineAssetCost(client, companyId, row.asset_id);
+  if (cost !== null) throw new DisposalJournalBlockedError('ASSET_COST_CORRECTION_REQUIRED', 'A note changed the cost of this asset after its disposal was recorded: cancel the disposal, correct the cost, then record it again', { expected_cost: cost });
   const proceeds = cents(row.disposal_proceeds)!, material = row.prior_period_materiality === 'material';
   const excess = await loadExcessDepreciation(client, companyId, row.asset_id, row.disposal_date);
   let clearing: ClearingAccount[] = [];

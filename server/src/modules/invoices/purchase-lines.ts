@@ -88,6 +88,13 @@ export async function lineAssetCost(client: Runner, companyId: string, lineId: s
   return { line_id: lineId, line_number: line.line_number, description: line.description, asset_category_id: line.asset_category_id, account_id: line.account_id, invoice_id: line.invoice_id, invoice_number: line.invoice_number, date: line.date, cost: fromHalalas(cost) };
 }
 
+/** The cost the register must carry for an asset bought on an invoice line, when a note changed it and the asset was not corrected yet. Null = the register is right (or the asset has another source). */
+export async function pendingLineAssetCost(client: Runner, companyId: string, assetId: string): Promise<string | null> {
+  const asset = (await client.query<{ line_id: string | null; cost: string }>('SELECT source_invoice_line_id line_id,acquisition_cost::text cost FROM fixed_assets WHERE company_id=$1 AND id=$2', [companyId, assetId])).rows[0];
+  const line = asset?.line_id ? await lineAssetCost(client, companyId, asset.line_id) : null;
+  return line && toHalalas(line.cost) !== toHalalas(asset!.cost) ? line.cost : null;
+}
+
 /** Posting check: the entry of a purchase invoice carries, on every fixed asset account, exactly the cost of its asset lines. */
 export async function invoiceAssetLinesAreExact(client: Runner, companyId: string, journalId: string, invoiceId: string): Promise<boolean> {
   const lines = (await client.query<CostLine & { account_id: string }>(
@@ -100,6 +107,7 @@ export async function invoiceAssetLinesAreExact(client: Runner, companyId: strin
 }
 
 export type NoteLineTarget = { account_id: string | null };
+const recoverability = (l: CostLine) => (l.vat_recoverability === null || l.vat_recoverability === undefined ? null : `${l.vat_recoverability}:${l.vat_recoverability === 'partially_recoverable' ? Number(l.vat_recoverable_percent) : ''}`);
 type OriginalLine = CostLine & { id: string; line_number: number; vat_rate: string; self_vat_rate: string | null; account_id: string | null; asset_category_id: string | null; vat_base_amount: string | null };
 
 /**
@@ -115,10 +123,15 @@ export async function resolveNoteLines(client: PoolClient, companyId: string, in
   const result: Array<{ invoice_line_id: string | null; account_id: string | null }> = [];
   for (const [i, line] of lines.entries()) {
     const same = originals.filter((o) => o.vat_treatment === line.vat_treatment && Number(o.vat_rate) === Number(line.vat_rate) && Number(o.self_vat_rate ?? 0) === Number(line.self_vat_rate ?? 0));
+    // A note takes back what the line recorded. Another recoverability would change VAT that was already recovered, or leave it recovered after the return.
+    const named = line.invoice_line_id ? same.filter((o) => o.id === line.invoice_line_id) : same;
+    if (named.length && !named.some((o) => recoverability(o) === null || recoverability(o) === recoverability(line))) {
+      throw new InvoiceError(409, 'INVOICE_ADJUSTMENT_RECOVERABILITY_MISMATCH', 'The VAT recoverability of the note must be the one of the invoice line it corrects', { line_number: i + 1, vat_recoverability: named[0]!.vat_recoverability, vat_recoverable_percent: named[0]!.vat_recoverable_percent });
+    }
     let target = line.invoice_line_id ? same.find((o) => o.id === line.invoice_line_id) : same.length === 1 ? same[0] : undefined;
     if (!same.length || (line.invoice_line_id && !target)) throw new InvoiceError(409, 'INVOICE_ADJUSTMENT_GROUP_UNSUPPORTED', 'The original invoice has no line with this VAT treatment and rate');
     if (!target) {
-      if (new Set(same.map((o) => o.account_id)).size > 1 || same.some((o) => o.asset_category_id)) throw new InvoiceError(409, 'INVOICE_ADJUSTMENT_LINE_REQUIRED', 'Choose the invoice line this note corrects: the lines of the invoice use different accounts', { line_number: i + 1 });
+      if (new Set(same.map((o) => o.account_id)).size > 1 || new Set(same.map(recoverability)).size > 1 || same.some((o) => o.asset_category_id)) throw new InvoiceError(409, 'INVOICE_ADJUSTMENT_LINE_REQUIRED', 'Choose the invoice line this note corrects: the lines of the invoice use different accounts', { line_number: i + 1 });
       result.push({ invoice_line_id: null, account_id: same[0]!.account_id }); continue;
     }
     const amount = (l: { net_amount: string; vat_base_amount: string | null }) => toHalalas(l.vat_base_amount ?? l.net_amount);
