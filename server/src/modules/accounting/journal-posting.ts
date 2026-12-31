@@ -10,7 +10,9 @@ import { RecognitionJournalBlockedError, verifyManualObligationRecognitionJourna
 import { SettlementJournalBlockedError, verifyObligationSettlementJournal } from './obligation-settlement-posting';
 import { isOperationalSourceType, operationalSourceQuery, OperationalSource, JournalOperationalSourceType } from './operational-sources';
 import { depreciationAdjustmentIsExact, DisposalJournalBlockedError, verifyAssetDisposalJournal } from './asset-disposal-posting';
-import { enforceVatRecognition } from './vat-recognition';
+import { assertVatPosting, enforceVatRecognition } from './vat-recognition';
+import { vatCorrectionIsExact } from '../vat/vat-correction-posting';
+import { assertDocumentRecognitionControl, assertSettlementControl } from './settlement-control';
 import { invoiceVatRecognitionIsExact } from '../vat/vat-invoice';
 import { invoiceAdjustmentJournalIsExact } from '../vat/vat-invoice-adjustment';
 import { JournalPostingValidationError, JournalPostingNotFoundError, JournalPostingConflictError, OpeningBalanceJournalBlockedError, LedgerSourceAuthorityBlockedError, OPENING_BALANCE_MANUAL_CODE, OPENING_BALANCE_CONTEXT_CODE, CARRYFORWARD_RECONCILIATION_CODE } from './journal-posting-errors';
@@ -41,6 +43,7 @@ type Journal = {
   posted_at: Date | null;
   created_at: Date;
   updated_at: Date;
+  reversal_of_journal_id?: string | null;
 };
 
 async function source(companyId: string, type: string, id: string, client: PoolClient) {
@@ -58,7 +61,7 @@ async function source(companyId: string, type: string, id: string, client: PoolC
  * In-process only (never derived from a request): the opening-balance review that is approving this journal. An
  * `opening_balance` journal is postable only when this review is verified inside the posting transaction.
  */
-export type InternalPostingContext = { openingBalanceReviewId?: string; cutoverAuthorityId?: string; payrollDraftId?: string; payrollSettlementId?: string; payrollRecoveryCorrectionId?: string; bonusRecognitionId?: string; bonusAdjustmentId?: string; depreciationAdjustmentId?: string };
+export type InternalPostingContext = { openingBalanceReviewId?: string; cutoverAuthorityId?: string; payrollDraftId?: string; payrollSettlementId?: string; payrollRecoveryCorrectionId?: string; bonusRecognitionId?: string; bonusAdjustmentId?: string; depreciationAdjustmentId?: string; vatCorrectionId?: string };
 
 async function assertOpeningBalanceReviewContext(
   client: PoolClient,
@@ -118,6 +121,18 @@ async function assertDocumentSettlementBankLine(client: PoolClient, companyId: s
   if (row?.ok !== true) {
     throw new JournalPostingValidationError('Settlement journal must debit (receipt) or credit (payment) the linked bank ledger account by the settlement amount');
   }
+}
+
+/** G-07: the other side of a settlement is the recognised receivable or payable. A split across opening-balance accounts is the accountant's choice, so it is recorded. */
+async function assertRecognisedControl(client: PoolClient, companyId: string, actor: string, journal: Journal, source: OperationalSource, audit: AuditLogRepository): Promise<void> {
+  const kind = journal.source_type as 'obligation_settlement' | 'document_settlement';
+  try {
+    const control = await assertSettlementControl(client, companyId, journal.id, kind, journal.source_id!, { accountId: String(source.context['bank_account_id']), date: source.accounting_date });
+    if (control && (control.split || control.basis !== 'recognition')) {
+      await audit.logEvent({ company_id: companyId, actor_user_id: actor, action: `${kind}.control_account`, entity_type: kind, entity_id: journal.source_id!, before_data: null,
+        after_data: { journal_entry_id: journal.id, basis: control.basis, control_account_ids: control.accounts } }, client);
+    }
+  } catch (error) { if (error instanceof SettlementJournalBlockedError) throw new JournalPostingValidationError(`${error.message} [${error.code}]`); throw error; }
 }
 
 /**
@@ -229,6 +244,10 @@ export async function postJournalInTransaction(
         !(await depreciationAdjustmentIsExact(client, companyId, id, internal.depreciationAdjustmentId))) {
       throw new JournalPostingValidationError('Depreciation corrections can only be posted by the fixed assets workflow');
     }
+  } else if (journal.source_type === 'vat_correction') {
+    if (!internal.vatCorrectionId || internal.vatCorrectionId !== journal.source_id || journal.entry_type !== 'standard' || !(await vatCorrectionIsExact(client, companyId, id, internal.vatCorrectionId))) {
+      throw new JournalPostingValidationError('VAT correction journals can only be posted by the VAT correction workflow');
+    }
   } else if (journal.source_type && journal.source_id) {
     const operationalSource = await source(companyId, journal.source_type, journal.source_id, client);
     if (journal.accounting_date !== operationalSource.accounting_date) {
@@ -262,6 +281,11 @@ export async function postJournalInTransaction(
     if (journal.source_type === 'obligation' && operationalSource.context?.obligation_source_type === 'manual') {
       try { await verifyManualObligationRecognitionJournal(client, companyId, id, operationalSource.context?.direction, operationalSource.amount); }
       catch (error) { if (error instanceof RecognitionJournalBlockedError) throw new JournalPostingValidationError(`${error.message} [${error.code}]`); throw error; }
+    }
+
+    if (journal.source_type === 'obligation' && operationalSource.context?.obligation_source_type === 'document') {
+      try { await assertDocumentRecognitionControl(client, companyId, id, operationalSource.context?.direction); }
+      catch (error) { if (error instanceof SettlementJournalBlockedError) throw new JournalPostingValidationError(`${error.message} [${error.code}]`); throw error; }
     }
 
     // Externally issued credit/debit note (F4): its VAT lines must match the approved note exactly (same rule as invoice VAT, mirrored for credit notes).
@@ -329,14 +353,17 @@ export async function postJournalInTransaction(
 
     if (journal.source_type === 'document_settlement') {
       await assertDocumentSettlementBankLine(client, companyId, id, operationalSource);
+      await assertRecognisedControl(client, companyId, actor, journal, operationalSource, audit);
     }
 
     if (journal.source_type === 'obligation_settlement') {
       // Same bank-line contract as a document settlement (linked bank ledger account, direction, exact amount) for every obligation settlement; an invoice
       // settlement that can be prefilled must additionally be exactly its two-line plan (payable/receivable control account against the bank ledger account).
       await assertDocumentSettlementBankLine(client, companyId, id, operationalSource);
-      try { await verifyObligationSettlementJournal(client, companyId, id, journal.source_id!); }
+      let exact: 'exact' | 'manual_exception';
+      try { exact = await verifyObligationSettlementJournal(client, companyId, id, journal.source_id!); }
       catch (error) { if (error instanceof SettlementJournalBlockedError) throw new JournalPostingValidationError(`${error.message} [${error.code}]`); throw error; }
+      if (exact === 'manual_exception') await assertRecognisedControl(client, companyId, actor, journal, operationalSource, audit);
     }
 
     await assertCustodyJournalControls(client, companyId, id, operationalSource);
@@ -366,12 +393,16 @@ export async function postJournalInTransaction(
       throw new JournalPostingValidationError('Partner transaction reversal journal must mirror the original journal');
     }
 
+  }
+
+  if (!(await assertVatPosting(client, companyId, journal)) && journal.source_type && journal.source_id) {
     await enforceVatRecognition(companyId, id, journal.source_type, journal.source_id, client);
   }
 
   const after = (
     await client.query<Journal>(
-      "UPDATE journal_entries SET status='posted',posted_by=$3,posted_at=NOW(),updated_at=NOW() WHERE id=$1 AND company_id=$2 AND status='draft' RETURNING *,accounting_date::text",
+      // The opening entry takes the time after its locks, so it always compares correctly with the closing time of the months closed before it.
+      "UPDATE journal_entries SET status='posted',posted_by=$3,posted_at=CASE WHEN entry_type='standard' THEN NOW() ELSE clock_timestamp() END,updated_at=NOW() WHERE id=$1 AND company_id=$2 AND status='draft' RETURNING *,accounting_date::text",
       [id, companyId, actor],
     )
   ).rows[0];

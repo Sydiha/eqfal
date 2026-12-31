@@ -33,7 +33,8 @@ invoiceAccountMappingRouter.put('/invoice-account-mappings/:key', ...write, requ
   const ctx = getAuthenticatedContext(req)!;
   await work(res, async () => {
     const svc = new InvoiceAccountMappingService(pool!);
-    await svc.set(ctx.activeCompanyId!, ctx.user.id, req.params.key, (req.body as { account_id?: unknown } | undefined)?.account_id);
+    const body = (req.body ?? {}) as { account_id?: unknown; former_account_mapped_by_mistake?: unknown };
+    await svc.set(ctx.activeCompanyId!, ctx.user.id, req.params.key, body.account_id, body.former_account_mapped_by_mistake === true);
     res.json({ mappings: await svc.overview(ctx.activeCompanyId!) });
   });
 }));

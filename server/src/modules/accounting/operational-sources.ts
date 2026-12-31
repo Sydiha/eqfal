@@ -35,7 +35,7 @@ export function operationalSourceQuery(type:JournalOperationalSourceType){return
  * starts on its date: demanding (or allowing) a second recognition journal would record the same receivable/payable twice. The year's opening receivable/payable
  * items must cover every such obligation of the same direction; otherwise the obligation stays an unrecognised source and keeps blocking the close.
  */
-const OPENING_OBLIGATION_RECOGNISED=`(o.source_type='opening_balance' AND EXISTS(SELECT 1 FROM fiscal_years oy
+export const OPENING_OBLIGATION_RECOGNISED=`(o.source_type='opening_balance' AND EXISTS(SELECT 1 FROM fiscal_years oy
   JOIN opening_balance_reviews orv ON orv.company_id=oy.company_id AND orv.fiscal_year_id=oy.id AND orv.status='approved'
   JOIN journal_entries oj ON oj.id=orv.journal_entry_id AND oj.company_id=orv.company_id AND oj.status='posted'
   WHERE oy.company_id=o.company_id AND oy.start_date=o.recognized_on

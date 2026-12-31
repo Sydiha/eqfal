@@ -156,7 +156,7 @@ export async function requiredDisposalRestatements(client: QueryRunner, companyI
 export type RequiredRestatement = Awaited<ReturnType<typeof requiredDisposalRestatements>>[number];
 
 /** Links approved restatements to a correction. Each affected closed year needs one that carries exactly the expected balances on the asset accounts. */
-export async function linkRestatements(client: QueryRunner, companyId: string, required: RequiredRestatement[], restatementIds: string[], owner: { disposal_id: string } | { cost_correction_id: string }) {
+export async function linkRestatements(client: QueryRunner, companyId: string, required: RequiredRestatement[], restatementIds: string[], owner: { disposal_id: string } | { cost_correction_id: string } | { vat_correction_id: string }) {
   for (const year of required) {
     const rows = (await client.query<{ id: string; account_id: string; amount: string }>(
       `SELECT r.id,l.account_id,SUM(l.debit-l.credit)::numeric(18,2)::text amount FROM restatements r JOIN restatement_lines l ON l.restatement_id=r.id
@@ -167,8 +167,8 @@ export async function linkRestatements(client: QueryRunner, companyId: string, r
       throw new DisposalJournalBlockedError('ASSET_RESTATEMENT_REQUIRED', `An approved restatement of ${year.name} with the expected balances is required first`, {
         required: required.map((y) => ({ fiscal_year_id: y.fiscal_year_id, name: y.name, balances: y.balances.map((b) => ({ account_id: b.account_id, debit: b.amount > 0n ? money(b.amount) : '0.00', credit: b.amount < 0n ? money(-b.amount) : '0.00' })) })) });
     }
-    await client.query('INSERT INTO asset_restatement_links(restatement_id,company_id,fiscal_year_id,disposal_id,cost_correction_id) VALUES($1,$2,$3,$4,$5)',
-      [match, companyId, year.fiscal_year_id, 'disposal_id' in owner ? owner.disposal_id : null, 'cost_correction_id' in owner ? owner.cost_correction_id : null]);
+    await client.query('INSERT INTO asset_restatement_links(restatement_id,company_id,fiscal_year_id,disposal_id,cost_correction_id,vat_correction_id) VALUES($1,$2,$3,$4,$5,$6)',
+      [match, companyId, year.fiscal_year_id, 'disposal_id' in owner ? owner.disposal_id : null, 'cost_correction_id' in owner ? owner.cost_correction_id : null, 'vat_correction_id' in owner ? owner.vat_correction_id : null]);
   }
 }
 

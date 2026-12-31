@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
+import { vatRegistrationRows } from './helpers/vat-registration-rows';
 import { VatReturnConflictError, VatReturnNotFoundError, VatReturnService } from '../src/modules/vat/vat-returns.router';
 
 const COMPANY='11111111-1111-4111-8111-111111111111';
@@ -15,7 +16,7 @@ function mockPool(query:(sql:string,params:unknown[])=>Promise<{rows:any[]}>){
   const pool={connect:vi.fn(async()=>client),query:vi.fn((sql:string,params:unknown[]=[])=>query(sql,params))} as unknown as Pool;
   return{pool,client};
 }
-const transaction=(handler:(sql:string,params:unknown[])=>Promise<{rows:any[]}>)=>mockPool(async(sql,params)=>['BEGIN','COMMIT','ROLLBACK'].includes(sql)?{rows:[]}:handler(sql,params));
+const transaction=(handler:(sql:string,params:unknown[])=>Promise<{rows:any[]}>)=>mockPool(async(sql,params)=>{if(['BEGIN','COMMIT','ROLLBACK'].includes(sql))return{rows:[]};const registration=vatRegistrationRows(sql);return registration?{rows:registration}:handler(sql,params);});
 
 describe('Phase 6B4 VAT returns',()=>{
   it('scopes every read to the active company',async()=>{

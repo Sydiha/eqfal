@@ -3,21 +3,26 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness } from './helpers/http-pg';
 import { purgeAuditLog } from './helpers/audit-purge';
+import { useOwnDatabase } from './helpers/own-database';
 
 // EQFAL-SEC-002 / migration 150: audit_log is append-only in the database itself. Disposable PostgreSQL, synthetic data only.
 const describeDatabase = process.env['DATABASE_URL'] ? describe : describe.skip;
 
 describeDatabase('audit_log append-only (migration 150)', () => {
   let h: Awaited<ReturnType<typeof startHarness>>;
+  let dropDatabase = async () => {};
   let company = ''; let userId = ''; let rowId = '';
+  // Its own database: TRUNCATE ... CASCADE locks nearly every table before the trigger refuses it, and one test counts every audit row.
   beforeAll(async () => {
+    dropDatabase = await useOwnDatabase();
     h = await startHarness();
+    expect(await h.count('SELECT COUNT(*) n FROM companies'), 'the harness works in the own database').toBe(0);
     const owner = await h.user('al-own'); userId = owner.id;
     company = await h.company('al', owner.id);
     rowId = (await h.q<{ id: string }>(
       `INSERT INTO audit_log(company_id,actor_user_id,action,entity_type,entity_id,after_data) VALUES($1,$2,'test.append','test',gen_random_uuid(),'{"k":1}') RETURNING id`, [company, userId]))[0]!.id;
-  });
-  afterAll(async () => { await purgeAuditLog(h.db, 'DELETE FROM audit_log WHERE company_id = $1', [company]); h.close(); });
+  }, 120_000);
+  afterAll(async () => { await purgeAuditLog(h.db, 'DELETE FROM audit_log WHERE company_id = $1', [company]); h.close(); await h.db.end(); await dropDatabase(); });
 
   it('still accepts INSERT', async () => {
     expect(await h.count('SELECT COUNT(*) n FROM audit_log WHERE id=$1', [rowId])).toBe(1);

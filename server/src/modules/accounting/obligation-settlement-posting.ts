@@ -23,6 +23,7 @@ export const SETTLEMENT_JOURNAL_ERROR_CODES = [
   'SETTLEMENT_JOURNAL_RECOGNITION_NOT_POSTED',
   'SETTLEMENT_JOURNAL_ALLOCATION_EXCEEDS_BALANCE',
   'SETTLEMENT_JOURNAL_ALLOCATION_TOTAL_MISMATCH',
+  'SETTLEMENT_JOURNAL_CONTROL_ACCOUNT',
 ] as const;
 export type SettlementJournalErrorCode = (typeof SETTLEMENT_JOURNAL_ERROR_CODES)[number];
 
@@ -211,7 +212,7 @@ const MANUAL_EXCEPTION_CODES: ReadonlySet<SettlementJournalErrorCode> = new Set(
  * Posting-time contract. An invoice-backed settlement journal must be exactly the two-line entry of its plan. It can never bypass that because a
  * mapping changed, the recognition became ambiguous, the bank link disappeared or the bank row no longer matches: those reject the posting with the
  * plan's own code. The manual exception is explicit and narrow: a non-invoice obligation (manual/opening/document sourced) or an invoice with credit/debit
- * notes, where no treatment is approved; the caller still enforces the bank-line rule for them.
+ * notes, which have no exact prepared plan; the caller still enforces the bank-line rule and the recognised control account (settlement-control.ts) for them.
  * Returns 'exact' or 'manual_exception'; throws SettlementJournalBlockedError otherwise.
  */
 export async function verifyObligationSettlementJournal(client: PoolClient, companyId: string, journalId: string, settlementId: string): Promise<'exact' | 'manual_exception'> {

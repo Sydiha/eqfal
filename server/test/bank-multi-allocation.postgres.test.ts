@@ -27,6 +27,7 @@ describeDatabase('one bank transaction, several document allocations (PostgreSQL
     await h.q("UPDATE accounts SET cash_role='cash' WHERE id=$1", [otherCash]);
     const ar = await h.account(id, 'AR', 'asset', 'current_asset');
     const ap = await h.account(id, 'AP', 'liability', 'current_liability');
+    const result = await h.account(id, 'REV', 'revenue', 'revenue');
     const bank = (await h.q<{ id: string }>("INSERT INTO bank_accounts(company_id,display_name,currency_code,created_by) VALUES($1,'Main','SAR',$2) RETURNING id", [id, owner.id]))[0]!.id;
     const batch = (await h.q<{ id: string }>(
       "INSERT INTO bank_import_batches(company_id,bank_account_id,original_filename,mime_type,source_format,storage_key,file_sha256,status,created_by) VALUES($1,$2,'s.csv','text/csv','csv',$3,$3,'confirmed',$4) RETURNING id",
@@ -35,10 +36,10 @@ describeDatabase('one bank transaction, several document allocations (PostgreSQL
       const r = await owner.client.req('POST', '/bank-ledger-links', { bank_account_id: bank, account_id: bankGl, valid_from: '2026-01-01' });
       expect(r.status).toBe(201);
     }
-    const counterparty = async (name: string) => (await h.q<{ id: string }>("INSERT INTO counterparties(company_id,name,type,created_by_user_id) VALUES($1,$2,'customer',$3) RETURNING id", [id, name, owner.id]))[0]!.id;
+    const counterparty = async (name: string, type = 'customer') => (await h.q<{ id: string }>("INSERT INTO counterparties(company_id,name,type,created_by_user_id) VALUES($1,$2,$4,$3) RETURNING id", [id, name, owner.id, type]))[0]!.id;
     const customer = await counterparty('Customer A');
     const otherCustomer = await counterparty('Customer B');
-    return { id, owner, fy, bankGl, otherCash, ar, ap, bank, batch, customer, otherCustomer };
+    return { id, owner, fy, bankGl, otherCash, ar, ap, result, bank, batch, customer, otherCustomer, supplier: await counterparty('Supplier', 'supplier') };
   }
   type Co = Awaited<ReturnType<typeof setup>>;
 
@@ -52,6 +53,15 @@ describeDatabase('one bank transaction, several document allocations (PostgreSQL
     return (await h.q<{ id: string }>(
       "INSERT INTO documents(company_id,uploaded_by_user_id,original_filename,mime_type,size_bytes,storage_key,sha256,status,document_type,document_date,total_amount,counterparty_id) VALUES($1,$2,'inv.pdf','application/pdf',10,$3,$4,'approved',$5,'2026-01-10',$6,$7) RETURNING id",
       [co.id, co.owner.id, `d-${randomUUID()}`, 'a'.repeat(64), o.type ?? 'sale', total, o.counterparty === undefined ? co.customer : o.counterparty]))[0]!.id;
+  }
+  /** The document as a confirmed receivable or payable, with its posted entry on the control account. */
+  async function recognise(co: Co, document: string, total: string, kind: 'receivable' | 'payable' = 'receivable') {
+    const item = await co.owner.client.req('POST', '/obligations', { direction: kind, counterparty_id: kind === 'payable' ? co.supplier : co.customer, document_id: document, original_amount: total, recognized_on: '2026-01-10', verification_status: 'confirmed', source_type: 'document' });
+    expect(item.status, JSON.stringify(item.json)).toBe(201);
+    const j = await co.owner.client.req('POST', '/journals', { fiscal_year_id: co.fy, accounting_date: '2026-01-10', description: 'Recognition', source_type: 'obligation', source_id: item.json.id });
+    const lines = kind === 'receivable' ? [[co.ar, total, '0'], [co.result, '0', total]] : [[co.result, total, '0'], [co.ap, '0', total]];
+    await co.owner.client.req('PUT', `/journals/${j.json.id}/lines`, { lines: lines.map(([account_id, debit, credit]) => ({ account_id, debit, credit, memo: null })) }, { 'if-match': '1' });
+    const posted = await post(co, j.json.id); expect(posted.status, JSON.stringify(posted.json)).toBe(200);
   }
   const allocate = (co: Co, tx: string, allocations: Array<[string, string]>) =>
     co.owner.client.req('POST', `/bank-transactions/${tx}/allocations`, { allocations: allocations.map(([document_id, amount]) => ({ document_id, amount })) });
@@ -73,6 +83,7 @@ describeDatabase('one bank transaction, several document allocations (PostgreSQL
     const co = await setup('multi');
     const a = await doc(co, '600.00');
     const b = await doc(co, '400.00');
+    await recognise(co, a, '600.00'); await recognise(co, b, '400.00');
     const tx = await bankTx(co, '2026-01-20', '1000.00');
     const r = await allocate(co, tx, [[a, '600.00'], [b, '400.00']]);
     expect(r.status).toBe(201);
@@ -186,7 +197,7 @@ describeDatabase('one bank transaction, several document allocations (PostgreSQL
 
   it('posts a document-settlement journal only against the linked bank ledger account, in the bank direction, for the allocation amount', async () => {
     const co = await setup('posting');
-    const sale = await doc(co, '250.00');
+    const sale = await doc(co, '250.00'); await recognise(co, sale, '250.00');
     const receipt = await bankTx(co, '2026-01-20', '250.00');
     expect((await allocate(co, receipt, [[sale, '250.00']])).status).toBe(201);
     const [s] = await settlementsOf(receipt);
@@ -197,7 +208,7 @@ describeDatabase('one bank transaction, several document allocations (PostgreSQL
     await co.owner.client.req('PUT', `/journals/${wrongAccount}/lines`, { lines: [{ account_id: co.bankGl, debit: '250.00', credit: '0', memo: null }, { account_id: co.ar, debit: '0', credit: '250.00', memo: null }] }, { 'if-match': '3' });
     expect((await post(co, wrongAccount)).status).toBe(200);
 
-    const purchase = await doc(co, '80.00', { type: 'purchase' });
+    const purchase = await doc(co, '80.00', { type: 'purchase', counterparty: co.supplier }); await recognise(co, purchase, '80.00', 'payable');
     const payment = await bankTx(co, '2026-01-21', '-80.00');
     expect((await allocate(co, payment, [[purchase, '80.00']])).status).toBe(201);
     const [p] = await settlementsOf(payment);

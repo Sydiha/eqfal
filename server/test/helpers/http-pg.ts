@@ -68,6 +68,15 @@ export async function startHarness() {
     await q("UPDATE journal_entries SET status='posted',posted_by=$2,posted_at=NOW() WHERE id=$1", [id, creator]);
     return id;
   }
+  /** Maps the VAT accounts of a registered company (migration 152 / policy 2: VAT is recognised only on mapped accounts). Creates the accounts that are not given. */
+  async function mapVat(companyId: string, actor: string, given: Partial<Record<'output' | 'input' | 'settlement', string>> = {}) {
+    const out = {} as Record<'output' | 'input' | 'settlement', string>;
+    for (const kind of ['output', 'input', 'settlement'] as const) {
+      out[kind] = given[kind] ?? await account(companyId, `V-${kind}`, kind === 'input' ? 'asset' : 'liability', kind === 'input' ? 'current_asset' : 'current_liability');
+      await q('INSERT INTO invoice_account_mappings(company_id,mapping_key,account_id,updated_by_user_id) VALUES($1,$2,$3,$4) ON CONFLICT (company_id,mapping_key) DO UPDATE SET account_id=EXCLUDED.account_id', [companyId, `vat_${kind}`, out[kind], actor]);
+    }
+    return out;
+  }
   const count = async (sql: string, p: unknown[] = []) => Number((await q<{ n: string }>(sql, p))[0]!.n);
-  return { base, db, q, count, run, user, company, member, account, fiscalYear, postedJournal, close: () => server.close() };
+  return { base, db, q, count, run, user, company, member, account, fiscalYear, postedJournal, mapVat, close: () => server.close() };
 }

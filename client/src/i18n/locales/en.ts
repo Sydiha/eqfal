@@ -8,6 +8,7 @@ import { groupAcquisitionEn } from './groupAcquisition';
 import { correctionsEn } from './corrections';
 import { bonusReversalEn } from './bonusReversal';
 import { assetAccountingEn } from './assetAccounting';
+import { closingBlockersEn, closingControlsEn, closingErrorsEn, closingWarningsEn } from './closingControls';
 const en = {
   app: {
     title: 'Eqfal — Financial Close & Operations',
@@ -381,6 +382,7 @@ const en = {
     disableCompany: 'Disable company', enableCompany: 'Enable company', error: 'The operation could not be completed. Try again.',
   },
   errors: {
+    ...closingErrorsEn,
     VALIDATION_FAILED: 'Some of the data you entered is not valid. Check the highlighted fields and try again.',
     DATE_RANGE_INVALID: 'The end date must not precede the start date.',
     INVALID_DATE: 'Enter a valid date, for example 2026-03-31.',
@@ -556,6 +558,7 @@ const en = {
     blockersTitle: 'Blockers',
     warningsTitle: 'Warnings (do not block closing)',
     blockers: {
+      ...closingBlockersEn,
       monthly_period_missing: 'Monthly periods not created within the fiscal year ({{count}}).',
       monthly_period_open: 'Monthly periods not yet closed ({{count}}).',
       draft_journals: 'Draft journals not posted ({{count}}).',
@@ -573,6 +576,7 @@ const en = {
       unknown: 'Unrecognized blocker ({{count}}).',
     },
     warnings: {
+      ...closingWarningsEn,
       open_receivable_balance: 'There is an open receivable balance.',
       open_payable_balance: 'There is an open payable balance.',
       zakat_tax_workpaper_not_ready: 'The Zakat/tax workpaper is not ready.',
@@ -698,6 +702,7 @@ const en = {
   ...correctionsEn,
   ...bonusReversalEn,
   ...assetAccountingEn,
+  ...closingControlsEn,
   ...wave01En,
 } as const;
 

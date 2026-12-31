@@ -96,6 +96,8 @@
 /* VAT return and adjustments */
 .vat-view .vat-return{display:flex;flex-direction:column;gap:10px;padding:12px 16px}
 .vat-view .vat-return__head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.vat-view .vat-return__head .vat-filter span{white-space:nowrap}
+@media (max-width:48em){.vat-view .vat-return__head{flex-wrap:wrap}}
 .vat-view .vat-return__head h3{margin:0;font-size:15px;font-weight:700}
 .vat-view .vat-return__help{margin:0;font-size:12px;line-height:1.7;color:var(--vat-muted)}
 .vat-return__facts{display:flex;flex-wrap:wrap;gap:8px 32px;margin:0}
@@ -106,3 +108,22 @@
 .vat-view .vat-adjustments{min-height:0}
 .vat-view .vat-adjustments tbody tr{cursor:default}
 .vat-view .vat-adjustments__reason{display:block;color:var(--vat-muted)}
+/* VAT against the ledger, its corrections, and tax period coverage */
+.vat-view .vat-check h4{margin:4px 0 0;font-size:13px;font-weight:600}
+.vat-view .vat-check tbody tr{cursor:default}
+.vat-view .vat-check td{vertical-align:top;line-height:1.6}
+.vat-check__amount{display:block;white-space:nowrap}
+.vat-check__amount small{color:var(--vat-muted)}
+.vat-view .vat-check__missing{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;border-radius:8px;background:#fef3c7;color:#92400e;font-size:12px;line-height:1.7}
+.vat-view .vat-check__done{margin:0;color:var(--vat-green);font-size:12px;line-height:1.7}
+.vat-view .vat-check__list{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none;font-size:12px}
+.vat-view .vat-check__list li{display:flex;flex-wrap:wrap;gap:4px 16px;padding-top:8px;border-top:1px solid var(--vat-border)}
+.vat-view .vat-check__list small{flex-basis:100%}
+.vat-correction .fa-span{grid-column:1/-1;min-width:0}
+.vat-correction .fa-stack{display:flex;flex-direction:column;gap:10px;min-width:0}
+.vat-correction .fa-note{margin:0;font-size:13px;line-height:1.7;color:#64748b}
+.vat-correction .fa-table{overflow-x:auto;border:1px solid #e4e8ec;border-radius:8px}
+.vat-correction .fa-table table{width:100%;border-collapse:collapse;font-size:13px}
+.vat-correction .fa-table th,.vat-correction .fa-table td{padding:8px 10px;text-align:start}
+.vat-correction .fa-table td{border-top:1px solid #e4e8ec}
+.vat-correction .fa-amount{display:inline-block;unicode-bidi:isolate;white-space:nowrap}

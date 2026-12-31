@@ -244,6 +244,22 @@ describeDatabase('opening balance reconciliation gate (PostgreSQL)', () => {
     expect(finalReconciliation.json).toMatchObject({ status: 'verified', review_status: 'approved', administrative_self_reviews: expectedDisclosure, sections: { cash_on_hand: { verification_basis: 'includes_administrative_self_review', independently_verified: false } } });
   });
 
+  it.each(['company_manager', 'finance_manager'] as const)('G-17: the %s may verify the cash of a review they prepared, with a written reason, a separate disclosure and only in their company', async (role) => {
+    const co = await setup(`cash-self-${role.slice(0, 3)}`), documentId = await uploadCount(co, `count-${role}`);
+    const cash = await addItem(co, { category: 'cash_on_hand', account_id: co.cashGl, amount: '75.00', balance_side: 'debit', source_reference: 'COUNT-SELF', source_document_id: documentId });
+    await balance(co, '75.00');
+    const self = await h.user(`cash-self-${role}`), roleId = (await h.q<{ id: string }>('UPDATE roles SET authorization_policy_version=1 WHERE company_id=$1 AND authorization_policy_key=$2 RETURNING id', [co.id, role]))[0]!.id;
+    await h.q('INSERT INTO memberships(user_id,company_id,role_id) VALUES($1,$2,$3)', [self.id, co.id, roleId]); await self.client.login();
+    await h.q('UPDATE opening_balance_reviews SET prepared_by=$2 WHERE company_id=$1', [co.id, self.id]); expect((await submit(co)).status).toBe(200);
+    const path = `/opening-balances/${co.fy}/cash-verifications/${cash.id}`, item = (await self.client.req('GET', `/opening-balances/${co.fy}/cash-verifications`)).json.items[0];
+    const body = { issue_key: item.issue.issue_key, evidence_fingerprint: item.issue.evidence_fingerprint, evidence_reference: 'COUNT-SELF', decision: 'verified', rationale: 'Checked the original count document and cash.' };
+    expect((await self.client.req('POST', path, body)).json.code).toBe('OB_CASH_OVERRIDE_REASON_REQUIRED');
+    const done = await self.client.req('POST', path, { ...body, override_reason: 'Only one manager works in this company.' }); expect(done.status, JSON.stringify(done.json)).toBe(201);
+    expect(done.json.decision).toMatchObject({ verification_type: 'administrative_self_review', override_actor: self.id, override_preparer: self.id });
+    expect((await report(co)).json.sections.cash_on_hand).toMatchObject({ status: 'verified', verification_basis: 'includes_administrative_self_review', independently_verified: false });
+    expect((await approve(co)).status).toBe(200);
+  });
+
   it('blocks approval after a rejected decision or a changed count record', async () => {
     const co = await setup('cash-stale');
     const documentId = await uploadCount(co, 'count-stale');

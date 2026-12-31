@@ -48,6 +48,7 @@ describeDatabase('custody payment UI contract: payable documents, journal status
     const cp = async (name: string, type: string) => (await h.q<{ id: string }>('INSERT INTO counterparties(company_id,name,type,created_by_user_id) VALUES($1,$2,$3,$4) RETURNING id', [id, name, type, owner.id]))[0]!.id;
     const co = { id, owner, holder, fy, a, bank, batch, supplier: await cp('Supplier', 'supplier'), otherSupplier: await cp('Other supplier', 'supplier'), customer: await cp('Customer', 'customer') };
     await req(co, 'PUT', '/custody/account-mapping', { account_id: a.custody }).then((r) => ok(r, 200));
+    await h.mapVat(id, owner.id, { output: a.vatOut, input: a.vatIn });
     return co;
   }
   type Co = Awaited<ReturnType<typeof setup>>;
@@ -100,6 +101,8 @@ describeDatabase('custody payment UI contract: payable documents, journal status
     const doc = await vatExpenseDoc(co, total, date);
     if (num(vat) > 0) {
       ok(await req(co, 'PUT', `/documents/${doc}/vat-review`, { tax_date: date, treatment: 'standard', taxable_amount: net, vat_amount: vat, review_status: 'reviewed', recoverability_status: 'fully_recoverable', recoverable_vat_amount: vat }), 200);
+    } else {
+      ok(await req(co, 'PUT', `/documents/${doc}/vat-review`, { tax_date: date, treatment: 'exempt', taxable_amount: net, vat_amount: '0.00', review_status: 'reviewed' }), 200);
     }
     const ob = ok(await req(co, 'POST', '/obligations', { direction: 'payable', counterparty_id: co.supplier, document_id: doc, original_amount: total, recognized_on: date, verification_status: 'confirmed', source_type: 'document' })).id as string;
     const lines: Array<[string, string, string] | [string, string, string, string]> = [[debitAccount, net, '0']];

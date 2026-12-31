@@ -2,6 +2,7 @@ import { PoolClient } from 'pg';
 import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import { JournalPostingNotFoundError, JournalPostingValidationError, JournalReversalBlockedError } from './journal-posting-errors';
 import { postJournalInTransaction } from './journal-posting';
+import { loadVatSegments } from '../vat/vat-ledger-integrity';
 
 export const JOURNAL_REVERSAL_REASON_MAX = 500;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -56,7 +57,8 @@ export async function reverseJournalInTransaction(
   const lines = (await client.query<OriginalLine>(
     'SELECT account_id,debit::text,credit::text,memo,sequence FROM journal_lines WHERE journal_entry_id=$1 AND company_id=$2 ORDER BY sequence,id', [journalId, companyId])).rows;
   // VAT-tagged lines feed VAT reporting; reversing them silently would change tax figures, which needs its own tax-policy workflow.
-  if (lines.some((line) => line.memo === 'VAT_INPUT' || line.memo === 'VAT_OUTPUT')) {
+  // A company under the VAT ledger check (G-04) sees the effect of the reversal there, item by item, so its manual entries can be undone.
+  if (lines.some((line) => line.memo === 'VAT_INPUT' || line.memo === 'VAT_OUTPUT') && !(await loadVatSegments(client, companyId)).length) {
     throw new JournalReversalBlockedError('JOURNAL_REVERSAL_VAT_TAGGED', 'Journals carrying VAT recognition lines cannot be reversed here');
   }
   // Operational dependency: nothing else may point at this journal (fixed-asset schedule, opening balance, periodic adjustment).
@@ -64,7 +66,8 @@ export async function reverseJournalInTransaction(
     `SELECT 1 FROM asset_depreciation_entries WHERE company_id=$1 AND journal_entry_id=$2
      UNION ALL SELECT 1 FROM opening_balance_reviews WHERE company_id=$1 AND journal_entry_id=$2
      UNION ALL SELECT 1 FROM periodic_adjustment_schedule WHERE company_id=$1 AND journal_entry_id=$2
-     UNION ALL SELECT 1 FROM accounting_correction_postings WHERE company_id=$1 AND journal_entry_id=$2 LIMIT 1`, [companyId, journalId]);
+     UNION ALL SELECT 1 FROM accounting_correction_postings WHERE company_id=$1 AND journal_entry_id=$2
+     UNION ALL SELECT 1 FROM vat_corrections WHERE company_id=$1 AND subject_journal_id=$2 LIMIT 1`, [companyId, journalId]);
   if (dependent.rowCount) throw new JournalReversalBlockedError('JOURNAL_REVERSAL_HAS_DEPENDENCY', 'Another record depends on this journal and it cannot be reversed here');
 
   const year = (await client.query<{ id: string }>(

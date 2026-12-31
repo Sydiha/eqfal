@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import type { PoolClient } from 'pg';
 import pool from '../../db/pool';
 import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import { requireAuth, requireActiveCompany, requireCapability, getAuthenticatedContext } from '../auth/auth.middleware';
@@ -7,7 +8,7 @@ import { requireSameOrigin } from '../auth/origin.middleware';
 import { PayrollAccountingError, PayrollAccountingService, PAYROLL_ACCOUNT_MAPPINGS, PayrollMappingKey } from './payroll-accounting';
 import { PayrollSettlementError, PayrollSettlementService } from './payroll-settlement';
 import { hasPrivilegedFinancialAuthority } from '../memberships/privileged-financial-authority';
-import { assertAccountingDateWritable } from '../monthly-close/accounting-period.guard';
+import { AccountingPeriodClosedError, assertAccountingDateWritable } from '../monthly-close/accounting-period.guard';
 import { PayrollRecoveryCorrectionError,PayrollRecoveryCorrectionService } from './payroll-recovery-correction';
 import { AdvanceRecoveryPolicyError,assertDraftRecoveriesApprovable,assertEmployeeRecoveriesWithinPolicy,confirmProposals,findStaleProposals,proposeForEmployee } from './advance-recovery-proposal';
 
@@ -230,18 +231,27 @@ payrollRouter.post('/payroll/drafts/:id/approve',...approve,route(async(q,s)=>{
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }));
 
+/** Null when the month can receive a payroll run again: one open fiscal year, an open month, and books kept in EQFAL. */
+async function restoreRefusal(c:PoolClient,companyId:string,periodMonth:string){
+ const years=(await c.query<{status:string}>('SELECT status FROM fiscal_years WHERE company_id=$1 AND $2::date BETWEEN start_date AND end_date ORDER BY start_date FOR SHARE',[companyId,periodMonth])).rows;
+ if(years.length!==1||years[0]!.status!=='open')return'PAYROLL_PERIOD_INELIGIBLE';
+ try{await assertAccountingDateWritable(companyId,periodMonth,c);}catch(e){if(e instanceof AccountingPeriodClosedError)return'PAYROLL_PERIOD_INELIGIBLE';throw e;}
+ return (await c.query("SELECT 1 FROM ledger_source_authority WHERE company_id=$1 AND status='active' AND $2::date BETWEEN from_date AND to_date LIMIT 1",[companyId,periodMonth])).rowCount?'PAYROLL_PERIOD_INELIGIBLE':null;
+}
 payrollRouter.post('/payroll/drafts/:id/lifecycle',requireSameOrigin,...read,route(async(q,s)=>{
- const b=q.body;if(!uuid.test(q.params.id)||!b||!['return_to_draft','cancel','invalidate'].includes(b.action)||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.trim().length>1000)return void error(s,'PAYROLL_INVALID');
+ const b=q.body;if(!uuid.test(q.params.id)||!b||!['return_to_draft','cancel','invalidate','restore'].includes(b.action)||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.trim().length>1000)return void error(s,'PAYROLL_INVALID');
  const actor=getAuthenticatedContext(q)!.user.id,capabilities=getAuthenticatedContext(q)!.capabilities;
- if(!capabilities.includes('payroll.edit')||(b.action!=='cancel'&&!capabilities.includes('payroll.approve')))return void error(s,'FORBIDDEN',403);
- const c=await pool!.connect();try{await c.query('BEGIN');const d=(await c.query<{status:string;version:number;approved_by:string|null}>('SELECT status,version,approved_by FROM payroll_drafts WHERE id=$1 AND company_id=$2 FOR UPDATE',[q.params.id,company(q)])).rows[0];if(!d){await c.query('ROLLBACK');return void error(s,'PAYROLL_NOT_FOUND',404);}if(d.status!=='approved'&&d.status!=='draft'){await c.query('ROLLBACK');return void error(s,'PAYROLL_CONFLICT',409);}if(await c.query("SELECT 1 FROM journal_entries WHERE company_id=$1 AND source_type='payroll' AND source_id=$2 AND status='posted'",[company(q),q.params.id]).then(x=>x.rowCount)){await c.query('ROLLBACK');return void error(s,'PAYROLL_ALREADY_POSTED',409);}if(b.action==='return_to_draft'&&d.status!=='approved'){await c.query('ROLLBACK');return void error(s,'PAYROLL_CONFLICT',409);}if(b.action==='cancel'&&d.status!=='draft'){await c.query('ROLLBACK');return void error(s,'PAYROLL_CONFLICT',409);}
-  if(b.action!=='cancel'){
+ if(!capabilities.includes('payroll.edit')||(b.action!=='cancel'&&b.action!=='restore'&&!capabilities.includes('payroll.approve')))return void error(s,'FORBIDDEN',403);
+ const c=await pool!.connect();try{await c.query('BEGIN');const d=(await c.query<{status:string;version:number;approved_by:string|null;period_month:string}>('SELECT status,version,approved_by,period_month::text FROM payroll_drafts WHERE id=$1 AND company_id=$2 FOR UPDATE',[q.params.id,company(q)])).rows[0];if(!d){await c.query('ROLLBACK');return void error(s,'PAYROLL_NOT_FOUND',404);}if((d.status!=='approved'&&d.status!=='draft')!==(b.action==='restore')){await c.query('ROLLBACK');return void error(s,'PAYROLL_CONFLICT',409);}if(await c.query("SELECT 1 FROM journal_entries WHERE company_id=$1 AND source_type='payroll' AND source_id=$2 AND status='posted'",[company(q),q.params.id]).then(x=>x.rowCount)){await c.query('ROLLBACK');return void error(s,'PAYROLL_ALREADY_POSTED',409);}if(b.action==='return_to_draft'&&d.status!=='approved'){await c.query('ROLLBACK');return void error(s,'PAYROLL_CONFLICT',409);}if(b.action==='cancel'&&d.status!=='draft'){await c.query('ROLLBACK');return void error(s,'PAYROLL_CONFLICT',409);}
+  // One run exists per month, so a cancelled month is prepared again by restoring its run, while the month is still open. Undoing an invalidation needs the same person rule as the invalidation.
+  if(b.action==='restore'){if(d.status==='invalidated'&&!capabilities.includes('payroll.approve')){await c.query('ROLLBACK');return void error(s,'FORBIDDEN',403);}const refusal=await restoreRefusal(c,company(q),d.period_month);if(refusal){await c.query('ROLLBACK');return void error(s,refusal,409);}}
+  if(b.action!=='cancel'&&!(b.action==='restore'&&d.status==='cancelled')){
    const privileged=await hasPrivilegedFinancialAuthority(c,company(q),actor);
    const approverId=d?.approved_by??null;const participant=(approverId!==null&&actor===approverId)||((await c.query('SELECT 1 FROM payroll_draft_contributors WHERE company_id=$1 AND draft_id=$2 AND user_id=$3',[company(q),q.params.id,actor])).rowCount??0)>0;
    if(participant&&!privileged){await c.query('ROLLBACK');return void error(s,'PAYROLL_LIFECYCLE_SEPARATION_OF_DUTIES',403);}
   }
   await c.query("UPDATE payroll_employee_advance_recoveries SET status='released',ended_at=clock_timestamp(),end_reason=$3 WHERE company_id=$1 AND draft_id=$2 AND status IN('selected','reserved')",[company(q),q.params.id,b.reason.trim()]);
-  const next=b.action==='return_to_draft'?'draft':b.action==='cancel'?'cancelled':'invalidated';await c.query('UPDATE payroll_drafts SET status=$3,approved_by=CASE WHEN $3=\'draft\' THEN NULL ELSE approved_by END,approved_at=CASE WHEN $3=\'draft\' THEN NULL ELSE approved_at END,lifecycle_reason=$4,version=version+1,updated_at=NOW() WHERE id=$1 AND company_id=$2',[q.params.id,company(q),next,b.reason.trim()]);await audit.logEvent({company_id:company(q),actor_user_id:actor,action:`payroll.draft.${b.action}`,entity_type:'payroll_draft',entity_id:q.params.id,before_data:{status:d.status},after_data:{status:next,reason:b.reason.trim(),released_reservations:true,advance_issuances_unchanged:true}},c);await c.query('COMMIT');s.json({status:next});
+  const next=b.action==='return_to_draft'||b.action==='restore'?'draft':b.action==='cancel'?'cancelled':'invalidated';await c.query('UPDATE payroll_drafts SET status=$3,approved_by=CASE WHEN $3=\'draft\' THEN NULL ELSE approved_by END,approved_at=CASE WHEN $3=\'draft\' THEN NULL ELSE approved_at END,lifecycle_reason=$4,version=version+1,updated_at=NOW() WHERE id=$1 AND company_id=$2',[q.params.id,company(q),next,b.reason.trim()]);await audit.logEvent({company_id:company(q),actor_user_id:actor,action:`payroll.draft.${b.action}`,entity_type:'payroll_draft',entity_id:q.params.id,before_data:{status:d.status},after_data:{status:next,reason:b.reason.trim(),released_reservations:b.action!=='restore',advance_issuances_unchanged:true}},c);await c.query('COMMIT');s.json({status:next});
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }));
 

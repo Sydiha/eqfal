@@ -11,6 +11,10 @@ vi.mock('../src/modules/audit-log/audit-log.repository',()=>({AuditLogRepository
 vi.mock('../src/modules/vat/vat.router',()=>({VatService:class{readiness=(...args:unknown[])=>vatReadiness(...args)}}));
 vi.mock('../src/modules/accounting/operational-sources',()=>({loadOperationalSources:vi.fn().mockResolvedValue([])}));
 
+// The PR-3 controls have their own PostgreSQL tests (close-completeness, vat-ledger-integrity); here they report nothing.
+vi.mock('../src/modules/vat/vat-ledger-integrity',()=>({loadVatLedgerIntegrity:vi.fn().mockResolvedValue(null),vatLedgerBlockers:()=>0,loadVatSegments:vi.fn().mockResolvedValue([])}));
+vi.mock('../src/modules/monthly-close/close-completeness',()=>({NEEDS_REVALIDATION_SQL:'FALSE',monthsToRevalidate:vi.fn().mockResolvedValue([]),loadCloseCompleteness:vi.fn().mockResolvedValue({unposted_payroll_runs:0,pending_payroll_corrections:0,submitted_invoices:0,draft_invoices:0,undated_documents:0,employees_without_payroll:0})}));
+
 const {MonthlyCloseService}=await import('../src/modules/monthly-close/monthly-close.router');
 
 type RequirementRow={
@@ -24,7 +28,7 @@ const result=(rows:unknown[]=[])=>({rows,rowCount:rows.length});
 function dbFor(row:RequirementRow){
  const query=vi.fn(async(sql:string)=>{
   const q=sql.replace(/\s+/g,' ');
-  if(q.startsWith('SELECT *,period_start::text,period_end::text FROM monthly_close_periods'))return result([period]);
+  if(q.startsWith('SELECT m.*,m.period_start::text,m.period_end::text'))return result([period]);
   if(q.startsWith('SELECT (SELECT COUNT(*) FROM documents'))return result([row]);
   if(q.startsWith('WITH material AS'))return result();
   if(q.includes('company_bank_reconciliation_settings'))return result();
