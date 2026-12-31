@@ -55,6 +55,16 @@ const ITEMS: Item[] = [
       (SELECT COUNT(*) FROM asset_depreciation_entries e WHERE e.company_id=$1 AND e.asset_id=a.id AND e.status='posted')::int "أقساط إهلاك مرحّلة"
       FROM fixed_assets a JOIN documents d ON d.id=a.source_document_id AND d.company_id=a.company_id JOIN document_vat_reviews r ON r.document_id=d.id AND r.company_id=d.company_id
      WHERE a.company_id=$1 AND a.status<>'cancelled' AND r.review_status='reviewed' AND r.recoverable_vat_amount>0 AND a.acquisition_cost>d.total_amount-r.recoverable_vat_amount ORDER BY a.asset_number` },
+  { key: 'unclassified_cash_accounts', pr: 'PR-2', title: 'حسابات بلا تصنيف للتدفقات النقدية تستخدمها قيود نقدية (يُحدَّد تصنيفها من غرض العملية لا من رقم الحساب)', sql: `
+    SELECT a.code "الحساب",COALESCE(a.name_ar,a.name) "الاسم",a.account_type "النوع",a.statement_category "التصنيف في المركز المالي",f.name "السنة",f.status "حالة السنة",COALESCE(k.status,'لا توجد') "الحزمة السنوية",j.accounting_date::text "التاريخ",j.description "البيان",
+      COALESCE(j.source_type,'قيد يدوي') "المصدر",SUM(l.debit-l.credit)::numeric(18,2)::text "المبلغ (مدين موجب)",
+      (SELECT string_agg(x.code||' '||COALESCE(x.name_ar,x.name)||' '||(o.debit-o.credit)::text,'، ' ORDER BY x.code) FROM journal_lines o JOIN accounts x ON x.id=o.account_id AND x.company_id=o.company_id WHERE o.company_id=$1 AND o.journal_entry_id=j.id AND o.account_id<>a.id) "بقية القيد",
+      j.id::text "القيد"
+      FROM accounts a JOIN journal_lines l ON l.account_id=a.id AND l.company_id=a.company_id JOIN journal_entries j ON j.id=l.journal_entry_id AND j.company_id=l.company_id AND j.status='posted' AND j.entry_type='standard'
+      JOIN fiscal_years f ON f.id=j.fiscal_year_id AND f.company_id=j.company_id LEFT JOIN annual_closing_packages k ON k.fiscal_year_id=f.id AND k.company_id=f.company_id
+     WHERE a.company_id=$1 AND a.cash_flow_category='unmapped' AND a.cash_role='non_cash'
+       AND EXISTS(SELECT 1 FROM journal_lines c JOIN accounts x ON x.id=c.account_id AND x.company_id=c.company_id WHERE c.company_id=$1 AND c.journal_entry_id=j.id AND x.cash_role<>'non_cash')
+     GROUP BY a.id,f.id,k.status,j.id ORDER BY a.code,j.accounting_date,j.id` },
   { key: 'recognition_control_account', pr: 'PR-2', title: 'استحقاقات مرحّلة لا تظهر ذمتها كاملة على حساب ذمة (التزام للمورد، أصل غير نقدي للعميل)', sql: `
     SELECT j.accounting_date::text "التاريخ",CASE o.direction WHEN 'payable' THEN 'دائن' ELSE 'مدين' END "نوع الذمة",o.original_amount::text "المبلغ",COALESCE(c.amount,0)::text "ما وصل حساب الذمة",j.id::text "القيد"
       FROM obligations o JOIN journal_entries j ON ${POSTED('obligation', 'o.id')}

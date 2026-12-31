@@ -26,6 +26,14 @@ type Screen = { name: string; query: string; open?: (page: Page, t: (ar: string,
 
 /** Add a screen here when a task changes it. `open` brings up the form or dialog to capture. */
 const press = (ar: string, en: string): Screen['open'] => async (page, t) => { await page.getByRole('button', { name: t(ar, en) }).first().click({ timeout: 5000 }); };
+const openAsset = async (page: Page, name: string) => { await page.locator('tr', { hasText: name }).first().click({ timeout: 5000 }); await page.waitForTimeout(800); };
+const runCashFlow = async (page: Page, t: (ar: string, en: string) => string, end: string) => {
+  await page.getByRole('button', { name: t('نطاق مخصص', 'Custom range'), exact: true }).click({ timeout: 5000 });
+  await page.locator('select[name=fiscal_year_id]:visible').first().selectOption({ label: `FY${end.slice(0, 4)}` });
+  const dates = page.locator('.ac-tab__field input.date-input:visible, .ac-tab input.date-input:visible');
+  await dates.first().fill(`${end.slice(0, 4)}-01-01`); await dates.last().fill(end); await dates.last().press('Tab');
+  await page.getByRole('button', { name: t('عرض التقرير', 'Run report') }).first().click({ timeout: 5000 }); await page.waitForTimeout(1000);
+};
 const SCREENS: Screen[] = [
   { name: 'home', query: 'page=home' },
   { name: 'journals', query: 'page=accounting&accountingTab=journals', open: press('إنشاء قيد مسودة', 'Create journal') },
@@ -60,6 +68,14 @@ const SCREENS: Screen[] = [
   { name: 'audit-log', query: 'page=auditLog' },
   { name: 'corrections', query: 'page=corrections' },
   { name: 'assets', query: 'page=assets' },
+  // EQFAL-REMEDIATION-001 PR-2: disposal form and entry, cost correction, register reconciliation, disposal proceeds and first classification in the cash flow statement.
+  { name: 'assets-dispose', query: 'page=assets', open: async (page, t) => { await openAsset(page, 'Forklift'); await page.getByRole('button', { name: t('التصرف', 'Dispose'), exact: true }).click({ timeout: 5000 }); await page.locator('select[name=disposalType]').selectOption('other'); } },
+  { name: 'assets-disposal-entry', query: 'page=assets', open: (page) => openAsset(page, 'Generator') },
+  { name: 'assets-disposal-posted', query: 'page=assets', open: (page) => openAsset(page, 'Pickup') },
+  { name: 'assets-cost-correction', query: 'page=assets', open: async (page, t) => { await openAsset(page, 'Forklift'); await page.getByRole('button', { name: t('تصحيح التكلفة', 'Correct cost'), exact: true }).click({ timeout: 5000 }); await page.locator('form.fa-form input[inputmode=decimal]').last().fill('110000.00'); await page.getByRole('button', { name: t('عرض الأثر', 'Check the effect') }).click(); } },
+  { name: 'assets-reconciliation', query: 'page=assets', open: async (page, t) => { await page.getByRole('button', { name: t('مطابقة السجل مع الدفتر', 'Compare with the ledger') }).click({ timeout: 5000 }); } },
+  { name: 'cash-flow-disposal', query: 'page=accounting&accountingTab=cashFlow', open: (page, t) => runCashFlow(page, t, `${operationalDate().slice(0, 4)}-03-31`) },
+  { name: 'cash-flow-first-classification', query: 'page=accounting&accountingTab=cashFlow', open: async (page, t) => { await runCashFlow(page, t, `${operationalDate().slice(0, 4)}-12-31`); await page.getByRole('button', { name: t('تصنيف الحساب 1250', 'Classify account 1250') }).first().click({ timeout: 5000 }); } },
   { name: 'companies', query: 'page=companies' },
   // EQFAL-UIUX-001 interactive flows: validation errors and the scope-note toggle.
   { name: 'flow-obligation-validation', query: 'page=obligations&obligationsView=register', open: async (page, t) => { await page.getByRole('button', { name: t('إنشاء ذمة', 'Create obligation') }).first().click({ timeout: 5000 }); await page.locator('[role=dialog] button[type=submit]').click({ timeout: 5000 }); } },
@@ -154,7 +170,48 @@ async function seed(h: Awaited<ReturnType<typeof startHarness>>) {
     await journalWith(date, [[payable, amount, '0'], [custodyAccount, '0', amount]], { source_type: 'custody_payment', source_id: created.payment.id });
     if (reverseOn) await must('POST', `/custodies/${custody}/payments/${created.payment.id}/reverse`, { reversal_date: reverseOn, reason: 'سداد مكرر - duplicate payment' }, 200);
   }
+  await seedAssets();
   return { cookie: owner.client.cookie, email: owner.email, co };
+
+  /** Fixed assets with posted depreciation, a posted and an unposted disposal, and an unclassified account used in a closed year and in December. */
+  async function seedAssets() {
+    const flow = async (id: string, category: string) => { await h.q('UPDATE accounts SET cash_flow_category=$2 WHERE id=$1', [id, category]); return id; };
+    for (const id of [receivable, revenue, expense]) await flow(id, 'operating');
+    await flow(capital, 'financing');
+    const cost = await flow(await account('1510', 'الآلات والمعدات', 'Machinery and equipment', 'asset', 'non_current_asset'), 'investing');
+    const accumulated = await flow(await account('1590', 'مجمع إهلاك الآلات والمعدات', 'Accumulated depreciation - machinery', 'asset', 'non_current_asset'), 'investing');
+    const charge = await flow(await account('5110', 'مصروف إهلاك الآلات', 'Depreciation of machinery', 'expense', 'operating_expense'), 'operating');
+    const gain = await flow(await account('4910', 'أرباح استبعاد أصول ثابتة', 'Gain on disposal of fixed assets', 'revenue', 'other_income'), 'operating');
+    await flow(await account('5910', 'خسائر استبعاد أصول ثابتة', 'Loss on disposal of fixed assets', 'expense', 'other_expense'), 'operating');
+    const unclassified = await account('1250', 'حساب وسيط تحت التسوية', 'Clearing account under review', 'asset', 'current_asset');
+    const safe = await account('1020', 'صندوق النقدية', 'Cash on hand', 'asset', 'current_asset');
+    await h.q("UPDATE accounts SET cash_role='cash' WHERE id=$1", [safe]);
+    const category = (await h.q<{ id: string }>('SELECT id FROM asset_categories WHERE company_id=$1 AND depreciable ORDER BY code LIMIT 1', [co]))[0]!.id;
+    const c = await h.db.connect();
+    try { // category accounts are written only by an approved policy version
+      await c.query('BEGIN'); await c.query("SET LOCAL eqfal.asset_policy_sync='on'");
+      await c.query('UPDATE asset_categories SET default_useful_life_months=NULL,asset_account_id=$2,accumulated_depreciation_account_id=$3,depreciation_expense_account_id=$4 WHERE id=$1', [category, cost, accumulated, charge]);
+      await c.query(`INSERT INTO asset_category_depreciation_policies(company_id,asset_category_id,version_number,effective_from,depreciation_method,useful_life_mode,residual_value_policy,depreciation_start_basis,asset_account_id,accumulated_depreciation_account_id,depreciation_expense_account_id,status,created_by,reviewed_at,reviewed_by,approved_at,approved_by)
+        VALUES($1,$2,1,'2024-01-01','straight_line','asset_specific','asset_specific','explicit_date',$3,$4,$5,'approved',$6,NOW(),$6,NOW(),$6)`, [co, category, cost, accumulated, charge, owner.id]);
+      await c.query('COMMIT');
+    } finally { c.release(); }
+    const dispose = async (asset: string, date: string, proceeds: string) => must('POST', `/assets/${asset}/dispose`, { disposal_type: 'other', disposal_date: date, disposal_proceeds: proceeds, source_sale_document_id: null, proceeds_cash_account_id: safe, reason: 'استبدال المعدة - replaced' });
+    for (const [name, amount, disposal, proceeds] of [['رافعة شوكية Forklift FX-20', '120000.00', '', ''], ['مولد كهرباء Generator G-7', '60000.00', `${year}-02-15`, '58000.00'], ['سيارة نقل Pickup P-3', '48000.00', `${year}-02-20`, '52000.00']] as const) {
+      await h.postedJournal(co, fy, `${year}-01-01`, owner.id, [[cost, amount, '0'], [bank, '0', amount]]);
+      const asset = (await must('POST', '/assets/manual', { asset_category_id: category, name, description: null, acquisition_cost: amount, acquisition_date: `${year}-01-01`, placed_in_service_date: `${year}-01-01`, depreciation_start_date: `${year}-01-01`, useful_life_months: 60, residual_value: '0.00', opening_accumulated_depreciation: '0.00', manual_reason: 'seed', source_reference: 'SEED' })).id as string;
+      await must('POST', `/assets/${asset}/approve`, {}, 200);
+      for (const row of (await must('GET', `/assets/${asset}/depreciation`, undefined, 200)).entries.slice(0, 1)) await journalWith(row.period_end, [[charge, row.depreciation_amount, '0'], [accumulated, '0', row.depreciation_amount]], { source_type: 'asset_depreciation', source_id: row.id });
+      if (disposal) await dispose(asset, disposal, proceeds);
+      if (name.includes('Pickup')) await must('POST', `/assets/${asset}/disposal/post`, { result_account_id: gain }, 200);
+    }
+    // The ledger already carries the forklift at 110,000: the register can follow it.
+    await h.postedJournal(co, fy, `${year}-02-01`, owner.id, [[receivable, '10000.00', '0'], [cost, '0', '10000.00']]);
+    const last = String(Number(year) - 1);
+    const closed = (await must('POST', '/fiscal-years', { name: `FY${last}`, start_date: `${last}-01-01`, end_date: `${last}-12-31` })).fiscalYear.id as string;
+    await h.postedJournal(co, closed, `${last}-06-30`, owner.id, [[unclassified, '900.00', '0'], [bank, '0', '900.00']]);
+    await h.q("UPDATE fiscal_years SET status='closed' WHERE id=$1", [closed]);
+    await h.postedJournal(co, fy, `${year}-12-20`, owner.id, [[bank, '900.00', '0'], [unclassified, '0', '900.00']]);
+  }
 }
 
 /** Runs in the browser. Reports layout faults of what is currently shown. */

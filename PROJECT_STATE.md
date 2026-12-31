@@ -5,7 +5,7 @@
 **Branch:** main
 
 ## Current Baseline
-- **Reconciled against main:** `cc742d2615755de1e0411f70e5d8af7845474e9f` (PR #681). Sections below that carry an older date are history from that date. Open old PRs #464 and #600 are untouched. GitHub `main` is the source of truth and may be ahead.
+- **Reconciled against main:** `a4561282be13177db2da387f73dff2ff32589fd2` (PR #682). Sections below that carry an older date are history from that date. Open old PRs #464 and #600 are untouched. GitHub `main` is the source of truth and may be ahead.
 - **Wave 02 (B1–B6): DEVELOPMENT-COMPLETE, CONDITIONALLY ACCEPTED by the Owner.** Merged: #633 B1, #634 B2, #635 B3, #636 B4, #638 B5, #639 B6, #637 (CI flake fixes), #640 (acceptance fixes #3 cut-over messages, #4 reversed journal range). Client-only; no server, schema, accounting, or permission change. Not deployed.
 - **Owner manual UAT (stated by Owner, not repository evidence):** reversed journal date-range validation; monthly P&L scope; VAT missing-match; VAT manual selection; VAT quarterly matching; company switch in VAT UI.
 - **Last recorded automated evidence (acceptance branch, 2026-12-06):** client 1445/1445, typecheck and build passed; server 2136 passed, 935 PG tests skipped (no DATABASE_URL), 0 failed. Not re-run in this docs task.
@@ -14,8 +14,9 @@
 
 ## Accounting remediation (EQFAL-GAP-AUDIT-001 / EQFAL-REMEDIATION-001)
 - Gap audit of `cc742d2` (2026-12-31): **NO-GO for real accounting**; experimental use continues. Accepted by the Owner.
-- Package 1 = three PRs, one after the other. **PR-1 (approved, PR open, no migration):** bank reconciliation across years (G-01), month close with partial VAT (G-03), Home figures with invoices (G-16), VAT workpaper that adds up (G-18), read-only impact report `tools/verify/package1-impact-report.ts`, CI limit 15 minutes.
-- **PR-2** (G-02, asset cost, G-21, G-07, G-17; migration 151) and **PR-3** (G-04, G-05, G-06, G-15, VAT controls; migration 152) are approved CONDITIONALLY: accounting confirmation of decisions 2, 3, 5, 6 first, independent review of both, the impact report run on Replit before PR-3.
+- Package 1 = three PRs, one after the other. **PR-1 = #682: merged, updated on Replit and accepted for the experimental environment (Owner).**
+- **PR-2 (PR open, migration 151, not merged):** asset disposal, asset cost without recoverable VAT, cost correction, cash flow of disposals, first classification of unclassified accounts, annual package readiness (G-02, G-21). Policies: `docs/FIXED_ASSETS_DISPOSAL_AND_CASH_FLOW.md`; accountant confirmation is still needed before real use. Independent review required before merge. G-07 and G-17 are not in it: they wait for the Owner's answer.
+- **PR-3** (G-04, G-05, G-06, G-15, VAT controls and VAT correction journals; migration 152) is approved conditionally and not started; independent review required.
 - Owed by a later PR: a month closed before carry-forward must be revalidated after it (PR-1 only records and shows it). Reverse charge on imported services and import VAT are Package 3.
 
 ## Phase Status (A–F)
@@ -36,7 +37,7 @@ Note: `TODO.md`/`docs/EXECUTION_ROADMAP.md` use a separate 1–15 numbering (las
 - **R3 historical years rebuild:** historical-records foundation exists (mig 096); completeness not assessed.
 - **Mode 3 external accounting (098), extended opening reconciliation, CoA import navigation:** Deferred.
 
-## Migration Inventory (repo: 001–097, 099–149; **098 intentionally absent**, reserved, NOT authorized)
+## Migration Inventory (repo: 001–097, 099–151; **098 intentionally absent**, reserved, NOT authorized)
 Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical report = a past report, not re-verified. Unknown = no evidence.
 | Mig | Feature | Status |
 |-----|---------|--------|
@@ -47,6 +48,7 @@ Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical repor
 | 104–137 | Drafts, Zakat, bank/cash, employee cost, payroll, authorization, advances, bonuses | Unknown (files present) |
 | 138 | Employee advance installments (ADVANCE-PLAN-01 PR-A) | Current application status unverified; last historical report says not applied. |
 | 148–149 | Custody payments + reversal (148, #670); custody balance rule on every date (149, #671) | Applied on Replit (Owner, 2026-12-28). |
+| 150–151 | Audit log append-only (150, #679); asset disposal, cost corrections, cash flow exemptions (151, PR-2) | 150: not recorded here. 151: only on disposable local/CI databases. |
 | 139–143 | Banking/partners/related parties (139–140), corrections (141), group reporting (142), eliminations/restatements (143) | Applied only on disposable local/CI databases; NOT applied on any shared environment. |
 Other environments (Production/Staging): Unknown for all. Server start applies pending migrations, so applying anywhere needs Owner approval. The historical 059/060 failure on an empty DB no longer occurs: all 146 files apply to an empty PostgreSQL 16 and re-run as a no-op (2026-12-25, `tools/verify/with-temp-postgres.js`).
 
@@ -80,7 +82,7 @@ Merge to main; applying any migration in any environment (incl. 138); Zakat poli
 14. Zakat preview and approval (no calculation).
 
 ## Next Exact Step
-- Owner reviews PR-1 of Package 1, then the impact report runs on Replit as part of the update. Older Phase F note:
+- Independent review of PR-2, then the Owner's merge decision. Older Phase F note:
 - Owner decides whether to approve applying migrations 104–138 to Replit TEST. After that, run UAT on Replit TEST at one SHA (payroll and bonuses first), together with the PostgreSQL verification and the Wave 02 AR/EN desktop/mobile and Cutover checks. No new features.
 
 ## CI and PostgreSQL coverage (read from `.github/workflows/ci.yml`)
@@ -95,4 +97,3 @@ Merge to main; applying any migration in any environment (incl. 138); Zakat poli
 - `/api/external-audit/*`: grants, options, years, package (live assembly of existing TB/GL/statements/readiness/package lifecycle), evidence file download (in-scope only). Access is audit-logged.
 - Review fixes: package read in one REPEATABLE READ snapshot; `meta.package_complete`; bounded paging (`/ledger`, `/documents`); exports embed TB, statements and full ledger via existing builders; later pages carry a content token (409 EXTERNAL_AUDIT_SOURCE_CHANGED if data moved; client disables export); Company Manager holds `external_audit.grant.manage` (mig 144). Downloaded files cannot be revoked.
 - Package is LIVE data, never an immutable snapshot; V2 fingerprint detects drift only. Payroll/salary advances, credentials and other companies/years are excluded.
-*Keep under 100 lines.*

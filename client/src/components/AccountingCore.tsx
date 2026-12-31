@@ -15,7 +15,8 @@ import { useActiveCompanyName } from "../context/CompanyContext";
 import { useFinancialScope } from "../context/financialScope";
 import { reportRequest, resolveReportScope, type ProfitBasis, type ReportKind } from "./accounting-report-scope";
 import { externalPeriodNotice, isExternalPeriodError, type ExternalPeriodNotice } from "./report-external-period";
-import { generalLedgerExport, generatedStamp, preCutoverLines, statementExport, trialBalanceExport, type PreCutover, type StatementKind } from "../export/reportExport";
+import { generalLedgerExport, generatedStamp, preCutoverLines, showsVatNote, statementExport, statementRowLabel, trialBalanceExport, type PreCutover, type StatementKind } from "../export/reportExport";
+import { FirstCashFlowClassification, type ClassifiableAccount } from "./FirstCashFlowClassification";
 import "./AccountingApproved.css";
 import "./AccountEdit.css";
 import "./AccountingTabs.css";
@@ -44,7 +45,7 @@ import { destinationsFor } from "../navigation/pageDestinations";
 import { DateInput } from './DateInput';
 
 type Account = AccountResponse;
-type Year = { id: string; name: string; start_date: string; end_date: string };
+type Year = { id: string; name: string; start_date: string; end_date: string; status?: string };
 type Journal = JournalResponse;
 type Line = JournalLineEditor;
 type TrialRow = Account & {
@@ -68,14 +69,14 @@ type LedgerRow = {
 };
 type StatementSection = {
   category: string;
-  accounts: Array<{ account_id: string; code: string; name: string; name_ar?: string | null; name_en?: string | null; amount: string; imported_amount?: string; native_amount?: string }>;
+  accounts: Array<{ account_id: string; code: string; name: string; name_ar?: string | null; name_en?: string | null; amount: string; kind?: string; imported_amount?: string; native_amount?: string }>;
   total: string;
   imported_total?: string;
   native_total?: string;
   pre_cutover_total?: string;
   pre_cutover_lines?: Array<{ label: string; amount: string }>;
 };
-type StatementReport = { statement: "financial_position" | "profit_or_loss" | "changes_in_equity" | "cash_flow"; pre_cutover?: PreCutover; fx_effect?: string; pre_cutover_equity?: { movements_by_type: Record<string, string> }; profit_or_loss_split?: { imported: string; native: string }; sections?: StatementSection[]; equity_accounts?: StatementSection["accounts"]; profit_or_loss?: string; opening_equity?: string; direct_equity_movements?: string; current_period_earnings?: string; closing_equity?: string; operating_cash_flow?: string; investing_cash_flow?: string; financing_cash_flow?: string; net_change_in_cash_and_cash_equivalents?: string; opening_cash_and_cash_equivalents?: string; closing_cash_and_cash_equivalents?: string; total_assets?: string; total_liabilities?: string; total_equity?: string; accounting_equation?: { assets: string; liabilities_and_equity: string; difference: string; balanced: boolean }; reconciliation?: { expected: string; actual: string; difference: string; balanced: boolean } };
+type StatementReport = { statement: "financial_position" | "profit_or_loss" | "changes_in_equity" | "cash_flow"; pre_cutover?: PreCutover; fx_effect?: string; pre_cutover_equity?: { movements_by_type: Record<string, string> }; profit_or_loss_split?: { imported: string; native: string }; sections?: StatementSection[]; equity_accounts?: StatementSection["accounts"]; profit_or_loss?: string; opening_equity?: string; direct_equity_movements?: string; current_period_earnings?: string; prior_period_adjustments?: string; restated_opening_equity?: string; closing_equity?: string; operating_cash_flow?: string; investing_cash_flow?: string; financing_cash_flow?: string; net_change_in_cash_and_cash_equivalents?: string; opening_cash_and_cash_equivalents?: string; closing_cash_and_cash_equivalents?: string; total_assets?: string; total_liabilities?: string; total_equity?: string; accounting_equation?: { assets: string; liabilities_and_equity: string; difference: string; balanced: boolean }; reconciliation?: { expected: string; actual: string; difference: string; balanced: boolean } };
 type CashFlowBlockerView = { journal_id: string; accounting_date: string; reference: string | null; reason: "unmapped" | "ambiguous"; accounts: Array<{ account_id: string; code: string; name: string; name_ar: string | null; name_en: string | null }> };
 type OperationalSource = {
   source_type: string;
@@ -172,6 +173,8 @@ interface Props {
   canEditJournal: boolean;
   canPost: boolean;
   canDeleteJournal?: boolean;
+  /** May approve the first cash flow activity of an account that a closed year uses (owner policy 6). */
+  canCloseYear?: boolean;
   canReverseJournal?: boolean;
   onUnauthorized: () => void;
   accountsFooter?: ReactNode;
@@ -218,6 +221,7 @@ export function Accounting({
   canEditJournal,
   canPost,
   canDeleteJournal = false,
+  canCloseYear = false,
   canReverseJournal = false,
   onUnauthorized,
   accountsFooter,
@@ -267,6 +271,7 @@ export function Accounting({
   const [sources, setSources] = useState<OperationalSource[]>([]);
   const [loading, setLoading] = useState(canView);
   const [error, setError] = useState(false);
+  const [firstClassification, setFirstClassification] = useState<ClassifiableAccount | null>(null), [classified, setClassified] = useState<string | null>(null);
   const [reportFieldErrors, setReportFieldErrors] = useState<FieldErrors>({});
   const [vatRecognitionError, setVatRecognitionError] = useState(false);
   const [codedError, setCodedError] = useState<string | null>(null);
@@ -2030,8 +2035,11 @@ export function Accounting({
               <span>{t(`accounting.statements.cashFlowReasons.${blocker.reason}`)}</span>
               {blocker.accounts.map(account => <span key={account.account_id}><bdi dir="auto">{account.code} — {accountName(account)}</bdi></span>)}
               <span>{t(`accounting.statements.cashFlowActions.${blocker.reason}`)}</span>
+              {blocker.reason === "unmapped" && canEditChart && canCloseYear && years.some(year => year.status === "closed") && blocker.accounts.map(account => <span key={`classify-${account.account_id}`}><button type="button" onClick={() => { setClassified(null); setFirstClassification({ ...account, id: account.account_id }); }}>{t("assetAccounting.firstAction", { code: account.code })}</button></span>)}
             </li>)}
           </ul>}
+          {tab === "cashFlow" && classified && <p role="status">{t("assetAccounting.firstDone", { code: classified })}</p>}
+          {firstClassification && <FirstCashFlowClassification account={firstClassification} onUnauthorized={onUnauthorized} onClose={() => setFirstClassification(null)} onDone={() => { setClassified(firstClassification.code); setFirstClassification(null); }} />}
           {statement && !statementBlocked && statement.statement === (tab === "financialPosition" ? "financial_position" : tab === "profitOrLoss" ? "profit_or_loss" : tab === "changesInEquity" ? "changes_in_equity" : "cash_flow") && <section className="ac-tab__card" aria-labelledby="accounting-statement-title">
             <div className="ac-tab__head"><h2 id="accounting-statement-title">{t(`accounting.tabs.${tab}`)}</h2>{reportScope[tab] && <p className="ac-tab__context" dir="auto">{reportScope[tab]}</p>}</div>
             {exportButtons(statementExportDoc, false)}
@@ -2049,7 +2057,7 @@ export function Accounting({
             {split && <tr className="is-section"><th>{t("accounting.account")}</th><th>{t("accounting.statements.preCutover.imported")}</th><th>{t("accounting.statements.preCutover.native")}</th><th>{t("accounting.statements.preCutover.amount")}</th></tr>}
             {statement.sections?.map((section) => <Fragment key={section.category}>
               <tr className="is-section"><th colSpan={split ? 4 : 2}>{t(`accounting.statements.categories.${section.category}`)}</th></tr>
-              {section.accounts.map((account) => <tr key={account.account_id}><td>{account.code} — {accountName(account)}</td>{split && <><td>{formatMoney(account.imported_amount)}</td><td>{formatMoney(account.native_amount)}</td></>}<td>{formatMoney(account.amount)}</td></tr>)}
+              {section.accounts.map((account) => <tr key={`${account.account_id}:${account.kind ?? ""}`}><td>{statementRowLabel(t, account, accountName)}</td>{split && <><td>{formatMoney(account.imported_amount)}</td><td>{formatMoney(account.native_amount)}</td></>}<td>{formatMoney(account.amount)}</td></tr>)}
               {section.pre_cutover_lines?.map((line, index) => <tr key={`pre-${index}`} className="is-detail"><td dir="auto">{t("accounting.statements.preCutover.supplementLine")}: {line.label}</td><td>{formatMoney(line.amount)}</td></tr>)}
               <tr className="is-total"><th>{t("accounting.statements.total")}</th>{split && <><th>{formatMoney(section.imported_total)}</th><th>{formatMoney(section.native_total)}</th></>}<th>{formatMoney(section.total)}</th></tr>
             </Fragment>)}
@@ -2060,6 +2068,10 @@ export function Accounting({
             </>}
             {tab === "changesInEquity" && <>
               <tr><td>{t("accounting.statements.openingEquity")}</td><td>{formatMoney(statement.opening_equity)}</td></tr>
+              {statement.restated_opening_equity !== undefined && <>
+                <tr><td>{t("assetAccounting.priorPeriodAdjustments")}</td><td>{formatMoney(statement.prior_period_adjustments)}</td></tr>
+                <tr><td>{t("assetAccounting.restatedOpeningEquity")}</td><td>{formatMoney(statement.restated_opening_equity)}</td></tr>
+              </>}
               <tr><td>{t("accounting.statements.directEquityMovements")}</td><td>{formatMoney(statement.direct_equity_movements)}</td></tr>
               {statement.pre_cutover_equity && Object.entries(statement.pre_cutover_equity.movements_by_type).filter(([, amount]) => amount !== "0.00").map(([type, amount]) => <tr key={`pre-${type}`} className="is-detail"><td>{t("accounting.statements.preCutover.supplementLine")}: {t(`accounting.statements.preCutover.movement.${type}`)}</td><td>{formatMoney(amount)}</td></tr>)}
               {statement.equity_accounts?.map((account) => <tr key={account.account_id} className="is-detail"><td>{account.code} — {accountName(account)}</td><td>{formatMoney(account.amount)}</td></tr>)}
@@ -2074,7 +2086,7 @@ export function Accounting({
               <tr className="is-strong"><th>{t("accounting.statements.closingCash")}</th><th>{formatMoney(statement.closing_cash_and_cash_equivalents)}</th></tr>
               <tr className="is-strong is-recon"><th>{t("accounting.statements.cashReconciliation")}</th><td><span className="ac-tab__recon"><span><bdi dir="ltr">{formatMoney(statement.reconciliation?.expected)} / {formatMoney(statement.reconciliation?.actual)} ({formatMoney(statement.reconciliation?.difference)})</bdi></span><span className="ac-tab__sr"> — </span><span className={`ac-tab__pill ${statement.reconciliation?.balanced ? "is-balanced" : "is-unbalanced"}`}>{statement.reconciliation?.balanced ? t("accounting.balanced") : t("accounting.unbalanced")}</span></span></td></tr>
             </>}
-          </tbody></table></div></section>}
+          </tbody></table></div>{tab === "cashFlow" && showsVatNote(statement) && <p className="ac-mapping__note">{t("assetAccounting.cashFlowVatNote")}</p>}</section>}
         </div>
       )}
     </section>

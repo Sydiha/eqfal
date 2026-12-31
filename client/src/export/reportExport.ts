@@ -30,7 +30,7 @@ const doc = (fileStem: string, title: string, x: Labels, metaRows: ExportRows, b
 type T = (key: string) => string;
 export type TrialRow = { id?: string; account_id?: string; code: string; name: string; name_ar?: string | null; name_en?: string | null; debit_movement: string; credit_movement: string; debit_balance: string; credit_balance: string };
 export type LedgerRow = { accounting_date: string; journal_id: string; reference: string | null; description: string; debit: string; credit: string; running_balance: string };
-export type StatementSection = { category: string; accounts: Array<{ account_id: string; code: string; name: string; name_ar?: string | null; name_en?: string | null; amount: string; imported_amount?: string; native_amount?: string }>; total: string; imported_total?: string; native_total?: string;
+export type StatementSection = { category: string; accounts: Array<{ account_id: string; code: string; name: string; name_ar?: string | null; name_en?: string | null; amount: string; kind?: string; imported_amount?: string; native_amount?: string }>; total: string; imported_total?: string; native_total?: string;
   /** S2 full-year cash flow: supplement lines (1 Jan -> cutover date) beside the native accounts; `total` includes both. */
   pre_cutover_total?: string; pre_cutover_lines?: Array<{ label: string; amount: string }> };
 /** Server `pre_cutover` block: present only for a fiscal year with an active cut-over range. */
@@ -61,7 +61,11 @@ export function preCutoverLines(t: T, d: PreCutover): Array<[string, string]> {
     ...d.limitations.map((l): [string, string] => ['', k(`limitations.${l}`)]),
   ];
 }
-export type StatementData = { statement: string; pre_cutover?: PreCutover; fx_effect?: string; pre_cutover_equity?: { movements_by_type: Record<string, string> }; profit_or_loss_split?: { imported: string; native: string }; sections?: StatementSection[]; equity_accounts?: StatementSection['accounts']; profit_or_loss?: string; opening_equity?: string; direct_equity_movements?: string; current_period_earnings?: string; closing_equity?: string; net_change_in_cash_and_cash_equivalents?: string; opening_cash_and_cash_equivalents?: string; closing_cash_and_cash_equivalents?: string; accounting_equation?: { balanced: boolean }; reconciliation?: { expected: string; actual: string; difference: string; balanced: boolean } };
+/** Proceeds of asset disposals share the asset account with purchases, so their row says what it is. Same text on screen and in every export. */
+export const statementRowLabel = <A extends { code: string; kind?: string }>(t: T, a: A, accountName: (a: A) => string) => `${a.kind === 'asset_disposal' ? `${t('assetAccounting.cashFlowProceeds')}: ` : ''}${a.code} — ${accountName(a)}`;
+/** The note is due only when assets were bought or sold: IFRIC asks to disclose how VAT is presented in the cash flows. */
+export const showsVatNote = (s: StatementData) => (s.sections ?? []).some((x) => x.category === 'investing' && x.accounts.length > 0);
+export type StatementData = { prior_period_adjustments?: string; restated_opening_equity?: string; statement: string; pre_cutover?: PreCutover; fx_effect?: string; pre_cutover_equity?: { movements_by_type: Record<string, string> }; profit_or_loss_split?: { imported: string; native: string }; sections?: StatementSection[]; equity_accounts?: StatementSection['accounts']; profit_or_loss?: string; opening_equity?: string; direct_equity_movements?: string; current_period_earnings?: string; closing_equity?: string; net_change_in_cash_and_cash_equivalents?: string; opening_cash_and_cash_equivalents?: string; closing_cash_and_cash_equivalents?: string; accounting_equation?: { balanced: boolean }; reconciliation?: { expected: string; actual: string; difference: string; balanced: boolean } };
 type Sum = (values: string[]) => string;
 
 export function trialBalanceExport(p: Labels & { t: T; accountName: (a: TrialRow) => string; sum: Sum; yearName: string; rows: TrialRow[] }): ExportDocument {
@@ -99,7 +103,7 @@ export function statementExport(p: Labels & { t: T; kind: StatementKind; account
   const sectionIdx: number[] = []; const totalIdx: number[] = [];
   for (const sec of s.sections ?? []) {
     sectionIdx.push(rows.length); rows.push([t(`accounting.statements.categories.${sec.category}`)]);
-    for (const a of sec.accounts) rows.push(split ? [`${a.code} — ${p.accountName(a)}`, n(a.imported_amount), n(a.native_amount), n(a.amount)] : [`${a.code} — ${p.accountName(a)}`, n(a.amount)]);
+    for (const a of sec.accounts) rows.push(split ? [`${a.code} — ${p.accountName(a)}`, n(a.imported_amount), n(a.native_amount), n(a.amount)] : [statementRowLabel(t, a, p.accountName), n(a.amount)]);
     for (const x of sec.pre_cutover_lines ?? []) rows.push([`${pc('supplementLine')}: ${x.label}`, n(x.amount)]);
     totalIdx.push(rows.length); rows.push(split ? [t('accounting.statements.total'), n(sec.imported_total), n(sec.native_total), n(sec.total)] : [t('accounting.statements.total'), n(sec.total)]);
   }
@@ -111,12 +115,14 @@ export function statementExport(p: Labels & { t: T; kind: StatementKind; account
   }
   if (kind === 'financialPosition') { line('currentPeriodEarnings', s.current_period_earnings); rows.push([t('accounting.statements.equation'), t(s.accounting_equation?.balanced ? 'accounting.balanced' : 'accounting.unbalanced')]); }
   if (kind === 'changesInEquity') {
-    line('openingEquity', s.opening_equity); line('directEquityMovements', s.direct_equity_movements);
+    line('openingEquity', s.opening_equity);
+    if (s.restated_opening_equity !== undefined) { rows.push(...two(t('assetAccounting.priorPeriodAdjustments'), n(s.prior_period_adjustments))); rows.push(...two(t('assetAccounting.restatedOpeningEquity'), n(s.restated_opening_equity))); }
+    line('directEquityMovements', s.direct_equity_movements);
     if (s.pre_cutover_equity) for (const type of ['contribution', 'distribution', 'transfer', 'other']) if (s.pre_cutover_equity.movements_by_type[type] !== '0.00') rows.push([`${pc('supplementLine')}: ${pc(`movement.${type}`)}`, n(s.pre_cutover_equity.movements_by_type[type])]);
     for (const a of s.equity_accounts ?? []) rows.push([`${a.code} — ${p.accountName(a)}`, n(a.amount)]);
     line('currentPeriodEarnings', s.current_period_earnings); line('closingEquity', s.closing_equity, true); recon();
   }
-  if (kind === 'cashFlow') { if (s.fx_effect !== undefined) rows.push(...two(pc('fxEffect'), n(s.fx_effect))); line('openingCash', s.opening_cash_and_cash_equivalents); line('netCashChange', s.net_change_in_cash_and_cash_equivalents); line('closingCash', s.closing_cash_and_cash_equivalents, true); recon(); }
+  if (kind === 'cashFlow') { if (s.fx_effect !== undefined) rows.push(...two(pc('fxEffect'), n(s.fx_effect))); line('openingCash', s.opening_cash_and_cash_equivalents); line('netCashChange', s.net_change_in_cash_and_cash_equivalents); line('closingCash', s.closing_cash_and_cash_equivalents, true); recon(); if (showsVatNote(s)) rows.push([t('assetAccounting.cashFlowVatNote')]); }
   if (s.pre_cutover) { rows.push([]); sectionIdx.push(rows.length); rows.push(...preCutoverLines(t, s.pre_cutover).map(([a, b]): ExportCell[] => [a, b])); }
   const title = t(`accounting.tabs.${kind}`);
   const scope: Array<[string, string]> = [[t('accounting.fiscalYear'), p.yearName]];

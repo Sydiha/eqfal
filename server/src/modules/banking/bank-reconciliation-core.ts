@@ -26,7 +26,7 @@ export const AGED_OUTSTANDING_DAYS = 10;
  * First ledger date that counts in a balance at $2 (parameters: $1 company, $2 date): the start of the latest fiscal year, on or before that date, whose
  * opening (or cut-over) journal is posted. Without any such year the ledger is read from its beginning, so years not yet carried forward stay linked.
  */
-const LEDGER_BASE_START_SQL = `COALESCE((SELECT MAX(fy.start_date) FROM fiscal_years fy WHERE fy.company_id=$1 AND fy.start_date<=$2::date
+export const LEDGER_BASE_START_SQL = `COALESCE((SELECT MAX(fy.start_date) FROM fiscal_years fy WHERE fy.company_id=$1 AND fy.start_date<=$2::date
   AND EXISTS(SELECT 1 FROM journal_entries o WHERE o.company_id=fy.company_id AND o.fiscal_year_id=fy.id AND o.status='posted' AND o.entry_type IN ('opening_balance','cutover_balance'))),'-infinity'::date)`;
 
 /**

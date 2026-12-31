@@ -14,6 +14,8 @@ export interface AnnualClosingResponse {
   domains: Record<string, AnnualClosingDomain>;
   financial_statements_readiness: { status: 'ready' | 'needs_review'; label: string; label_ar: string };
   zakat_readiness: { status: 'not_started' | 'needs_review' | 'blocked' | 'ready'; tax_path?: string; blockers?: string[] };
+  /** The real availability of the full-year cash flow statement (the report itself is computed). Not a blocker of the fiscal-year close. */
+  cash_flow_statement?: { status: 'ready' | 'blocked'; blocker_count: number; blockers: string[] };
   package_manifest: Array<{ section: string; status: ReadinessState; blocker_count?: number; source: string }>;
 }
 
