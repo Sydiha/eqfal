@@ -154,7 +154,8 @@
 {"file":"154_payment_corrections_advances.sql","sha":"d315c6eac0c4"},
 {"file":"155_purchase_lines_reverse_charge_import.sql","sha":"db8ce6f9f120"},
 {"file":"156_large_company_indexes.sql","sha":"1fa6951b1bfb"},
-{"file":"157_remaining_posted_corrections.sql","sha":"84bc6b386d9a"}
+{"file":"157_remaining_posted_corrections.sql","sha":"84bc6b386d9a"},
+{"file":"158_restore_bank_explanation_guards.sql","sha":"723d8e43b316"}
 ],"objects":{
 "column accounting_correction_addenda.addendum_no":[[139,"8f2b25b0bb9a"]],
 "column accounting_correction_addenda.company_id":[[139,"11b4f2b3a15a"]],

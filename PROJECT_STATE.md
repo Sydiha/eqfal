@@ -5,7 +5,7 @@
 **Branch:** main
 
 ## Current Baseline
-- **Reconciled against main:** `291aab3de03f26daaba07f6730c2c44a1f510eb9` (PR #694). Sections below that carry an older date are history from that date. Open old PRs #464 and #600 are untouched. GitHub `main` is the source of truth.
+- **Reconciled against main:** `780a3e71bcf9bbb94e6c4e229ac1171579f1b82b` (PR #695). Sections below that carry an older date are history from that date. Open old PRs #464 and #600 are untouched. GitHub `main` is the source of truth.
 - **Wave 02 (B1–B6): DEVELOPMENT-COMPLETE, CONDITIONALLY ACCEPTED by the Owner.** Merged: #633 B1, #634 B2, #635 B3, #636 B4, #638 B5, #639 B6, #637 (CI flake fixes), #640 (acceptance fixes #3 cut-over messages, #4 reversed journal range). Client-only; no server, schema, accounting, or permission change. Not deployed.
 - **Owner manual UAT (stated by Owner, not repository evidence):** reversed journal date-range validation; monthly P&L scope; VAT missing-match; VAT manual selection; VAT quarterly matching; company switch in VAT UI.
 - **Wave 01 (#632):** localization integrity merged. **ADVANCE-PLAN-01:** #626 (PR-A, mig 138), #627, #628, #629 (installments UI) merged.
@@ -18,7 +18,7 @@
 - **PR-3 = #684, merged 2026-12-31 (migration 152) after independent review, experimental operation only; Package 1 is complete (PR-1 #682, PR-2 #683, PR-3 #684).** VAT against the ledger and correction entries (G-04), tax period coverage (G-05), payroll and completeness (G-06, G-15), settlement accounts and sub-ledger warning (G-07), self-review of privileged roles (G-17), revalidation after carry-forward. Policies and limits: `docs/VAT_AND_CLOSING_CONTROLS.md`.
 - **Replit:** the Owner's update stopped at migration 154 (fixed by #691); whether it was completed is not recorded here. After it, VAT-registered companies must map the three VAT accounts, and existing VAT differences block closing until corrected.
 - **Remaining 14 gaps (Owner GO 2026-12-31): batches A #686, B #687, C #688, D #689 merged 2027-01-01; #691 made migration 154 tolerate a missing index.** Migrations 153–156. Policies: `docs/VAT_AND_CLOSING_CONTROLS.md`, `docs/PURCHASE_LINES_AND_SELF_ASSESSED_VAT.md`, `docs/PAYMENT_CORRECTIONS.md`.
-- **Final remediation batch (Owner GO 2027-01-01), merged 2027-01-01:** #692 technical (G-20, G-23, G-26) and #693 accounting (G-08, G-22, migration 157). Experimental operation only. **Automated defect detection (#694, merged):** `docs/DEFECT_DETECTION.md`. Its two confirmed defects, D-01 and D-02 (server error instead of a clear refusal), are fixed in the PR that follows it.
+- **Final remediation batch (Owner GO 2027-01-01), merged 2027-01-01:** #692 technical (G-20, G-23, G-26) and #693 accounting (G-08, G-22, migration 157). Experimental operation only. **Automated defect detection (#694, merged):** `docs/DEFECT_DETECTION.md`. Its two confirmed defects, D-01 and D-02 (server error instead of a clear refusal), are fixed in #695 (merged). The structure check on Replit found five missing objects of migration 017 (the database ran a first draft of it); migration 158 restores them.
 - **Qualified accountant confirmation of every policy is mandatory before real accounting operations.** Still open: G-11 (Production/Staging and a restore drill, paid infrastructure deferred); depreciation of the disposal month; warnings only for VAT timing differences.
 
 ## Phase Status (A–F)
@@ -39,7 +39,7 @@ Note: `TODO.md`/`docs/EXECUTION_ROADMAP.md` use a separate 1–15 numbering (las
 - **R3 historical years rebuild:** historical-records foundation exists (mig 096); completeness not assessed.
 - **Mode 3 external accounting (098), extended opening reconciliation, CoA import navigation:** Deferred.
 
-## Migration Inventory (repo: 001–097, 099–157; **098 intentionally absent**, reserved, NOT authorized)
+## Migration Inventory (repo: 001–097, 099–158; **098 intentionally absent**, reserved, NOT authorized)
 Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical report = a past report, not re-verified. Unknown = no evidence.
 | Mig | Feature | Status |
 |-----|---------|--------|
@@ -51,8 +51,9 @@ Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical repor
 | 138 | Employee advance installments (ADVANCE-PLAN-01 PR-A) | Current application status unverified; last historical report says not applied. |
 | 148–149 | Custody payments + reversal (148, #670); custody balance rule on every date (149, #671) | Applied on Replit (Owner, 2026-12-28). |
 | 150–152 | Audit log append-only (150, #679); asset disposal, cost corrections, cash flow exemptions (151, #683); VAT accounts and corrections, month revalidation (152, PR-3) | 150: not recorded here. 151–152: merged on main (#683, #684), NOT applied on Replit (deferred by the Owner); apply together later. |
-| 153–156 | Batches A–D (#686–#689, 154 corrected by #691) | Merged on main. Replit: 154 failed before #691; completion not recorded here. |
-| 157 | Linked corrections of the remaining posted sources (G-08, G-22) | Merged on main (#693). Replit: not recorded here. |
+| 153–156 | Batches A–D (#686–#689, 154 corrected by #691) | Merged on main. Applied on Replit (Owner, 2027-01-01). |
+| 157 | Linked corrections of the remaining posted sources (G-08, G-22) | Merged on main (#693). Applied on Replit (Owner, 2027-01-01). |
+| 158 | Restores the one-explanation guards of a bank transaction (017) where they are missing | PR open. Not applied on Replit; its structure check stops until then. |
 | 139–143 | Banking/partners/related parties (139–140), corrections (141), group reporting (142), eliminations/restatements (143) | Applied only on disposable local/CI databases; NOT applied on any shared environment. |
 Other environments (Production/Staging): Unknown for all. Server start applies pending migrations, so applying anywhere needs Owner approval. The historical 059/060 failure on an empty DB no longer occurs: all 146 files apply to an empty PostgreSQL 16 and re-run as a no-op (2026-12-25, `tools/verify/with-temp-postgres.js`).
 
@@ -84,8 +85,7 @@ Merge to main; applying any migration in any environment (incl. 138); Zakat poli
 14. Zakat preview and approval (no calculation).
 
 ## Next Exact Step
-- Owner: merge decision on the D-01/D-02 fix PR, and run the read-only structure check on Replit before the next migration there. Older Phase F note:
-- Owner decides whether to approve applying migrations 104–138 to Replit TEST. After that, run UAT on Replit TEST at one SHA (payroll and bonuses first), together with the PostgreSQL verification and the Wave 02 AR/EN desktop/mobile and Cutover checks. No new features.
+- Owner: merge decision on the migration 158 PR, then the Replit update with the structure check before and after. Older Phase F note: Owner decides whether to approve applying migrations 104–138 to Replit TEST. After that, run UAT on Replit TEST at one SHA (payroll and bonuses first), together with the PostgreSQL verification and the Wave 02 AR/EN desktop/mobile and Cutover checks. No new features.
 
 ## CI and PostgreSQL coverage (read from `.github/workflows/ci.yml`)
 - CI job `verify` starts a `postgres:16` service, sets `DATABASE_URL` and `REQUIRE_POSTGRES_TESTS=true`, runs typecheck, `migrate-cli.ts`, `npm test` and build. PostgreSQL-dependent tests therefore DO run in CI (older notes saying otherwise are wrong).
