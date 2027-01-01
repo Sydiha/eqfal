@@ -18,6 +18,7 @@ describeDatabase('bank statement reconciliation (PostgreSQL)', () => {
     const approver = await h.user(`${label}-appr`);     // confirms, cannot prepare
     const viewer = await h.user(`${label}-view`);
     const id = await h.company(label, owner.id);
+    await h.q('DELETE FROM company_bank_reconciliation_settings WHERE company_id=$1', [id]); // a company created before the policy: no settings row
     await h.member(id, clerk.id, ['bank.view', 'bank.statement.manage']);
     await h.member(id, approver.id, ['bank.view', 'bank.statement.confirm']);
     await h.member(id, viewer.id, ['bank.view']);

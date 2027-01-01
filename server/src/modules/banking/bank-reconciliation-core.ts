@@ -90,10 +90,24 @@ export function fromCents(cents: bigint): string {
   return `${negative ? '-' : ''}${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`;
 }
 
+type SettingsRow = { mode: ReconciliationMode; enforce_from: string | null; version: number; updated_at: string };
+
 export async function loadReconciliationSettings(db: Queryable, companyId: string): Promise<ReconciliationSettings> {
-  const row = (await db.query<{ mode: ReconciliationMode; enforce_from: string | null; version: number; updated_at: string }>(
+  return settingsOf(companyId, (await db.query<SettingsRow>(
     'SELECT mode,enforce_from::text,version,updated_at::text FROM company_bank_reconciliation_settings WHERE company_id=$1', [companyId],
-  )).rows[0];
+  )).rows[0]);
+}
+
+/** The same settings for many companies in one query. */
+export async function loadReconciliationSettingsOf(db: Queryable, companyIds: string[]): Promise<Map<string, ReconciliationSettings>> {
+  const rows = (await db.query<SettingsRow & { company_id: string }>(
+    'SELECT company_id,mode,enforce_from::text,version,updated_at::text FROM company_bank_reconciliation_settings WHERE company_id=ANY($1::uuid[])', [companyIds],
+  )).rows;
+  const byCompany = new Map(rows.map(({ company_id, ...row }) => [company_id, row]));
+  return new Map(companyIds.map((id) => [id, settingsOf(id, byCompany.get(id))]));
+}
+
+function settingsOf(companyId: string, row: SettingsRow | undefined): ReconciliationSettings {
   // A missing row (every company before activation) is 'off'; an unrecognised value fails closed to 'off' rather than silently enforcing.
   if (!row || (row.mode !== 'warn' && row.mode !== 'enforce')) return { company_id: companyId, mode: 'off', enforce_from: null, version: row?.mode === 'off' ? Number(row.version) : 0, updated_at: row?.mode === 'off' ? row.updated_at : null };
   return { company_id: companyId, ...row };

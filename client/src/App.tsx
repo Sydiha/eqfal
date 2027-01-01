@@ -37,6 +37,7 @@ import { HistoricalRecords } from './components/HistoricalRecords';
 import { AccessAdministration } from './components/AccessAdministration';
 import { CompaniesManagement } from './components/CompaniesManagement';
 import { AuditLog } from './components/AuditLog';
+import { CompanyChangedGuard, IdleGuard, MfaChallenge, RequiredMfaEnrollment } from './components/SessionGuards';
 import { AccountSettings, RequiredPasswordChange } from './components/AccountSettings';
 import { OpeningBalanceReview } from './components/OpeningBalanceReview';
 import { PeriodicAdjustments } from './components/PeriodicAdjustments';
@@ -99,7 +100,7 @@ function LoginLanguageSwitch() {
 
 function LoginForm() {
   const { t } = useTranslation();
-  const { login } = useAuth();
+  const { login, signedOutIdle } = useAuth();
   const [submitting, setSubmitting] = useState(false);
   const [invalid, setInvalid] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -136,6 +137,7 @@ function LoginForm() {
             <button type="button" className="login-eye" aria-pressed={showPassword} aria-label={t(showPassword ? 'auth.hidePassword' : 'auth.showPassword')} onClick={() => setShowPassword(v => !v)}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>{showPassword && <path d="M4 20 20 4"/>}</svg>
             </button></label>
+          {signedOutIdle && !invalid && <p role="status">{t('accessSecurity.idleSignedOut')}</p>}
           {invalid && <p role="alert" className="login-error">{failureMessage ?? t('auth.invalid')}</p>}
           <button className="primary login-submit" disabled={submitting}>{t('auth.login')}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5"/></svg></button>
         </form>
@@ -262,8 +264,10 @@ function AppContent() {
   if (loading) return <main className="login-shell login-loading"><LoginBrand /><LanguageButton className="login-loading-language"/><h1>{t('app.title')}</h1><p role="status">{t('app.loading')}</p></main>;
   if (!session) return <LoginForm/>;
   const companyId = session.activeCompanyId || '';
+  if (session.user.mfaPending) return <MfaChallenge/>;
   if (session.user.mustChangePassword) return <RequiredPasswordChange/>;
-  return <CompanyProvider allowedCompanies={companies} initialCompanyId={session.activeCompanyId}><DateContextProvider companyId={companyId}><AuthenticatedShell/></DateContextProvider></CompanyProvider>;
+  if (session.user.mfaEnrollmentRequired) return <RequiredMfaEnrollment/>;
+  return <CompanyProvider allowedCompanies={companies} initialCompanyId={session.activeCompanyId}><DateContextProvider companyId={companyId}><AuthenticatedShell/><IdleGuard/><CompanyChangedGuard companyId={companyId} companyName={companies.find(company => company.id === companyId)?.name ?? ''}/></DateContextProvider></CompanyProvider>;
 }
 
 export default function App() {

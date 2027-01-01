@@ -40,7 +40,7 @@ describe('Account Settings password change', () => {
     render(<AuthProvider><AccountSettings /></AuthProvider>);
     fill('Current password', 'OldPassw0rd!'); fill('New password', 'Brand-new-pass-1'); fill('Confirm new password', 'Brand-new-pass-1');
     fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('Password changed');
+    expect(await screen.findByText(/Password changed/)).toBeInTheDocument();
     expect(JSON.parse(calls.find((c) => c.url === '/api/auth/change-password')!.body!)).toEqual({ currentPassword: 'OldPassw0rd!', newPassword: 'Brand-new-pass-1' });
     expect((screen.getByLabelText('Current password') as HTMLInputElement).value).toBe('');
   });

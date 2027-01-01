@@ -1,6 +1,7 @@
 import { NextFunction, Request, RequestHandler, Response, Router } from 'express';
 import { Pool } from 'pg';
 import pool from '../../db/pool';
+import { companyPolicyStatus } from '../companies/policy-activation.service';
 import { operationalDate } from '../../operational-date';
 import { getAuthenticatedContext, requireActiveCompany, requireAuth } from '../auth/auth.middleware';
 
@@ -94,6 +95,11 @@ export class HomeAlertsService {
       }
     }
 
+    if (capabilities.includes('bank.reconciliation.settings')) {
+      const status = await companyPolicyStatus(this.db, companyId);
+      if (!status.active) alerts.push({ key: 'policy_activation_pending', class: 'needs_action_now', ownership: 'current_user', count: Math.max(1, status.issues.length), destination: 'banks', parameters: { section: 'reconciliation' } });
+    }
+
     if (capabilities.includes('payroll.view')) {
       const { rows } = await this.db.query<{ count: string }>("SELECT COUNT(*)::text count FROM payroll_drafts WHERE company_id=$1 AND status='draft'", [companyId]);
       alerts.push({ key: 'payroll_pending_approval', class: 'needs_action_now', ownership: ownsAction(capabilities, 'payroll.approve', 'waiting_for_accountant'), count: Number(rows[0]?.count ?? 0), destination: 'monthlyPayroll', parameters: {} });
@@ -163,6 +169,13 @@ export class HomeAlertsService {
       if (!has('bank.view')) return null;
       const { rows } = await this.db.query<{ id: string; label: string | null; transaction_date: string; amount: string }>("SELECT id,COALESCE(NULLIF(btrim(description),''),bank_reference,'') label,transaction_date::text,amount::text FROM bank_transactions WHERE company_id=$1 AND reconciliation_status=$2 ORDER BY transaction_date,id LIMIT " + limit, [companyId, bankStatus]);
       return rows.map(row => ({ id: row.id, label: row.label ?? '', date: row.transaction_date, amount: row.amount, reason: `bank_${bankStatus}`, action: bankStatus === 'unmatched' ? 'match_transaction' : 'reconcile_transaction', days: null, destination: 'banks', parameters: { section: 'transactions', reconciliation: bankStatus } }));
+    }
+    if (key === 'policy_activation_pending') {
+      if (!has('bank.reconciliation.settings')) return null;
+      const status = await companyPolicyStatus(this.db, companyId);
+      const item = (id: string, label: string, reason: string, action: string): AlertItem => ({ id, label, date: null, amount: null, reason, action, days: null, destination: 'banks', parameters: { section: 'reconciliation' } });
+      const items = status.issues.map(issue => item(`${issue.code}:${issue.bank_account_id ?? ''}`, issue.label ?? '', `policy_${issue.code}`, `policy_${issue.code}`));
+      return (items.length > 0 || status.active ? items : [item('activate', '', 'policy_not_activated', 'policy_activate')]).slice(0, limit);
     }
     if (key === 'payroll_pending_approval') {
       if (!has('payroll.view')) return null;

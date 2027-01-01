@@ -7,6 +7,7 @@ import { groupConsolidationEn } from './groupConsolidation';
 import { groupAcquisitionEn } from './groupAcquisition';
 import { correctionsEn } from './corrections';
 import { bonusReversalEn } from './bonusReversal';
+import { accessSecurityEn, accessSecurityErrorsEn } from './accessSecurity';
 import { assetAccountingEn } from './assetAccounting';
 import { closingBlockersEn, closingControlsEn, closingErrorsEn, closingWarningsEn } from './closingControls';
 const en = {
@@ -382,7 +383,7 @@ const en = {
     disableCompany: 'Disable company', enableCompany: 'Enable company', error: 'The operation could not be completed. Try again.',
   },
   errors: {
-    ...closingErrorsEn,
+    ...accessSecurityErrorsEn, ...closingErrorsEn,
     VALIDATION_FAILED: 'Some of the data you entered is not valid. Check the highlighted fields and try again.',
     DATE_RANGE_INVALID: 'The end date must not precede the start date.',
     INVALID_DATE: 'Enter a valid date, for example 2026-03-31.',
@@ -544,6 +545,7 @@ const en = {
     ACCESS_SYSTEM_ADMIN_REQUIRED: 'Only a System Admin can perform this action.',
     ACCESS_TARGET_INACTIVE: 'A disabled account cannot become System Admin.',
     ACCESS_COMPANY_INACTIVE: 'The company is disabled. Enable it before changing its access.',
+    ACCESS_SELF_MFA_RESET: 'You cannot reset your own two-step verification here. Turn it off in Account Settings with your password and a code.',
     ACCESS_SELF_PASSWORD_RESET: 'You cannot reset your own password here. Use Account Settings to change it.',
     ACCESS_PASSWORD_RESET_CROSS_COMPANY: 'This account also belongs to another company, so only a System Admin can reset its password.',
     INVALID_CURRENT_PASSWORD: 'The current password is incorrect.',
@@ -702,6 +704,7 @@ const en = {
   ...correctionsEn,
   ...bonusReversalEn,
   ...assetAccountingEn,
+  ...accessSecurityEn,
   ...closingControlsEn,
   ...wave01En,
 } as const;

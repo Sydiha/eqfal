@@ -85,6 +85,7 @@ describeDatabase('access model: System Admin, Full Access wildcard, Company Mana
     const companies = new CompanyManagementService(pool);
     ids.coA = (await companies.create({ slug: 'access-a', name: 'Access A', name_ar: 'شركة أ' }, ids.ownerA!)).id;
     ids.coB = (await companies.create({ slug: 'access-b', name: 'Access B', name_ar: null }, ids.ownerB!)).id;
+    await q('UPDATE roles SET authorization_policy_version=0'); // companies created before the policy was the default
     for (const [company, key] of [[ids.coA!, 'A'], [ids.coB!, 'B']] as const) {
       for (const name of ['Viewer', 'Accountant', 'Finance Manager', 'Company Manager', 'Operations', 'Full Access']) roles[`${name}${key}`] = await roleId(company, name);
     }

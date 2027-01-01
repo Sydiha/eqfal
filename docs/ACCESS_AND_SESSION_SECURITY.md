@@ -1,0 +1,11 @@
+# Access and session security (EQFAL-REMEDIATION-001, batch A)
+
+Owner decision 2026-12-31. Migration 153 (additive; rollback in its header).
+
+- **Company of the screen (G-09).** The browser sends `X-Eqfal-Company` with every `/api` request. A request built for a company that is no longer the active one of the session is refused with `409 COMPANY_CONTEXT_CHANGED` before any handler runs. The page offers to return to its company (entries stay) or to open the new one. API clients that omit the header keep the previous behaviour.
+- **Approved policies (G-10).** New companies start with manager roles on policy version 1 and mandatory statement reconciliation from the current month. Existing companies are activated by a System Admin under Users and permissions, Global administration, Approved policies. A company whose bank accounts are not ready moves to "warn", and can still close. Months before the activation month are never blocked. Relaxing the mandatory check needs a recorded reason (`BANK_RECON_REASON_REQUIRED`). The operator CLI (`authorization-policy-transition`) still rolls a role back.
+- **PDF preview (G-19).** Only the document file response may be framed, and only by the app itself.
+- **Inactivity (G-20).** A session ends after 30 minutes without a request; the browser warns two minutes before and keeps the session alive while the user types. The 12-hour absolute limit is unchanged.
+- **Sign-in log (G-20).** Sign-in, failure, sign-out, inactivity and second-factor events are in the append-only `system_audit_log`. Text typed as the email of an unknown account is never stored.
+- **Second factor (G-20).** TOTP (RFC 6238) with any free authenticator app, ten one-time recovery codes, administrator reset. Optional by default. Before any public address set `MFA_REQUIRED=privileged` and a stable `SESSION_SECRET` (16+ characters; it encrypts the TOTP secrets). Losing the last System Admin's phone and recovery codes needs a database operator: `DELETE FROM user_mfa WHERE user_id = ...`.
+- **Dependencies (G-26).** `uuid` moved to 11.1.1 through an override (6 of 9 advisories). Not changed, because the fix is a major upgrade and no exploit path was found: `jsdom`/`parse5` (high, test tools only) and `i18next` (moderate, translations are fixed inside the app).

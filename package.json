@@ -2,7 +2,10 @@
   "name": "eqfal",
   "version": "0.0.1",
   "private": true,
-  "workspaces": ["server", "client"],
+  "workspaces": [
+    "server",
+    "client"
+  ],
   "scripts": {
     "dev": "node tools/dev/dev.js",
     "typecheck": "npm run orchestrator:typecheck && npm run typecheck -w server && npm run typecheck -w client",
@@ -15,5 +18,8 @@
     "start": "npm run start -w server",
     "backup:test": "node --test tools/backup/test/*.test.js",
     "verify:test": "node --test tools/verify/test/*.test.js"
+  },
+  "overrides": {
+    "uuid": "^11.1.1"
   }
 }

@@ -34,6 +34,9 @@ function trustsNoProxy(raw: string | undefined): boolean {
   return !value || value === 'false' || /^0+$/.test(value);
 }
 
+/** Second-factor keys are encrypted with it, so the published example value is refused. A deployment that keeps it still starts; only the second factor is unavailable. */
+export const isUsableSessionSecret = (secret: string): boolean => secret.length >= 16 && secret.trim() !== 'change-this-to-a-long-random-string';
+
 /**
  * Returns a list of problems with the deployment environment. Pure (takes the env as input) and
  * deliberately independent of any hosting provider. Messages name variables only, never their values.
@@ -70,6 +73,9 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv): string[] {
     else if (!origin.startsWith('https://')) problems.push('APP_PUBLIC_ORIGINS must use https in production');
   }
 
+  if (!['', 'optional', 'privileged'].includes(env['MFA_REQUIRED'] ?? '')) problems.push('MFA_REQUIRED must be "privileged" or "optional"');
+  if (env['MFA_REQUIRED'] === 'privileged' && !isUsableSessionSecret(env['SESSION_SECRET'] ?? '')) problems.push('SESSION_SECRET (16+ characters, not the value of .env.example) is required when MFA_REQUIRED=privileged');
+
   const trust = env['TRUST_PROXY'];
   if (trust && isTrustAll(trust)) {
     problems.push('TRUST_PROXY must not trust every proxy in production; use a hop count (e.g. 1) or the proxy subnet');
@@ -89,6 +95,7 @@ export function productionConfigWarnings(env: NodeJS.ProcessEnv): string[] {
   if (trustsNoProxy(env['TRUST_PROXY'])) {
     warnings.push('TRUST_PROXY trusts no proxy: if a reverse proxy terminates TLS in front of this app, all clients share one IP for login rate limiting. Set TRUST_PROXY to the proxy hop count in that case');
   }
+  if (env['MFA_REQUIRED'] !== 'privileged') warnings.push('MFA_REQUIRED is not "privileged": managers can sign in without a second factor. Set it before exposing the app on a public address');
   return warnings;
 }
 

@@ -3,6 +3,7 @@ import pool from '../../db/pool';
 import { getAuthenticatedContext, requireAuth } from '../auth/auth.middleware';
 import { requireSameOrigin } from '../auth/origin.middleware';
 import { CompanyAccessError, CompanyManagementService } from '../companies/company.service';
+import { PolicyActivationService } from '../companies/policy-activation.service';
 import { handleKnownError } from './access-administration.router';
 import { sensitivityMap } from './capability-sensitivity';
 import { MembershipService } from './membership.service';
@@ -134,6 +135,32 @@ systemAdminRouter.patch('/admin/users/:id/display-name', ...write, asyncRoute(as
 systemAdminRouter.put('/admin/users/:id/system-admin', ...write, asyncRoute(async (req, res) => {
   if (!UUID.test(req.params.id!) || !exactObject(req.body, ['is_system_admin']) || typeof req.body.is_system_admin !== 'boolean') { res.status(400).json(BAD); return; }
   try { res.json(await new SystemAdminService(db()).setSystemAdmin(req.params.id!, req.body.is_system_admin, actor(req))); }
+  catch (error) { fail(error, res); }
+}));
+
+// ── Sign-in security ──────────────────────────────────────────────────────
+systemAdminRouter.delete('/admin/users/:id/mfa', ...write, asyncRoute(async (req, res) => {
+  if (!UUID.test(req.params.id!)) { res.status(400).json(BAD); return; }
+  try {
+    if (await new SystemAdminService(db()).resetMfa(req.params.id!, actor(req))) res.status(204).end();
+    else res.status(404).json({ error: 'No second factor to reset', code: 'MFA_NOT_ENABLED' });
+  } catch (error) { fail(error, res); }
+}));
+
+systemAdminRouter.get('/admin/sign-in-events', ...read, asyncRoute(async (req, res) => {
+  const before = req.query['before'];
+  if (before !== undefined && (typeof before !== 'string' || Number.isNaN(Date.parse(before)))) { res.status(400).json(BAD); return; }
+  res.json({ events: await new SystemAdminService(db()).listSignInEvents(100, before ?? null) });
+}));
+
+// ── Approved policies per company (roles and mandatory reconciliation) ─────
+systemAdminRouter.get('/admin/policy-activation', ...read, asyncRoute(async (_req, res) => {
+  res.json({ companies: await new PolicyActivationService(db()).list() });
+}));
+
+systemAdminRouter.post('/admin/policy-activation/:id', ...write, asyncRoute(async (req, res) => {
+  if (!UUID.test(req.params.id!) || !exactObject(req.body ?? {}, [])) { res.status(400).json(BAD); return; }
+  try { res.json(await new PolicyActivationService(db()).activate(req.params.id!, actor(req))); }
   catch (error) { fail(error, res); }
 }));
 

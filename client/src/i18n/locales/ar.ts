@@ -7,6 +7,7 @@ import { groupConsolidationAr } from './groupConsolidation';
 import { groupAcquisitionAr } from './groupAcquisition';
 import { correctionsAr } from './corrections';
 import { bonusReversalAr } from './bonusReversal';
+import { accessSecurityAr, accessSecurityErrorsAr } from './accessSecurity';
 import { assetAccountingAr } from './assetAccounting';
 import { closingBlockersAr, closingControlsAr, closingErrorsAr, closingWarningsAr } from './closingControls';
 const ar = {
@@ -382,7 +383,7 @@ const ar = {
     disableCompany: 'تعطيل الشركة', enableCompany: 'تفعيل الشركة', error: 'تعذر إكمال العملية. حاول مجدداً.',
   },
   errors: {
-    ...closingErrorsAr,
+    ...accessSecurityErrorsAr, ...closingErrorsAr,
     VALIDATION_FAILED: 'بعض البيانات المُدخلة غير صالحة. راجع الحقول المحددة وأعد المحاولة.',
     DATE_RANGE_INVALID: 'تاريخ النهاية يجب ألا يسبق تاريخ البداية.',
     INVALID_DATE: 'أدخل تاريخًا صحيحًا، مثال: 2026-03-31.',
@@ -544,6 +545,7 @@ const ar = {
     ACCESS_SYSTEM_ADMIN_REQUIRED: 'هذا الإجراء متاح لمدير النظام فقط.',
     ACCESS_TARGET_INACTIVE: 'لا يمكن جعل حساب معطّل مدير نظام.',
     ACCESS_COMPANY_INACTIVE: 'الشركة معطّلة. فعّلها قبل تعديل صلاحيات الوصول إليها.',
+    ACCESS_SELF_MFA_RESET: 'لا يمكنك إعادة ضبط التحقق الثنائي لحسابك من هنا. أوقفه من إعدادات الحساب بكلمة المرور ورمز.',
     ACCESS_SELF_PASSWORD_RESET: 'لا يمكنك إعادة تعيين كلمة مرورك من هنا. استخدم إعدادات الحساب لتغييرها.',
     ACCESS_PASSWORD_RESET_CROSS_COMPANY: 'هذا الحساب ينتمي أيضاً إلى شركة أخرى، لذلك لا يستطيع إعادة تعيين كلمة مروره إلا مدير النظام.',
     INVALID_CURRENT_PASSWORD: 'كلمة المرور الحالية غير صحيحة.',
@@ -706,6 +708,7 @@ const ar = {
   ...correctionsAr,
   ...bonusReversalAr,
   ...assetAccountingAr,
+  ...accessSecurityAr,
   ...closingControlsAr,
   ...wave01Ar,
 } as const;

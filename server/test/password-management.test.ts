@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Pool, PoolClient } from 'pg';
 
 const client = { query: vi.fn().mockResolvedValue({ rows: [] }), release: vi.fn() } as unknown as PoolClient;
-vi.mock('../src/db/pool', () => ({ default: { query: vi.fn(), connect: vi.fn(async () => client) } as unknown as Pool }));
+vi.mock('../src/db/pool', () => ({ default: { query: vi.fn(async () => ({ rows: [], rowCount: 0 })), connect: vi.fn(async () => client) } as unknown as Pool }));
 
 import { authRouter, passwordChangeRateLimiter } from '../src/modules/auth/auth.router';
 import { accessAdministrationRouter, passwordResetRateLimiter } from '../src/modules/memberships/access-administration.router';

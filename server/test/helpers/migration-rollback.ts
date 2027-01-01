@@ -17,3 +17,7 @@ export function documentedRollback(file: string): string {
   if (!sql.includes(`DELETE FROM _schema_migrations WHERE filename = '${file}'`)) throw new Error(`${file}: the rollback does not remove its own record`);
   return sql;
 }
+
+/** Rollbacks from the latest migration back to `file`, in the order an operator runs them. */
+export const rollbackThrough = (file: string): string[] =>
+  readdirSync(migrationsDir).filter((f) => f.endsWith('.sql') && f >= file).sort().reverse().map(documentedRollback);

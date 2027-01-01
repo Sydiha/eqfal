@@ -164,7 +164,7 @@ describe('company default roles provisioning', () => {
 
     const fullAccessRole = createdRoles.find((r) => r.name === 'Full Access');
     expect(fullAccessRole?.is_full_access).toBe(true);
-    expect(roleInsertSql).toContain('authorization_policy_version) VALUES ($1, $2, $3, $4, 0)');
+    expect(roleInsertSql).toContain('authorization_policy_version) VALUES ($1, $2, $3, $4, $5)');
     expect(createdRoles.find((r) => r.name === 'Accountant')?.policy_key).toBe('accountant');
     expect(createdRoles.find((r) => r.name === 'Finance Manager')?.policy_key).toBe('finance_manager');
     expect(createdRoles.find((r) => r.name === 'Company Manager')?.policy_key).toBe('company_manager');

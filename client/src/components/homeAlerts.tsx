@@ -111,6 +111,10 @@ const ITEM_TEXT: Record<string, { ar: string; en: string }> = {
   correction_approval: { ar: 'حالة تصحيح بانتظار الاعتماد', en: 'Correction case awaiting approval' },
   correction_posting: { ar: 'حالة تصحيح معتمدة لم تُرحَّل', en: 'Approved correction not yet posted' },
   monthly_close_blocked: { ar: 'انتهت الفترة وفيها بنود تمنع الإقفال', en: 'The period ended and has items blocking its close' },
+  policy_not_activated: { ar: 'الشركة جاهزة، ولم تُفعّل السياسات المعتمدة بعد', en: 'The company is ready, but the approved policies are not active yet' },
+  policy_bank_account_unlinked: { ar: 'الحساب البنكي غير مربوط بحساب في الدفاتر', en: 'The bank account is not linked to a ledger account' },
+  policy_accounting_currency_missing: { ar: 'لا يوجد ملف محاسبي معتمد يحدد العملة', en: 'No approved accounting profile with a currency' },
+  policy_bank_currency_unsupported: { ar: 'عملة الحساب تختلف عن العملة المحاسبية، ولا تُطابق آلياً', en: 'The account currency differs from the accounting currency and cannot be reconciled' },
   monthly_close_ready: { ar: 'انتهت الفترة وهي جاهزة للإقفال', en: 'The period ended and is ready to close' },
 };
 const ACTION_TEXT: Record<string, { ar: string; en: string }> = {
@@ -124,6 +128,10 @@ const ACTION_TEXT: Record<string, { ar: string; en: string }> = {
   correction_assessment: { ar: 'قيّم أثر التصحيح', en: 'Assess the correction' },
   correction_approval: { ar: 'اعتمد التصحيح أو ارفضه', en: 'Approve or reject the correction' },
   correction_posting: { ar: 'رحّل قيد التصحيح', en: 'Post the correction entry' },
+  policy_activate: { ar: 'يفعّلها مدير النظام من «السياسات المعتمدة»، أو اختر «إلزامي» في إعداد فحص الإقفال', en: 'A System Admin activates them under Approved policies, or choose Enforced in the closing check setting' },
+  policy_bank_account_unlinked: { ar: 'اربط الحساب البنكي بحساب نقدي في الدفاتر', en: 'Link the bank account to a cash account in the ledger' },
+  policy_accounting_currency_missing: { ar: 'أكمل الملف المحاسبي للشركة واعتمده', en: 'Complete and approve the company accounting profile' },
+  policy_bank_currency_unsupported: { ar: 'أبقِ الفحص على «تحذير فقط» لهذه الشركة', en: 'Keep the check on warning only for this company' },
   clear_blockers: { ar: 'عالج البنود المانعة ثم أقفل الفترة', en: 'Clear the blocking items, then close the period' },
   close_period: { ar: 'أقفل الفترة', en: 'Close the period' },
 };

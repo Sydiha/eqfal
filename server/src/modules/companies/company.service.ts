@@ -2,6 +2,8 @@ import { MembershipRepository } from '../memberships/membership.repository';
 import { createHash } from 'node:crypto';
 import { Pool, PoolClient } from 'pg';
 import { AuditLogRepository } from '../audit-log/audit-log.repository';
+import { TARGET_AUTHORIZATION_POLICY_VERSION } from '../memberships/authorization-policy';
+import { writeReconciliationSettings } from './policy-activation.service';
 import {
   ACCOUNTANT_CAPABILITIES,
   COMPANY_MANAGER_DEFAULT_CAPABILITIES,
@@ -134,8 +136,9 @@ export class CompanyManagementService {
       const roleMap: Record<string, string> = {};
       for (const roleDefn of DEFAULT_ROLES) {
         const roleResult = await client.query<{ id: string }>(
-          'INSERT INTO roles (company_id, name, is_full_access, authorization_policy_key, authorization_policy_version) VALUES ($1, $2, $3, $4, 0) RETURNING id',
-          [company.id, roleDefn.name, roleDefn.is_full_access, roleDefn.authorization_policy_key],
+          'INSERT INTO roles (company_id, name, is_full_access, authorization_policy_key, authorization_policy_version) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+          [company.id, roleDefn.name, roleDefn.is_full_access, roleDefn.authorization_policy_key,
+            roleDefn.authorization_policy_key === 'company_manager' || roleDefn.authorization_policy_key === 'finance_manager' ? TARGET_AUTHORIZATION_POLICY_VERSION : 0],
         );
         const roleId = roleResult.rows[0]?.id;
         if (!roleId) throw new Error(`Failed to create role: ${roleDefn.name}`);
@@ -159,6 +162,8 @@ export class CompanyManagementService {
         'INSERT INTO memberships (user_id, company_id, role_id) VALUES ($1, $2, $3)',
         [actorUserId, company.id, fullAccessRoleId],
       );
+      // A new company starts on the approved policies: manager roles above, and mandatory statement reconciliation from this month.
+      await writeReconciliationSettings(client, company.id, actorUserId, 'enforce');
       await this.audit.logEvent({ company_id: company.id, actor_user_id: actorUserId, action: 'company.create', entity_type: 'company', entity_id: company.id, before_data: null, after_data: this.snapshot(company) }, client);
       return company;
     }

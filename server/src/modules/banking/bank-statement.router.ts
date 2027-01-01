@@ -65,12 +65,14 @@ const write = [requireSameOrigin, requireAuth, requireActiveCompany];
 bankStatementRouter.get('/bank-reconciliation/settings', ...read, run(async (s, q, r) => { r.json(await s.getSettings(ctx(q).activeCompanyId)); }));
 bankStatementRouter.put('/bank-reconciliation/settings', ...write, requireCapability('bank.reconciliation.settings'), run(async (s, q, r) => {
   const b = q.body;
-  if (!plain(b) || !only(b, ['mode', 'enforce_from', 'version'])) throw bad();
+  if (!plain(b) || !only(b, ['mode', 'enforce_from', 'version', 'reason'])) throw bad();
   const mode = b['mode'];
   const from = b['enforce_from'] ?? null;
   const v = b['version'];
+  const reason = typeof b['reason'] === 'string' ? b['reason'].trim() : null;
+  if ((b['reason'] ?? null) !== null && (reason === null || reason.length > 500)) throw bad();
   if (typeof mode !== 'string' || !MODES.includes(mode) || (from !== null && !validDate(from)) || typeof v !== 'number' || !Number.isInteger(v) || v < 0) throw bad();
-  r.json(await s.updateSettings(ctx(q).activeCompanyId, ctx(q).user.id, { mode: mode as 'off' | 'warn' | 'enforce', enforceFrom: from, version: v }));
+  r.json(await s.updateSettings(ctx(q).activeCompanyId, ctx(q).user.id, { mode: mode as 'off' | 'warn' | 'enforce', enforceFrom: from, version: v, reason: reason || null }));
 }));
 
 /* ---- ledger links (bank account management authority) ---- */
