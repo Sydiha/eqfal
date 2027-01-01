@@ -108,7 +108,9 @@ describeDatabase('competing operations (PostgreSQL)', () => {
       const { co, checkpoints } = await scenario.run(h, `race-year${round}`, (company, real: Client) => company.as(instead(real, async (send, method, url, body, headers) => {
         if (routeOf(method, url) !== 'POST /fiscal-years/:id/close') return send(method, url, body, headers);
         const december = (await h.q<{ id: string }>("SELECT id FROM monthly_close_periods WHERE company_id=$1 AND period_start='2025-12-01'", [company.id]))[0]!.id, close = () => send(method, url, body, headers);
-        const won = await race('close the year twice and reopen its December at once', next, [close, close, () => send('POST', `/monthly-close-periods/${december}/reopen`, { reason: 'race' })]);
+        // The reopening is much quicker than the close, which checks the whole year, yet reaches the lock later, so it gets a head start: in the second round a safe one, later ones close.
+        const headStart = [0, 250, 20, 40][round % 4]!, late = async () => { await new Promise((resolve) => setTimeout(resolve, headStart)); return close(); };
+        const won = await race('close the year twice and reopen its December at once', next, [late, late, () => send('POST', `/monthly-close-periods/${december}/reopen`, { reason: 'race' })]);
         const year = (await h.q<{ status: string }>('SELECT status FROM fiscal_years WHERE id=$1', [company.fy]))[0]!.status, month = (await h.q<{ status: string }>('SELECT status FROM monthly_close_periods WHERE id=$1', [december]))[0]!.status;
         outcomes.push(`${year}/${month}`);
         agree('close the year twice and reopen its December at once: accepted', 1, won.length);
@@ -119,6 +121,6 @@ describeDatabase('competing operations (PostgreSQL)', () => {
       })));
       for (const checkpoint of checkpoints) await verifyCheckpoint(co, checkpoint);
     }
-    console.log(`[detect] year and December after each race: ${outcomes.join(', ')}`); expect(outcomes.length).toBeGreaterThan(0);
+    console.log(`[detect] year and December after each race: ${outcomes.join(', ')}`); expect(outcomes, 'the reopening also won').toContain('open/open');
   }), DETECT_TIMEOUT);
 });
