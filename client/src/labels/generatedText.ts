@@ -111,6 +111,8 @@ const SOURCE_TYPE_AR: Record<string, string> = {
   asset_depreciation: 'إهلاك أصل', asset_disposal: 'استبعاد أصل', asset_depreciation_adjustment: 'تصحيح إهلاك أصل', periodic_adjustment: 'استحقاق أو مقدم', personal_payment: 'دفعة شخصية', personal_payment_reimbursement: 'استرداد دفعة شخصية',
   vat_correction: 'تصحيح ضريبة', partner_transaction: 'معاملة شريك', partner_transaction_reversal: 'عكس معاملة شريك', related_party_transaction: 'معاملة طرف ذي علاقة', related_party_transaction_reversal: 'عكس معاملة طرف ذي علاقة',
 };
+/** Source types whose Arabic name contains the text, for a search that runs on the server. */
+export const sourceTypesNamedAr = (text: string): string[] => Object.keys(SOURCE_TYPE_AR).filter((type) => SOURCE_TYPE_AR[type]!.includes(text));
 /** Label of an operational source type (Accounting > Operational Sources). */
 export function sourceTypeLabel(type: string, lang: TextLang): string {
   return (lang === 'ar' ? SOURCE_TYPE_AR[type] : undefined) ?? type.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());

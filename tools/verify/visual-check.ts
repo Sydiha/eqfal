@@ -369,8 +369,11 @@ async function main() {
   // The production bundle, built outside the repository and served from one origin with the API behind it.
   const { build, preview } = await import('vite');
   const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'eqfal-visual-dist-'));
+  const mode = process.env['NODE_ENV'];
   await build({ configFile: false, root: path.join(REPO, 'client'), plugins: [(await import('@vitejs/plugin-react')).default()], logLevel: 'error', build: { outDir: dist, emptyOutDir: true, reportCompressedSize: false, chunkSizeWarningLimit: 1e5 } });
   const web = await preview({ configFile: false, root: path.join(REPO, 'client'), logLevel: 'error', build: { outDir: dist }, preview: { host: '127.0.0.1', port: 0, proxy: { '/api': h.base } } });
+  // Building and serving switch this process to production mode; the API in it is a private test, and there the second factor is optional.
+  if (mode === undefined) delete process.env['NODE_ENV']; else process.env['NODE_ENV'] = mode;
   const origin = `http://127.0.0.1:${(web.httpServer.address() as { port: number }).port}`;
   process.env['APP_PUBLIC_ORIGINS'] = origin; // the disposable API accepts writes from the page it is served with (its same-origin guard stays active)
   const browser = await chromium.launch();

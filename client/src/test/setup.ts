@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom';
+import { vi } from 'vitest';
 
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
@@ -25,3 +26,6 @@ Object.defineProperty(globalThis, 'ResizeObserver', {
   configurable: true,
   value: ResizeObserverMock,
 });
+
+// Screens ask the server for one page at a time; tests describe the whole list. See listPageServer.ts.
+vi.mock('../api/listPage', async (original) => ({ ...await original<typeof import('../api/listPage')>(), fetchListPage: (await import('./listPageServer')).listPageFromWholeList }));

@@ -1,5 +1,7 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ApiError, parseApiError, toApiError } from '../api/apiError';
+import { fetchListPage, listQuery, type ListParams, type Paging } from '../api/listPage';
 
 export const LIST_PAGE_SIZE = 50;
 
@@ -16,12 +18,42 @@ export function PageNumbers({ current, count, activeClass, onPage }: { current: 
     : <Fragment key={n}><button type="button" className={n === current ? activeClass : undefined} aria-current={n === current ? 'page' : undefined} onClick={() => onPage(n)}>{n}</button></Fragment>)}</>;
 }
 
-/** One page of a filtered list. Filters, counts and totals keep using the whole list; a new filter (`resetKey`) starts at the first page. */
-export function usePagedRows<T>(rows: readonly T[], resetKey: unknown, size = LIST_PAGE_SIZE) {
-  const [page, setPage] = useState(1);
-  useEffect(() => setPage(1), [resetKey]);
-  const count = Math.max(1, Math.ceil(rows.length / size)), current = Math.min(page, count);
-  return { pageRows: rows.slice((current - 1) * size, current * size), current, count, setPage };
+/** Waits until typing pauses, so a search asks the server once. An emptied field counts at once. */
+export function useTypedText(value: string, delay = 250) {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => { const timer = window.setTimeout(() => setSettled(value), delay); return () => window.clearTimeout(timer); }, [value, delay]);
+  return value === '' ? '' : settled;
+}
+
+/**
+ * One page of a list that the server filters. The screen calls `load` for the first page and after a change; from then on a new filter or page is asked for by itself,
+ * and the rows on screen stay until the answer arrives. A new filter starts at the first page, and an answer that was overtaken by a later question is ignored.
+ * `include` names the record that is open on the screen: it comes back with any page.
+ */
+export function useServerPage<B extends { paging: Paging }>(url: string, filters: ListParams, onUnauthorized: () => void, { size = LIST_PAGE_SIZE, include = null }: { size?: number; include?: string | null } = {}) {
+  const query = listQuery(filters);
+  const [asked, setAsked] = useState({ query, page: 1 });
+  const page = asked.query === query ? asked.page : 1;
+  const key = `${query}${query && '&'}page=${page}&page_size=${size}`;
+  const [body, setBody] = useState<B | null>(null), [busy, setBusy] = useState(false), [failure, setFailure] = useState<unknown>(null);
+  const now = useRef({ key, include, onUnauthorized });
+  now.current = { key, include, onUnauthorized };
+  const sent = useRef<string | null>(null), turn = useRef(0);
+  const load = useCallback(async (also?: string | null): Promise<B> => {
+    const mine = ++turn.current, wanted = now.current.key, kept = also ?? now.current.include;
+    sent.current = wanted; setBusy(true);
+    try {
+      const response = await fetchListPage(url, kept ? `${wanted}&include=${kept}` : wanted).catch((reason) => { throw toApiError(reason); });
+      if (response.status === 401) { now.current.onUnauthorized(); throw new ApiError({ status: 401 }); }
+      if (!response.ok) throw await parseApiError(response);
+      const next = await response.json() as B;
+      if (mine === turn.current) { setBody(next); setFailure(null); }
+      return next;
+    } finally { if (mine === turn.current) setBusy(false); }
+  }, [url]);
+  useEffect(() => { if (sent.current !== null && sent.current !== key) void load().catch((reason) => { if (sent.current === key) setFailure(reason); }); }, [key, load]);
+  const setPage = (next: number) => setAsked({ query, page: next });
+  return { body, busy, failure, query, load, setPage, current: body?.paging.page ?? 1, count: body?.paging.pages ?? 1, total: body?.paging.total ?? 0 };
 }
 
 export function ListPager({ current, count, className, onPage }: { current: number; count: number; className: string; onPage: (page: number) => void }) {

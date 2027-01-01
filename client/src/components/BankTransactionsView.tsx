@@ -1,5 +1,6 @@
-import { PageNumbers } from './listPaging';
-import { ReactNode, useEffect, useMemo, useState } from 'react';
+import { PageNumbers, useServerPage, useTypedText } from './listPaging';
+import { fetchListPage, type Paging } from '../api/listPage';
+import { ReactNode, useEffect, useState } from 'react';
 import { Alert, Button, Group, Loader, Stack, Text, TextInput } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from './Dialog';
@@ -9,7 +10,7 @@ import { ExportButtons } from './ExportButtons';
 import { useActiveCompanyName } from '../context/CompanyContext';
 import { bankReconciliationExport, generatedStamp } from '../export/reportExport';
 import { DataWorkspace, DetailPane, WorkspaceState, WorkspaceToolbar } from './SharedUI';
-import { formatMoney as formatDecimal, moneyToMinorUnits, parseMoneyInput } from '../money-format';
+import { formatMoney as formatDecimal, normalizeMoneyInput, parseMoneyInput } from '../money-format';
 import { DateInput } from './DateInput';
 import { ManualBankTransactionDialog, NON_SETTLEABLE } from './ManualBankTransactionDialog';
 
@@ -77,6 +78,8 @@ function formatAmount(amount: string, currency?: string | null) {
 }
 
 const PAGE_SIZE = 10;
+const EXPORT_PAGE_SIZE = 200;
+type TransactionPage = { transactions: Transaction[]; included: Transaction | null; paging: Paging; counts: Record<ReconciliationStatus, number> };
 const manualCategoryNames: Record<'ar' | 'en', Record<string, string>> = {
   ar: { cash_deposit: 'إيداع نقدي', cash_withdrawal: 'سحب نقدي', incoming_transfer: 'تحويل وارد', outgoing_transfer: 'تحويل صادر', customer_receipt: 'تحصيل من عميل', supplier_payment: 'سداد لمورد', government_payment: 'دفعة حكومية', bank_fees: 'رسوم بنكية', refund: 'استرداد', other: 'أخرى' },
   en: { cash_deposit: 'Cash deposit', cash_withdrawal: 'Cash withdrawal', incoming_transfer: 'Incoming transfer', outgoing_transfer: 'Outgoing transfer', customer_receipt: 'Customer receipt', supplier_payment: 'Supplier payment', government_payment: 'Government payment', bank_fees: 'Bank fees', refund: 'Refund', other: 'Other' },
@@ -134,7 +137,6 @@ const readFilters = (): Filters => ({
 export function BankTransactionsView({ canView, canMatch, canReconcile, canCreateManual = false, onUnauthorized }: Props) {
   const { t, i18n } = useTranslation();
   const s = i18n.language === 'ar' ? local.ar : local.en;
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -146,24 +148,25 @@ export function BankTransactionsView({ canView, canMatch, canReconcile, canCreat
   const [matchNote, setMatchNote] = useState('');
   const [matchBusy, setMatchBusy] = useState(false);
   const [filters, setFilters] = useState<Filters>(readFilters);
-  const [page, setPage] = useState(1);
   const company = useActiveCompanyName() ?? '';
 
-  const counts = useMemo(() => transactions.reduce((acc, tx) => {
-    acc[tx.reconciliation_status] += 1;
-    return acc;
-  }, { unmatched: 0, matched: 0, reconciled: 0 }), [transactions]);
+  const typed = useTypedText(filters.search);
+  const amount = (value: string) => validAmount(value) ? normalizeMoneyInput(value, { allowNegative: true, maxWholeDigits: 16 }) : null;
+  const register = useServerPage<TransactionPage>('/api/bank-transactions', { search: typed.trim(), reconciliation: filters.reconciliation, from: filters.from, to: filters.to, amount_min: amount(filters.amountMin), amount_max: amount(filters.amountMax) }, onUnauthorized, { size: PAGE_SIZE, include: selectedId });
+  const pagedTransactions = register.body?.transactions ?? [], total = register.total;
+  const counts = register.body?.counts ?? { unmatched: 0, matched: 0, reconciled: 0 };
+  const anyTransaction = counts.unmatched + counts.matched + counts.reconciled > 0;
 
   const refresh = async () => {
     if (!canView) return;
     setLoading(true); setError('');
     try {
-      const data = await api<{ transactions: Transaction[] }>('/api/bank-transactions', undefined, onUnauthorized);
-      setTransactions(data.transactions);
+      await register.load();
     } catch (e) { setError(screenErrorMessage(e, t, s.error)); }
     finally { setLoading(false); }
   };
   useEffect(() => { void refresh(); }, [canView]);
+  useEffect(() => { if (register.failure) setError(screenErrorMessage(register.failure, t, s.error)); }, [register.failure]);
   useEffect(() => {
     const restore = () => setFilters(readFilters());
     window.addEventListener('popstate', restore);
@@ -171,29 +174,14 @@ export function BankTransactionsView({ canView, canMatch, canReconcile, canCreat
   }, []);
 
   const updateFilter = (name: keyof Filters, value: string) => {
-    setFilters(current => ({ ...current, [name]: value })); setPage(1);
+    setFilters(current => ({ ...current, [name]: value }));
     writeQueryParameters({ [name]: value || null }, name === 'search' ? 'replace' : 'push');
   };
   const clearFilters = () => {
-    setFilters({ search: '', reconciliation: '', from: '', to: '', amountMin: '', amountMax: '' }); setPage(1);
+    setFilters({ search: '', reconciliation: '', from: '', to: '', amountMin: '', amountMax: '' });
     clearQueryParameters(discoveryParameters);
   };
-  const filteredTransactions = useMemo(() => {
-    const needle = filters.search.trim().toLocaleLowerCase();
-    const minimum = validAmount(filters.amountMin) ? moneyToMinorUnits(filters.amountMin) : null;
-    const maximum = validAmount(filters.amountMax) ? moneyToMinorUnits(filters.amountMax) : null;
-    return transactions.map((transaction, index) => ({ transaction, index })).filter(({ transaction }) => {
-      const amount = moneyToMinorUnits(transaction.amount);
-      const date = transaction.transaction_date.slice(0, 10);
-      const searchable = [transaction.description, transaction.bank_reference, transaction.amount, formatMoney(transaction.amount, transaction.currency_code), transaction.running_balance];
-      return (!needle || searchable.some(value => value?.toLocaleLowerCase().includes(needle)))
-        && (!filters.reconciliation || transaction.reconciliation_status === filters.reconciliation)
-        && (!filters.from || date >= filters.from) && (!filters.to || date <= filters.to)
-        && (minimum == null || (amount !== null && amount >= minimum))
-        && (maximum == null || (amount !== null && amount <= maximum));
-    }).sort((a, b) => b.transaction.transaction_date.localeCompare(a.transaction.transaction_date) || a.index - b.index).map(({ transaction }) => transaction);
-  }, [filters, transactions]);
-  const selectedTransaction = filteredTransactions.find(transaction => transaction.id === selectedId) ?? null;
+  const selectedTransaction = [register.body?.included, ...pagedTransactions].find(transaction => transaction?.id === selectedId) ?? null;
   const filtersActive = Object.values(filters).some(Boolean);
 
   const loadCandidates = async (transaction: Transaction, search = '') => {
@@ -228,8 +216,20 @@ export function BankTransactionsView({ canView, canMatch, canReconcile, canCreat
     } catch (e) { setError(screenErrorMessage(e, t, t('banks.reconciliationError'))); }
   };
 
-  // Export mirrors the filtered list on screen (all pages), never a refetch.
-  const exportDoc = !loading && !error && filteredTransactions.length > 0 ? (() => {
+  // Export mirrors the filtered list on screen, all pages of it: what is not on screen is read with the same filters.
+  const everyFilteredRow = async () => {
+    const rows = new Map<string, Transaction>();
+    for (let page = 1, pages = 1; page <= pages; page += 1) {
+      const response = await fetchListPage('/api/bank-transactions', `${register.query}${register.query && '&'}page=${page}&page_size=${EXPORT_PAGE_SIZE}`).catch((e) => { throw toApiError(e); });
+      if (response.status === 401) onUnauthorized();
+      if (!response.ok) throw await parseApiError(response);
+      const next = await response.json() as TransactionPage;
+      for (const row of next.transactions) rows.set(row.id, row);
+      pages = next.paging.pages;
+    }
+    return [...rows.values()];
+  };
+  const exportDoc = !loading && !error && !register.busy && typed === filters.search && total > 0 ? (() => {
     const ar = i18n.language.startsWith('ar');
     const filterRows: Array<[string, string]> = [];
     if (filters.reconciliation) filterRows.push([s.reconciliation, s.statuses[filters.reconciliation as ReconciliationStatus]]);
@@ -239,16 +239,15 @@ export function BankTransactionsView({ canView, canMatch, canReconcile, canCreat
     if (filters.amountMin) filterRows.push([s.amountMin, filters.amountMin]);
     if (filters.amountMax) filterRows.push([s.amountMax, filters.amountMax]);
     const stamp = generatedStamp();
-    return bankReconciliationExport({ ar, company, generatedAt: stamp, asOf: stamp.slice(0, 10), statusLabels: s.statuses, filters: filterRows, from: filters.from || undefined, to: filters.to || undefined, rows: filteredTransactions });
+    const report = (rows: Transaction[]) => bankReconciliationExport({ ar, company, generatedAt: stamp, asOf: stamp.slice(0, 10), statusLabels: s.statuses, filters: filterRows, from: filters.from || undefined, to: filters.to || undefined, rows });
+    return total <= pagedTransactions.length ? report(pagedTransactions) : async () => report(await everyFilteredRow());
   })() : null;
 
   if (!canView) return <Text role="status">{t('banks.noAccess')}</Text>;
 
   const statusLabel = (status: ReconciliationStatus) => s.statuses[status];
   const manualCategoryLabel = (category?: string | null) => (category && manualCategoryNames[i18n.language === 'ar' ? 'ar' : 'en'][category]) || category || '—';
-  const pageCount = Math.max(1, Math.ceil(filteredTransactions.length / PAGE_SIZE));
-  const currentPage = Math.min(page, pageCount);
-  const pagedTransactions = filteredTransactions.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const pageCount = register.count, currentPage = register.current;
   const rowActions = (tx: Transaction) => <>
     {tx.reconciliation_status === 'unmatched' && canMatch && <Button size="xs" onClick={event => { event.stopPropagation(); void loadCandidates(tx); }}>{t('banks.match')}</Button>}
     {tx.reconciliation_status === 'matched' && canReconcile && <Button size="xs" onClick={event => { event.stopPropagation(); void setReconciliation(tx, 'reconciled'); }}>{t('banks.reconcile')}</Button>}
@@ -266,18 +265,18 @@ export function BankTransactionsView({ canView, canMatch, canReconcile, canCreat
       </div>
       <Button variant="default" size="compact-sm" className="bank-recon__refresh" onClick={() => void refresh()} loading={loading}>{s.refresh}</Button>
     </div>
-    <ExportButtons language={i18n.language} document={exportDoc} landscape />
+    <ExportButtons language={i18n.language} document={exportDoc} onError={e => setError(screenErrorMessage(e, t, s.error))} landscape />
 
     {canCreateManual && <div className="bank-recon__actions" role="group" aria-label={s.actions}><Button size="sm" onClick={() => setManualOpen(true)}>{s.addManual}</Button></div>}
 
-    {!loading && <WorkspaceToolbar className="bank-recon__toolbar" ariaLabel={s.toolbar} search={<label><span className="bank-recon__sr">{s.searchTransactions}</span><input type="search" value={filters.search} placeholder={s.searchPlaceholder} onChange={event => updateFilter('search', event.target.value)}/></label>} filters={<><label>{s.reconciliation}<select value={filters.reconciliation} onChange={event => updateFilter('reconciliation', event.target.value)}><option value="">{s.allStatuses}</option>{reconciliationStatuses.map(status => <option key={status} value={status}>{statusLabel(status)}</option>)}</select></label><label>{s.from}<DateInput value={filters.from} onChange={value => updateFilter('from', value)}/></label><label>{s.to}<DateInput value={filters.to} onChange={value => updateFilter('to', value)}/></label><label>{s.amountMin}<input inputMode="decimal" dir="ltr" value={filters.amountMin} onChange={event => updateFilter('amountMin', event.target.value)}/></label><label>{s.amountMax}<input inputMode="decimal" dir="ltr" value={filters.amountMax} onChange={event => updateFilter('amountMax', event.target.value)}/></label></>} resultCount={s.resultCount(filteredTransactions.length)} clearAction={filtersActive ? <button type="button" onClick={clearFilters}>{s.clearFilters}</button> : undefined}/>}
+    {!loading && <WorkspaceToolbar className="bank-recon__toolbar" ariaLabel={s.toolbar} search={<label><span className="bank-recon__sr">{s.searchTransactions}</span><input type="search" value={filters.search} placeholder={s.searchPlaceholder} onChange={event => updateFilter('search', event.target.value)}/></label>} filters={<><label>{s.reconciliation}<select value={filters.reconciliation} onChange={event => updateFilter('reconciliation', event.target.value)}><option value="">{s.allStatuses}</option>{reconciliationStatuses.map(status => <option key={status} value={status}>{statusLabel(status)}</option>)}</select></label><label>{s.from}<DateInput value={filters.from} onChange={value => updateFilter('from', value)}/></label><label>{s.to}<DateInput value={filters.to} onChange={value => updateFilter('to', value)}/></label><label>{s.amountMin}<input inputMode="decimal" dir="ltr" value={filters.amountMin} onChange={event => updateFilter('amountMin', event.target.value)}/></label><label>{s.amountMax}<input inputMode="decimal" dir="ltr" value={filters.amountMax} onChange={event => updateFilter('amountMax', event.target.value)}/></label></>} resultCount={s.resultCount(total)} clearAction={filtersActive ? <button type="button" onClick={clearFilters}>{s.clearFilters}</button> : undefined}/>}
 
-    {loading && transactions.length === 0 && <Group justify="center" py="xl"><Loader size="sm"/></Group>}
-    {!loading && transactions.length === 0 && <WorkspaceState kind="empty">{s.empty}</WorkspaceState>}
-    {!loading && transactions.length > 0 && filteredTransactions.length === 0 && <WorkspaceState kind="no-results" action={filtersActive ? <button type="button" onClick={clearFilters}>{s.clearFilters}</button> : undefined}>{s.noResults}</WorkspaceState>}
+    {loading && !anyTransaction && <Group justify="center" py="xl"><Loader size="sm"/></Group>}
+    {!loading && !anyTransaction && <WorkspaceState kind="empty">{s.empty}</WorkspaceState>}
+    {!loading && anyTransaction && total === 0 && <WorkspaceState kind="no-results" action={filtersActive ? <button type="button" onClick={clearFilters}>{s.clearFilters}</button> : undefined}>{s.noResults}</WorkspaceState>}
 
-    {filteredTransactions.length > 0 && <DataWorkspace withDetail={Boolean(selectedTransaction)} className="bank-transactions-workspace"><div className="bank-recon__card">
-      <div className="bank-recon__card-head"><h3>{s.statementTitle}</h3><span className="bank-recon__pill">{s.transactionsCount(filteredTransactions.length)}</span></div>
+    {total > 0 && <DataWorkspace withDetail={Boolean(selectedTransaction)} className="bank-transactions-workspace"><div className="bank-recon__card">
+      <div className="bank-recon__card-head"><h3>{s.statementTitle}</h3><span className="bank-recon__pill">{s.transactionsCount(total)}</span></div>
       <div className="bank-transactions-list">
         <div className="bank-transaction-head" aria-hidden="true">
           <span>{s.date}</span><span>{s.descriptionLabel}</span><span>{s.amountSar}</span><span>{s.matchStatus}</span><span>{s.action}</span>
@@ -299,11 +298,11 @@ export function BankTransactionsView({ canView, canMatch, canReconcile, canCreat
         })}
       </div>
       <nav className="bank-recon__pagination" aria-label={s.pagination}>
-        <span>{s.showing(pagedTransactions.length, filteredTransactions.length)}</span>
+        <span>{s.showing(pagedTransactions.length, total)}</span>
         <div>
-          <button type="button" disabled={currentPage <= 1} aria-label={s.prevPage} onClick={() => setPage(currentPage - 1)}>‹</button>
-          <PageNumbers current={currentPage} count={pageCount} activeClass="is-active" onPage={setPage} />
-          <button type="button" disabled={currentPage >= pageCount} aria-label={s.nextPage} onClick={() => setPage(currentPage + 1)}>›</button>
+          <button type="button" disabled={currentPage <= 1} aria-label={s.prevPage} onClick={() => register.setPage(currentPage - 1)}>‹</button>
+          <PageNumbers current={currentPage} count={pageCount} activeClass="is-active" onPage={register.setPage} />
+          <button type="button" disabled={currentPage >= pageCount} aria-label={s.nextPage} onClick={() => register.setPage(currentPage + 1)}>›</button>
         </div>
       </nav>
     </div>{selectedTransaction && <DetailPane label={s.details}>

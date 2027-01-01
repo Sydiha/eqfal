@@ -1,3 +1,4 @@
+import { listChoice, listDate, ListFilters, listMoney, ListPage, listSearch, parseListPage, servedPage } from '../../shared/list-page';
 import crypto from 'crypto';
 import express, { NextFunction, Request, RequestHandler, Response, Router } from 'express';
 import path from 'path';
@@ -753,6 +754,7 @@ function hashParts(parts: (string | null)[]): string {
   return crypto.createHash('sha256').update(parts.map((v) => v ?? '').join('\u001f')).digest('hex');
 }
 
+type BankListFilters={search:string|null;reconciliation:string|null;from:string|null;to:string|null;amountMin:string|null;amountMax:string|null};
 class BankRepository {
   constructor(private readonly db: Pool) {}
   async accounts(companyId: string): Promise<BankAccount[]> {
@@ -797,7 +799,23 @@ class BankRepository {
   async confirmBatch(batchId:string, companyId:string, actor:string, counts:{valid:number;duplicates:number}, client:PoolClient): Promise<BankBatch> {
     const { rows } = await client.query<BankBatch>(`UPDATE bank_import_batches SET status='confirmed',valid_rows=$3,duplicate_rows=$4,confirmed_by=$5,confirmed_at=NOW() WHERE id=$1 AND company_id=$2 RETURNING *`, [batchId,companyId,counts.valid,counts.duplicates,actor]); return rows[0]!;
   }
-  async transactions(companyId:string): Promise<unknown[]> {
+  /** One page of the transactions that match the filters, and the company's count per status. */
+  async transactionsPage(companyId:string,page:ListPage,f:BankListFilters) {
+    const where=new ListFilters(companyId)
+      .search(f.search,['t.description','t.bank_reference','t.amount::text',"(to_char(t.amount,'FM999,999,999,999,999,990.00')||' '||t.currency_code)",'t.running_balance::text'])
+      .add(f.reconciliation,p=>`t.reconciliation_status=${p}`).add(f.from,p=>`t.transaction_date>=${p}::date`).add(f.to,p=>`t.transaction_date<=${p}::date`)
+      .add(f.amountMin,p=>`t.amount>=${p}::numeric`).add(f.amountMax,p=>`t.amount<=${p}::numeric`);
+    const [matched,groups]=await Promise.all([
+      this.db.query<{n:number}>(`SELECT COUNT(*)::int n FROM bank_transactions t WHERE t.company_id=$1${where.sql}`,where.values),
+      this.db.query<{status:'unmatched'|'matched'|'reconciled';n:number}>('SELECT reconciliation_status status,COUNT(*)::int n FROM bank_transactions WHERE company_id=$1 GROUP BY reconciliation_status',[companyId])]);
+    const {paging,offset}=servedPage(page,matched.rows[0]!.n);
+    const ids=(await this.db.query<{id:string}>(`SELECT t.id FROM bank_transactions t WHERE t.company_id=$1${where.sql} ORDER BY t.transaction_date DESC,t.created_at DESC,t.id LIMIT ${page.size} OFFSET ${offset}`,where.values)).rows.map(x=>x.id);
+    const shown=page.include&&!ids.includes(page.include)&&(await this.db.query(`SELECT 1 FROM bank_transactions t WHERE t.company_id=$1${where.sql} AND t.id=$${where.values.length+1}`,[...where.values,page.include])).rowCount?page.include:null;
+    const rows=await this.transactions(companyId,shown?[...ids,shown]:ids) as Array<{id:string}>;
+    const counts={unmatched:0,matched:0,reconciled:0};for(const g of groups.rows)counts[g.status]+=g.n;
+    return{transactions:rows.filter(x=>x.id!==shown),included:rows.find(x=>x.id===page.include)??null,paging,counts};
+  }
+  async transactions(companyId:string,ids:string[]|null=null): Promise<unknown[]> {
     const { rows } = await this.db.query(`SELECT t.*,
       -- Migration 147: one bank transaction may carry several settlements of the same counterparty; the first is kept for existing readers.
       (SELECT json_build_object('id',s.id,'direction',o.direction,'counterparty',c.name,
@@ -812,7 +830,7 @@ class BankRepository {
        FROM obligation_settlements s
        LEFT JOIN journal_entries j ON j.company_id=s.company_id AND j.source_type='obligation_settlement' AND j.source_id=s.id
        WHERE s.company_id=t.company_id AND s.bank_transaction_id=t.id),'[]'::json) AS obligation_settlements
-      FROM bank_transactions t WHERE t.company_id=$1 ORDER BY t.transaction_date DESC, t.created_at DESC, t.id`,[companyId]); return rows;
+      FROM bank_transactions t WHERE t.company_id=$1 AND ($2::uuid[] IS NULL OR t.id=ANY($2)) ORDER BY t.transaction_date DESC, t.created_at DESC, t.id`,[companyId,ids]); return rows;
   }
 }
 
@@ -825,6 +843,7 @@ export class BankService {
   listAccounts(companyId:string){ return this.repo.accounts(companyId); }
   listBatches(companyId:string){ return this.repo.batches(companyId); }
   listTransactions(companyId:string){ return this.repo.transactions(companyId); }
+  listTransactionsPage(companyId:string,page:ListPage,filters:BankListFilters){ return this.repo.transactionsPage(companyId,page,filters); }
 
   async createAccount(input:{companyId:string;actor:string;displayName:string;bankName:string|null;currency:string}) {
     return this.tx(async(client)=>{ const account=await this.repo.createAccount(input,client); await this.audit.logEvent({company_id:input.companyId,actor_user_id:input.actor,action:'bank_account.create',entity_type:'bank_account',entity_id:account.id,before_data:null,after_data:{display_name:account.display_name,bank_name:account.bank_name,currency_code:account.currency_code,is_active:account.is_active}},client); return account; });
@@ -996,7 +1015,7 @@ bankRouter.post('/bank-import-batches', requireSameOrigin, requireAuth, requireA
 bankRouter.patch('/bank-import-batches/:id/mapping', requireSameOrigin, requireAuth, requireActiveCompany, requireCapability(IMPORT), asyncRoute(async(req,res)=>{const c=activeContext(req,res);if(!c)return;const mapping=parseMapping(req.body);if(!mapping){res.status(400).json({error:'Invalid column mapping'});return;}const s=serviceOr503(res);if(!s)return;try{res.json(await s.saveMapping(req.params.id,c.activeCompanyId,c.user.id,mapping));}catch(err){if(err instanceof BankNotFoundError){res.status(404).json({error:'Bank import not found'});return;}if(err instanceof BankConflictError){res.status(409).json(err.code?{error:err.message,code:err.code}:{error:err.message});return;}if(err instanceof BankValidationError){res.status(400).json({error:err.message});return;}throw err;}}));
 bankRouter.get('/bank-import-batches/:id/preview', requireAuth, requireActiveCompany, requireCapability(IMPORT), asyncRoute(async(req,res)=>{const c=activeContext(req,res);if(!c)return;const s=serviceOr503(res);if(!s)return;try{const preview=await s.preview(req.params.id,c.activeCompanyId);res.json({...preview,rows:preview.rows.slice(0,MAX_PREVIEW_ROWS)});}catch(err){if(err instanceof BankNotFoundError){res.status(404).json({error:'Bank import not found'});return;}if(err instanceof BankConflictError){res.status(409).json(err.code?{error:err.message,code:err.code}:{error:err.message});return;}throw err;}}));
 bankRouter.post('/bank-import-batches/:id/confirm', requireSameOrigin, requireAuth, requireActiveCompany, requireCapability(IMPORT), asyncRoute(async(req,res)=>{const c=activeContext(req,res);if(!c)return;const s=serviceOr503(res);if(!s)return;try{res.json(await s.confirm(req.params.id,c.activeCompanyId,c.user.id));}catch(err){if(err instanceof BankNotFoundError){res.status(404).json({error:'Bank import not found'});return;}if(err instanceof BankConflictError){res.status(409).json(err.code?{error:err.message,code:err.code}:{error:err.message});return;}if(err instanceof BankValidationError){res.status(400).json({error:err.message});return;}throw err;}}));
-bankRouter.get('/bank-transactions', requireAuth, requireActiveCompany, requireCapability(VIEW), asyncRoute(async(req,res)=>{const c=activeContext(req,res);if(!c)return;const s=serviceOr503(res);if(!s)return;res.json({transactions:await s.listTransactions(c.activeCompanyId)});}));
+bankRouter.get('/bank-transactions', requireAuth, requireActiveCompany, requireCapability(VIEW), asyncRoute(async(req,res)=>{const c=activeContext(req,res);if(!c)return;const s=serviceOr503(res);if(!s)return;const page=parseListPage(req.query);if(page){res.json(await s.listTransactionsPage(c.activeCompanyId,page,{search:listSearch(req.query),reconciliation:listChoice(req.query,'reconciliation',['unmatched','matched','reconciled']),from:listDate(req.query,'from'),to:listDate(req.query,'to'),amountMin:listMoney(req.query,'amount_min'),amountMax:listMoney(req.query,'amount_max')}));return;}res.json({transactions:await s.listTransactions(c.activeCompanyId)});}));
 /** Generic raw table reader (no bank-specific detection) for other importers. Same ZIP/size protections as bank imports. */
 export function readRawSheet(format: SourceFormat, data: Buffer): { rows: PhysicalRow[]; formulaCells: Set<string>; sheetCount: number } {
   if (format === 'csv') {

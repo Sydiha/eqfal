@@ -16,7 +16,7 @@ function api(initialLogo: boolean) {
     if (url === '/api/companies/c-1/logo') {
       if (method === 'PUT') { has = true; return new Response('{}'); }
       if (method === 'DELETE') { has = false; return new Response(null, { status: 204 }); }
-      return has ? new Response(new Blob(['x'], { type: 'image/png' }), { status: 200 }) : new Response('{}', { status: 404 });
+      return has ? new Response('x', { status: 200, headers: { 'content-type': 'image/png' } }) : new Response('{}', { status: 404 });
     }
     return new Response('{}', { status: 404 });
   }));

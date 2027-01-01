@@ -28,3 +28,4 @@
 @media(max-width:34em){.login-brand .eqfal-brand-mark{width:58px;height:58px;flex-basis:58px}.login-brand .eqfal-brand-wordmark{font-size:1.3rem}}
 /* Account settings: the form follows its panel instead of the viewport, so it is not cut off on a phone. */
 .panel .login-form{width:100%}
+.login-layout--guard{width:min(100%,560px);grid-template-columns:minmax(0,1fr)}.login-layout--guard .login-card-header{flex-direction:column;align-items:center;gap:.75rem;text-align:center}.login-layout--guard .login-card-header :is(h2,p){margin:0}

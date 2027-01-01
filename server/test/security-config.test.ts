@@ -3,6 +3,7 @@ import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import app from '../src/app';
 import { productionConfigWarnings, validateProductionConfig } from '../src/config/production-config';
+import { mfaPolicy } from '../src/modules/auth/mfa.service';
 import { sessionCookieOptions } from '../src/modules/auth/auth.router';
 import { securityHeaders } from '../src/shared/security-headers';
 
@@ -38,7 +39,7 @@ describe('validateProductionConfig', () => {
     expect(validateProductionConfig({ NODE_ENV: '', ...extra })).toHaveLength(1);
   });
   it('requires DATABASE_URL and APP_PUBLIC_ORIGINS', () => {
-    expect(validateProductionConfig({ NODE_ENV: 'production' })).toHaveLength(2);
+    expect(validateProductionConfig({ NODE_ENV: 'production' })).toHaveLength(3); // and SESSION_SECRET
   });
   it('rejects non-https and malformed public origins', () => {
     expect(validateProductionConfig({ ...good, APP_PUBLIC_ORIGINS: 'http://app.example.com' })).toHaveLength(1);
@@ -68,11 +69,22 @@ describe('validateProductionConfig', () => {
   it('warns (without failing) when production trusts no proxy', () => {
     expect(productionConfigWarnings({ ...good, TRUST_PROXY: undefined })).toHaveLength(1);
     expect(productionConfigWarnings({ ...good, TRUST_PROXY: '1' })).toEqual([]);
-    expect(productionConfigWarnings({ ...good, MFA_REQUIRED: undefined })).toHaveLength(1);
     expect(productionConfigWarnings({ NODE_ENV: 'development' })).toEqual([]);
     expect(validateProductionConfig({ ...good, MFA_REQUIRED: 'priviledged' })).toHaveLength(1);
     expect(validateProductionConfig({ ...good, SESSION_SECRET: '' })).toHaveLength(1);
     expect(validateProductionConfig({ ...good, SESSION_SECRET: 'change-this-to-a-long-random-string' }), 'the published example value').toHaveLength(1);
+  });
+  it('G-20: the second factor of privileged accounts is mandatory once the app is exposed, optional in private testing', () => {
+    expect(mfaPolicy({ NODE_ENV: 'development' })).toBe('optional');
+    expect(mfaPolicy({})).toBe('optional');
+    expect(mfaPolicy({ NODE_ENV: 'development', MFA_REQUIRED: 'privileged' })).toBe('privileged');
+    expect(mfaPolicy({ NODE_ENV: 'production' })).toBe('privileged');
+    expect(mfaPolicy({ NODE_ENV: 'production', MFA_REQUIRED: 'optional' }), 'cannot be relaxed').toBe('privileged');
+    expect(mfaPolicy({ NODE_ENV: 'development', REPLIT_DEPLOYMENT: '1' }), 'a hosted deployment in development mode').toBe('privileged');
+    expect(validateProductionConfig({ ...good, MFA_REQUIRED: undefined })).toEqual([]);
+    expect(validateProductionConfig({ ...good, MFA_REQUIRED: 'optional' })).toHaveLength(1);
+    expect(validateProductionConfig({ NODE_ENV: 'development', REPLIT_DEPLOYMENT: '1' })).toHaveLength(1);
+    expect(validateProductionConfig({ NODE_ENV: 'development', REPLIT_DEPLOYMENT: '1', SESSION_SECRET: good.SESSION_SECRET })).toEqual([]);
   });
   it('never echoes secret values in messages', () => {
     const msg = validateProductionConfig({ NODE_ENV: 'production', DATABASE_URL: '', APP_PUBLIC_ORIGINS: 'http://secret-host', TRUST_PROXY: 'true' }).join(' ');

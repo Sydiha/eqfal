@@ -37,6 +37,18 @@ function trustsNoProxy(raw: string | undefined): boolean {
 /** Second-factor keys are encrypted with it, so the published example value is refused. A deployment that keeps it still starts; only the second factor is unavailable. */
 export const isUsableSessionSecret = (secret: string): boolean => secret.length >= 16 && secret.trim() !== 'change-this-to-a-long-random-string';
 
+/** The app can be reached from outside: production mode, or a hosted deployment whatever its NODE_ENV. A private test workspace (development mode) is neither. */
+export const isPubliclyExposed = (env: NodeJS.ProcessEnv): boolean => env['NODE_ENV'] === 'production' || behindProxiedPlatform(env);
+
+/** G-20: optional in private testing; always mandatory for privileged accounts once the app is exposed. MFA_REQUIRED=privileged turns it on earlier and nothing turns it off. */
+function secondFactorProblems(env: NodeJS.ProcessEnv): string[] {
+  const value = env['MFA_REQUIRED'] ?? '', exposed = isPubliclyExposed(env), problems: string[] = [];
+  if (!['', 'optional', 'privileged'].includes(value)) problems.push('MFA_REQUIRED must be "privileged" or "optional"');
+  if (exposed && value === 'optional') problems.push('MFA_REQUIRED=optional is for private testing only: the second factor of privileged accounts is mandatory here. Remove the variable or set it to "privileged"');
+  if (exposed && !isUsableSessionSecret(env['SESSION_SECRET'] ?? '')) problems.push('SESSION_SECRET (16+ characters, not the value of .env.example) is required: it encrypts the second factor of privileged accounts');
+  return problems;
+}
+
 /**
  * Returns a list of problems with the deployment environment. Pure (takes the env as input) and
  * deliberately independent of any hosting provider. Messages name variables only, never their values.
@@ -58,7 +70,7 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv): string[] {
         problems.push('NODE_ENV is not set but production settings are present (APP_PUBLIC_ORIGINS, TRUST_PROXY or a hosting-platform variable); set NODE_ENV=production, or NODE_ENV=development for local use');
       }
     }
-    return problems;
+    return isPubliclyExposed(env) && nodeEnv ? [...problems, ...secondFactorProblems(env)] : problems;
   }
 
   if (!env['DATABASE_URL']?.trim()) problems.push('DATABASE_URL is required in production');
@@ -73,8 +85,7 @@ export function validateProductionConfig(env: NodeJS.ProcessEnv): string[] {
     else if (!origin.startsWith('https://')) problems.push('APP_PUBLIC_ORIGINS must use https in production');
   }
 
-  if (!['', 'optional', 'privileged'].includes(env['MFA_REQUIRED'] ?? '')) problems.push('MFA_REQUIRED must be "privileged" or "optional"');
-  if (env['MFA_REQUIRED'] === 'privileged' && !isUsableSessionSecret(env['SESSION_SECRET'] ?? '')) problems.push('SESSION_SECRET (16+ characters, not the value of .env.example) is required when MFA_REQUIRED=privileged');
+  problems.push(...secondFactorProblems(env));
 
   const trust = env['TRUST_PROXY'];
   if (trust && isTrustAll(trust)) {
@@ -95,7 +106,6 @@ export function productionConfigWarnings(env: NodeJS.ProcessEnv): string[] {
   if (trustsNoProxy(env['TRUST_PROXY'])) {
     warnings.push('TRUST_PROXY trusts no proxy: if a reverse proxy terminates TLS in front of this app, all clients share one IP for login rate limiting. Set TRUST_PROXY to the proxy hop count in that case');
   }
-  if (env['MFA_REQUIRED'] !== 'privileged') warnings.push('MFA_REQUIRED is not "privileged": managers can sign in without a second factor. Set it before exposing the app on a public address');
   return warnings;
 }
 

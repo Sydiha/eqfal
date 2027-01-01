@@ -89,7 +89,7 @@ describe('BankTransactionsView', () => {
     expect(within(detail).getByText('12500.00 SAR')).toBeInTheDocument();
     expect(within(detail).getByRole('button', { name: 'Close' })).toBeInTheDocument();
     expect(row?.querySelector('.bank-transaction-details')).not.toBeInTheDocument();
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/bank-transactions', undefined));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/bank-transactions', { credentials: 'same-origin' }));
   });
 
   it('shows an existing obligation settlement without changing unmatched reconciliation status', async () => {
@@ -146,25 +146,25 @@ describe('BankTransactionsView', () => {
     renderTransactions();
     const search = await screen.findByRole('searchbox', { name: 'Search transactions' });
     fireEvent.change(search, { target: { value: '  بيان  ' } });
-    expect(screen.getByText('Vendor payment بيان')).toBeInTheDocument();
-    expect(screen.queryByText('Customer receipt')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Vendor payment بيان')).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('Customer receipt')).not.toBeInTheDocument());
     fireEvent.change(search, { target: { value: 'bank-pos' } });
-    expect(screen.getByText('Customer receipt')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Customer receipt')).toBeInTheDocument());
     fireEvent.change(search, { target: { value: '13650' } });
-    expect(screen.getByText('Monthly fee')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Monthly fee')).toBeInTheDocument());
   });
 
   it('applies reconciliation, inclusive dates, signed amount ranges, and combined filters', async () => {
     renderTransactions();
     await screen.findByText('Customer receipt');
     fireEvent.change(screen.getByRole('combobox', { name: 'Reconciliation status' }), { target: { value: 'unmatched' } });
-    expect(screen.getByText('Vendor payment بيان')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Vendor payment بيان')).toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('From date'), { target: { value: '2026-08-01' } });
     fireEvent.change(screen.getByLabelText('To date'), { target: { value: '2026-08-01' } });
     fireEvent.change(screen.getByLabelText('Minimum amount'), { target: { value: '-350' } });
     fireEvent.change(screen.getByLabelText('Maximum amount'), { target: { value: '-350' } });
-    expect(screen.getByText('Vendor payment بيان')).toBeInTheDocument();
-    expect(screen.getByRole('status', { name: '' })).toHaveTextContent('1 results');
+    await waitFor(() => expect(screen.getByText('Vendor payment بيان')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('status', { name: '' })).toHaveTextContent('1 results'));
   });
 
   it('filters transactions using grouped decimal amount bounds exactly', async () => {
@@ -172,10 +172,10 @@ describe('BankTransactionsView', () => {
     await screen.findByText('Customer receipt');
     fireEvent.change(screen.getByLabelText('Minimum amount'), { target: { value: '1,150.00' } });
     fireEvent.change(screen.getByLabelText('Maximum amount'), { target: { value: '1,150' } });
-    expect(screen.getByText('Customer receipt')).toBeInTheDocument();
-    expect(screen.queryByText('Vendor payment بيان')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Customer receipt')).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('Vendor payment بيان')).not.toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('Minimum amount'), { target: { value: '1,15' } });
-    expect(screen.getByText('Customer receipt')).toBeInTheDocument(); // malformed bounds are ignored, rather than changing rows through Number coercion
+    await waitFor(() => expect(screen.getByText('Customer receipt')).toBeInTheDocument()); // malformed bounds are ignored, rather than changing rows through Number coercion
   });
 
   it('initializes safely from URL, restores history, clears only discovery state, and reports zero results', async () => {
@@ -185,16 +185,16 @@ describe('BankTransactionsView', () => {
     expect(screen.getByRole('combobox', { name: 'Reconciliation status' })).toHaveValue('');
     expect(screen.getByLabelText('From date')).toHaveValue('');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search transactions' }), { target: { value: 'missing' } });
-    expect(screen.getByText('0 results')).toBeInTheDocument();
-    expect(screen.getByText('No transactions match the filters.').closest('[data-state]')).toHaveAttribute('data-state', 'no-results');
+    await waitFor(() => expect(screen.getByText('0 results')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('No transactions match the filters.').closest('[data-state]')).toHaveAttribute('data-state', 'no-results'));
     fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0]);
     expect(window.location.search).toContain('page=banks');
     expect(window.location.search).toContain('section=transactions');
     expect(window.location.search).toContain('safe=keep');
     expect(window.location.search).not.toContain('search=');
     act(() => { window.history.pushState(null, '', '/?page=banks&section=transactions&reconciliation=reconciled'); window.dispatchEvent(new PopStateEvent('popstate')); });
-    expect(screen.getByText('Monthly fee')).toBeInTheDocument();
-    expect(screen.queryByText('Customer receipt')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Monthly fee')).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('Customer receipt')).not.toBeInTheDocument());
   });
 
   it('distinguishes genuine empty data and preserves deterministic date-descending stable ordering', async () => {

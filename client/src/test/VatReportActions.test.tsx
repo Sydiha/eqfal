@@ -31,7 +31,7 @@ describe('VatReportActions Excel download',()=>{
     fireEvent.click(button);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe('/api/vat-periods/p1/working-paper.xlsx');
-    resolve(new Response(new Blob(['x']),{status:200,headers:{'content-type':XLSX,'content-disposition':'attachment; filename="vat-working-paper-2026-01-01-2026-01-31.xlsx"'}}));
+    resolve(new Response('x',{status:200,headers:{'content-type':XLSX,'content-disposition':'attachment; filename="vat-working-paper-2026-01-01-2026-01-31.xlsx"'}}));
     await waitFor(()=>expect(click).toHaveBeenCalledTimes(1));
     expect(onError).not.toHaveBeenCalled();
   });
