@@ -68,7 +68,17 @@ ALTER TABLE obligations
     OR (source_type IN ('opening_balance','manual') AND document_id IS NULL AND invoice_id IS NULL AND advance_of_obligation_id IS NULL AND invoice_adjustment_id IS NULL)
     OR (source_type='advance' AND document_id IS NULL AND invoice_id IS NULL AND invoice_adjustment_id IS NULL)
     OR (source_type='credit_note' AND document_id IS NULL AND invoice_id IS NULL AND advance_of_obligation_id IS NULL AND invoice_adjustment_id IS NOT NULL));
-DROP INDEX obligations_one_document_idx;
+-- Migration 017 created the one-obligation-per-document index, but a database changed outside the migrations may hold it under another name or not at all.
+-- Every index with that same rule is replaced, because one that stays would refuse a document recognised again after a correction. The new index below is always
+-- created: if duplicates entered while the rule was missing, it fails with the document concerned and the whole migration rolls back.
+DO $$
+DECLARE old_index REGCLASS;
+BEGIN
+  FOR old_index IN SELECT i.indexrelid::regclass FROM pg_index i WHERE i.indrelid = 'obligations'::regclass AND i.indisunique AND i.indnkeyatts = 1
+      AND pg_get_indexdef(i.indexrelid, 1, TRUE) = 'document_id' AND pg_get_expr(i.indpred, i.indrelid) = '(source_type = ''document''::text)' LOOP
+    EXECUTE format('DROP INDEX %s', old_index);
+  END LOOP;
+END $$;
 CREATE UNIQUE INDEX obligations_one_document_idx ON obligations(document_id) WHERE source_type='document' AND corrected_on IS NULL;
 CREATE UNIQUE INDEX obligations_one_advance_balance_idx ON obligations(advance_of_obligation_id) WHERE advance_of_obligation_id IS NOT NULL;
 CREATE UNIQUE INDEX obligations_one_credit_note_idx ON obligations(invoice_adjustment_id) WHERE invoice_adjustment_id IS NOT NULL AND NOT is_cancelled;
