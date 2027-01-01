@@ -18,7 +18,8 @@ type Item = {
 };
 type Integrity = { missing_accounts: string[]; unresolved: Item[]; timing: Item[]; totals: Record<string, string>; checked_items: number };
 type Correction = { id: string; accounting_date: string; output_vat_amount: string; input_vat_amount: string; reason: string; prior_period_materiality: 'material' | 'not_material' | null; created_by_name: string | null; subject_label: string | null;
-  offset_code: string | null; offset_name: string | null; offset_name_ar: string | null; offset_name_en: string | null };
+  offset_code: string | null; offset_name: string | null; offset_name_ar: string | null; offset_name_en: string | null;
+  reversal_date?: string | null; reversal_reason?: string | null };
 type Overview = { applicable: boolean; integrity: Integrity | null; corrections: Correction[] };
 type Amount = { debit: string; credit: string };
 type Preview = { item: Item; vat_lines: Array<Amount & { account: AccountRef }>; offset: Amount | null; offset_accounts?: Array<{ id: string }>;
@@ -101,6 +102,7 @@ export function VatLedgerCheck({ start, end, reloadKey, canCorrect, canViewAccou
       {(['output', 'input'] as const).filter((s) => !zero(c[`${s}_vat_amount`])).map((s) => <span key={s}>{v(`account_vat_${s}`)} <bdi dir="ltr">{formatMoney(c[`${s}_vat_amount`])}</bdi></span>)}
       {c.offset_code && <span><bdi>{c.offset_code} — {localizedAccountName({ name: c.offset_name ?? '', name_ar: c.offset_name_ar, name_en: c.offset_name_en }, language)}</bdi></span>}
       {c.prior_period_materiality && <span className="vat-badge vat-badge--neutral">{v(c.prior_period_materiality === 'material' ? 'material' : 'notMaterial')}</span>}
+      {c.reversal_date && <span className="vat-badge vat-badge--neutral">{v('correctionReversed', { date: date(c.reversal_date) })}</span>}
       <small className="vat-adjustments__reason"><bdi dir="auto">{c.reason}</bdi>{c.created_by_name && <> · {v('correctedBy', { name: c.created_by_name })}</>}</small></li>)}</ul></>}
     {target && <CorrectionDialog item={target} label={label(target)} vat={{ t, v, language, request, message, range }} onClose={() => setTarget(null)} onPosted={() => { setTarget(null); setPosted(true); onChanged(); }} />}
   </section>;

@@ -7,8 +7,8 @@ export async function payrollJournalIsExact(client: PoolClient, companyId: strin
       SELECT d.id,d.period_month,j.accounting_date FROM payroll_drafts d JOIN journal_entries j ON j.company_id=d.company_id AND j.source_id=d.id
       WHERE d.company_id=$1 AND d.id=$3 AND d.status='approved' AND j.id=$2 AND j.source_type='payroll'
     ), totals AS (
-      SELECT COUNT(*) n,COALESCE(SUM(p.salary+p.allowances+p.bonus+p.overtime),0) earnings,
-        COALESCE(SUM(p.deductions),0) deductions,COALESCE(SUM(p.employer_contributions),0) employer,
+      SELECT COUNT(*) n,COALESCE(SUM(p.salary+p.allowances+p.bonus+p.overtime+p.prior_period_earnings),0) earnings,
+        COALESCE(SUM(p.deductions),0) deductions,COALESCE(SUM(p.employer_contributions+p.prior_period_employer),0) employer,
         COALESCE((SELECT sum(r.amount) FROM payroll_employee_advance_recoveries r WHERE r.company_id=$1 AND r.draft_id=$3 AND r.status='posted'),0) recoveries
       FROM payroll_draft_employees p JOIN draft d ON p.draft_id=d.id WHERE p.company_id=$1
     ), bonus AS (

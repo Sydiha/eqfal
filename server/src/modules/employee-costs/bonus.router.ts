@@ -267,6 +267,9 @@ bonusRouter.get('/employee-bonuses',
             GROUP BY l.id
           ) paid ON x.kind='payroll'
           WHERE x.company_id=e.company_id AND x.entitlement_id=e.id
+            -- A corrected payment and what undid it leave no trace on the balance.
+            AND NOT EXISTS (SELECT 1 FROM journal_entries undone WHERE undone.company_id=x.company_id AND undone.status='posted'
+              AND (undone.reversal_of_journal_id=x.journal_id OR (undone.id=x.journal_id AND undone.reversal_of_journal_id IS NOT NULL)))
         ) b ON true
         WHERE e.company_id=$1
         ORDER BY e.period_start DESC,p.display_name,e.id
@@ -488,7 +491,7 @@ bonusRouter.post('/employee-bonuses/:id/bank-reversals',
         const original=(await client.query<{ account_id:string; transaction_date:string; created_by:string; payroll_journal_id:string|null; employee_id:string; net:string|null }>(`
           SELECT r.liability_account_id account_id,COALESCE(t.transaction_date,paid.last_paid)::text transaction_date,
             b.created_by,e.employee_id,CASE WHEN b.kind='payroll' THEN j.id END payroll_journal_id,
-            (line.salary+line.allowances+line.bonus+line.overtime-line.deductions-COALESCE(recovery.amount,0))::text net
+            (line.salary+line.allowances+line.bonus+line.overtime+line.prior_period_earnings-line.deductions-COALESCE(recovery.amount,0))::text net
           FROM employee_bonus_balance_entries b
           JOIN employee_bonus_recognitions r USING(company_id,entitlement_id)
           JOIN employee_bonus_entitlements e ON e.company_id=b.company_id AND e.id=b.entitlement_id

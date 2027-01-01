@@ -13,8 +13,10 @@ export type JournalRow = { role?: string; account: AccountRef; debit: string; cr
 export type RequiredRestatement = { fiscal_year_id: string; name: string; balances: JournalRow[] };
 type Blocker = { code: string; message: string; details: Record<string, string> | null };
 type Disposal = { accounting_date: string; journal_entry_id: string | null; journal_status: string | null; blocker?: Blocker | null; gain_loss?: string; result_category?: string | null; excess_depreciation?: { total: string; entries: unknown[] }; lines?: JournalRow[]; required_restatements?: RequiredRestatement[] };
-type Correction = { id: string; cost_before: string; cost_after: string; accounting_date: string; reason: string };
+type Correction = { id: string; cost_before: string; cost_after: string; accounting_date: string; reason: string } & Partial<Record<'life_before' | 'life_after', number | null>> & Partial<Record<'residual_before' | 'residual_after' | 'start_before' | 'start_after' | 'estimate_error_evidence', string | null>>;
+type Estimates = { life_before: number; life_after: number; residual_before: string; residual_after: string; start_before: string; start_after: string };
 type CorrectionPreview = {
+  estimates?: Estimates | null;
   cost_before: string; cost_after: string; accumulated_before: string; accumulated_after: string; prior_period_amount: string; required_restatements: RequiredRestatement[];
   depreciation: Array<{ fiscal_year_id: string; name: string; closed: boolean; charged: string; correct: string; correction: string }>;
 };
@@ -178,21 +180,36 @@ export function AssetDisposalJournal({ assetId, accounts, canPost, canWithdraw, 
   </section>;
 }
 
+/** The figures of a correction that changed, in words. */
+function estimateChanges(x: Estimates, a: (key: string, values?: Record<string, unknown>) => string): Array<{ label: string; before: string; after: string }> {
+  return [
+    { label: a('figureLife'), before: String(x.life_before), after: String(x.life_after) },
+    { label: a('figureResidual'), before: formatMoney(x.residual_before), after: formatMoney(x.residual_after) },
+    { label: a('figureStart'), before: x.start_before, after: x.start_after },
+  ].filter((y) => y.before !== y.after);
+}
+
 export function AssetCostCorrection({ assetId, accounts, canPost, canViewRestatements, request, moneyError, suggestedCost, onDone, onClose }: {
   assetId: string; accounts: AssetAccount[]; canPost: boolean; canViewRestatements: boolean; request: AssetRequest; moneyError: string; suggestedCost: string | null; onDone: () => Promise<void>; onClose: () => void;
 }) {
   const { t, a } = useLabels(), message = useAssetError();
-  const [preview, setPreview] = useState<CorrectionPreview | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false), [cost, setCost] = useState(suggestedCost ?? ''), [material, setMaterial] = useState(false);
+  const [preview, setPreview] = useState<CorrectionPreview | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false), [cost, setCost] = useState(suggestedCost ?? ''), [life, setLife] = useState(''), [residual, setResidual] = useState(''), [start, setStart] = useState(''), [checked, setChecked] = useState<Record<string, unknown>>({}), [material, setMaterial] = useState(false);
   const run = async (work: () => Promise<void>) => { setBusy(true); setError(''); try { await work(); } catch (x) { setError(message(x)); } finally { setBusy(false); } };
   const check = (e: FormEvent) => {
     e.preventDefault(); setPreview(null);
-    const value = normalizeMoneyInput(cost, { maxWholeDigits: 16, allowZero: false }); if (value === null) { setError(moneyError); return; }
-    void run(async () => setPreview(await (await request(`/api/assets/${assetId}/cost-corrections/preview`, json({ new_cost: value }))).json() as CorrectionPreview));
+    // Only what was entered is sent; the server keeps every other figure of the asset.
+    const value = cost.trim() ? normalizeMoneyInput(cost, { maxWholeDigits: 16, allowZero: false }) : undefined, rest = residual.trim() ? normalizeMoneyInput(residual, { maxWholeDigits: 16, allowZero: true }) : undefined;
+    if (value === null || rest === null) { setError(moneyError); return; }
+    const months = life.trim() ? Number(life) : undefined;
+    if (months !== undefined && (!Number.isInteger(months) || months < 1 || months > 1200)) { setError(a('lifeInvalid')); return; }
+    const body = { ...(value ? { new_cost: value } : {}), ...(months ? { new_useful_life_months: months } : {}), ...(rest !== undefined ? { new_residual_value: rest } : {}), ...(start ? { new_depreciation_start_date: start } : {}) };
+    if (!Object.keys(body).length) { setError(a('enterOne')); return; }
+    void run(async () => { setPreview(await (await request(`/api/assets/${assetId}/cost-corrections/preview`, json(body))).json() as CorrectionPreview); setChecked(body); });
   };
   const post = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault(); const form = new FormData(e.currentTarget);
     void run(async () => {
-      await request(`/api/assets/${assetId}/cost-corrections`, json({ new_cost: preview!.cost_after, reason: text(form, 'reason'), accounting_date: text(form, 'date'), restatement_ids: restatements(form), ...priorPeriod(form) }));
+      await request(`/api/assets/${assetId}/cost-corrections`, json({ ...checked, ...(preview!.estimates ? { estimate_error_evidence: text(form, 'evidence') } : {}), reason: text(form, 'reason'), accounting_date: text(form, 'date'), restatement_ids: restatements(form), ...priorPeriod(form) }));
       await onDone();
     });
   };
@@ -201,14 +218,20 @@ export function AssetCostCorrection({ assetId, accounts, canPost, canViewRestate
     <div className="fa-card__head"><h3>{a('correctTitle')}</h3><button type="button" className="fa-ghost" onClick={onClose}>{a('close')}</button></div>
     <p className="fa-note">{a('correctHint')}</p>
     {error && <WorkspaceState tone="error">{error}</WorkspaceState>}
-    <form className="form-grid fa-form" onSubmit={check}><label>{a('newCost')}<input required inputMode="decimal" value={cost} onChange={(e) => { setCost(e.target.value); setPreview(null); }} /></label>
+    <form className="form-grid fa-form" onSubmit={check}><label>{a('newCost')}<input inputMode="decimal" value={cost} onChange={(e) => { setCost(e.target.value); setPreview(null); }} /></label>
+      <label>{a('newLife')}<input inputMode="numeric" value={life} onChange={(e) => { setLife(e.target.value); setPreview(null); }} /></label>
+      <label>{a('newResidual')}<input inputMode="decimal" value={residual} onChange={(e) => { setResidual(e.target.value); setPreview(null); }} /></label>
+      <label>{a('newStart')}<DateInput value={start} onChange={(iso) => { setStart(iso); setPreview(null); }} /></label>
+      <p className="fa-note fa-span">{a('estimateHint')}</p>
       <div className="modal-actions"><button className="fa-ghost" disabled={busy}>{a('check')}</button></div></form>
     {preview && <>
-      <dl className="fa-grid2">{line(a('costBefore'), <Money>{preview.cost_before}</Money>)}{line(a('costAfter'), <Money>{preview.cost_after}</Money>)}{line(a('accumulatedBefore'), <Money>{preview.accumulated_before}</Money>)}{line(a('accumulatedAfter'), <Money>{preview.accumulated_after}</Money>)}</dl>
+      <dl className="fa-grid2">{line(a('costBefore'), <Money>{preview.cost_before}</Money>)}{line(a('costAfter'), <Money>{preview.cost_after}</Money>)}{line(a('accumulatedBefore'), <Money>{preview.accumulated_before}</Money>)}{line(a('accumulatedAfter'), <Money>{preview.accumulated_after}</Money>)}
+        {preview.estimates && estimateChanges(preview.estimates, a).map((x) => <div className="fa-field" key={x.label}><dt>{x.label}</dt><dd>{a('fromTo', x)}</dd></div>)}</dl>
       {preview.depreciation.length > 0 && <div className="fa-table fa-table--fit" role="region" aria-label={a('correction')} tabIndex={0}><table><thead><tr><th>{a('year')}</th><th>{a('charged')}</th><th>{a('correct')}</th><th>{a('correction')}</th></tr></thead>
         <tbody>{preview.depreciation.map((x) => <tr key={x.fiscal_year_id}><td>{x.name}{x.closed ? ` (${a('closedYear')})` : ''}</td><td><Money>{x.charged}</Money></td><td><Money>{x.correct}</Money></td><td><Money>{x.correction}</Money></td></tr>)}</tbody></table></div>}
       {canPost && <form className="form-grid fa-form" onSubmit={post} onChange={(e) => setMaterial(new FormData(e.currentTarget).get('materiality') === 'material')}>
         <label>{a('accountingDate')}<DateInput name="date" required defaultValue={operationalToday()} /></label><label>{t('assets.reason')}<input name="reason" required maxLength={1000} /></label>
+        {preview.estimates && <label className="fa-span">{a('evidence')}<textarea name="evidence" required minLength={10} maxLength={2000} rows={3} /></label>}
         {prior && <PriorPeriodFields accounts={accounts} />}
         {prior && material && <RestatementFields required={preview.required_restatements} request={request} canView={canViewRestatements} />}
         <div className="modal-actions"><button className="fa-primary" disabled={busy}>{a('postCorrection')}</button></div></form>}
@@ -221,7 +244,7 @@ export function AssetCostHistory({ assetId, request, version }: { assetId: strin
   useEffect(() => { let live = true; void request(`/api/assets/${assetId}/cost-corrections`).then((r) => r.json()).then((body: { corrections?: Correction[] }) => { if (live) setRows(body.corrections ?? []); }).catch(() => { if (live) setRows([]); }); return () => { live = false; }; }, [assetId, version]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!rows.length) return null;
   return <section className="fa-card" aria-label={a('history')}><div className="fa-card__head"><h3>{a('history')}</h3></div>
-    <ul className="fa-list">{rows.map((x) => <li key={x.id}>{a('historyLine', { date: x.accounting_date, before: formatMoney(x.cost_before), after: formatMoney(x.cost_after), reason: x.reason })}</li>)}</ul></section>;
+    <ul className="fa-list">{rows.map((x) => <li key={x.id}>{a('historyLine', { date: x.accounting_date, before: formatMoney(x.cost_before), after: formatMoney(x.cost_after), reason: x.reason })}{x.life_before != null && x.estimate_error_evidence && <><br /><span className="fa-muted">{estimateChanges(x as unknown as Estimates, a).map((y) => a('figureChange', y)).join('. ')}. {x.estimate_error_evidence}</span></>}</li>)}</ul></section>;
 }
 
 /** What part of a purchase document becomes the asset cost, before the asset is created from it. */

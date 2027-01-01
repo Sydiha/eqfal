@@ -33,10 +33,11 @@ export class VatCorrectionService {
   async overview(companyId: string, start: string, end: string) {
     const integrity = await loadVatLedgerIntegrity(this.db, companyId, start, end);
     const corrections = (await this.db.query(
-      `SELECT c.id,c.accounting_date::text,c.output_vat_amount::text,c.input_vat_amount::text,c.reason,c.prior_period_materiality,c.journal_entry_id,c.created_at,COALESCE(u.display_name,u.email) created_by_name,
+      `SELECT c.id,c.accounting_date::text,c.output_vat_amount::text,c.input_vat_amount::text,c.reason,c.prior_period_materiality,c.journal_entry_id,c.created_at,k.reversal_journal_id,k.reversal_date::text,k.reason reversal_reason,COALESCE(u.display_name,u.email) created_by_name,
               COALESCE(d.original_filename,i.internal_number::text,n.external_number,j.reference,j.description) subject_label,a.code offset_code,a.name offset_name,a.name_ar offset_name_ar,a.name_en offset_name_en
          FROM vat_corrections c JOIN users u ON u.id=c.created_by LEFT JOIN documents d ON d.id=c.document_id AND d.company_id=c.company_id LEFT JOIN invoices i ON i.id=c.invoice_id AND i.company_id=c.company_id
          LEFT JOIN invoice_adjustments n ON n.id=c.invoice_adjustment_id AND n.company_id=c.company_id LEFT JOIN journal_entries j ON j.id=c.subject_journal_id AND j.company_id=c.company_id
+         LEFT JOIN posted_source_corrections k ON k.company_id=c.company_id AND k.source_type='vat_correction' AND k.source_id=c.id
          LEFT JOIN accounts a ON a.id=COALESCE(c.retained_earnings_account_id,c.offset_account_id) AND a.company_id=c.company_id
         WHERE c.company_id=$1 AND c.accounting_date BETWEEN $2::date AND $3::date ORDER BY c.created_at DESC,c.id`, [companyId, start, end])).rows;
     return { applicable: integrity !== null, integrity: integrity && integrityView(integrity), corrections };
@@ -58,7 +59,7 @@ export class VatCorrectionService {
       invoice_adjustment: "j.source_type='invoice_adjustment' AND j.source_id=$2",
       invoice: "j.source_type='obligation' AND j.source_id IN (SELECT o.id FROM obligations o WHERE o.company_id=$1 AND o.invoice_id=$2)",
       document: `(j.source_type='obligation' AND j.source_id IN (SELECT o.id FROM obligations o WHERE o.company_id=$1 AND o.document_id=$2 AND o.corrected_on IS NULL))
-        OR (j.source_type='custody_allocation' AND j.source_id IN (SELECT x.id FROM custody_document_allocations x WHERE x.company_id=$1 AND x.document_id=$2)) OR (j.source_type='personal_payment' AND j.source_id IN (SELECT q.id FROM personal_payments q WHERE q.company_id=$1 AND q.document_id=$2))` }[type];
+        OR (j.source_type='custody_allocation' AND j.source_id IN (SELECT x.id FROM custody_document_allocations x WHERE x.company_id=$1 AND x.document_id=$2)) OR (j.source_type='personal_payment' AND j.source_id IN (SELECT q.id FROM personal_payments q WHERE q.company_id=$1 AND q.document_id=$2 AND q.status='approved'))` }[type];
     return (await client.query<{ id: string; code: string }>(
       `SELECT a.id,a.code,a.name,a.name_ar,a.name_en,a.account_type FROM accounts a WHERE a.company_id=$1 AND a.is_active AND a.cash_role='non_cash' AND NOT EXISTS(SELECT 1 FROM vat_accounts v WHERE v.company_id=a.company_id AND v.account_id=a.id)
           AND NOT EXISTS(SELECT 1 FROM bank_account_ledger_links b WHERE b.company_id=a.company_id AND b.account_id=a.id)

@@ -45,7 +45,7 @@ const INSTALLMENT_COLUMNS = `i.id,i.plan_id,i.advance_id,i.employee_id,i.due_mon
  i.net_available_amount::text,i.proposed_amount::text,i.limited_by,i.reason,i.created_by,i.created_at::text,i.updated_by,i.updated_at::text${RECOVERY_COLUMNS}`;
 /** Same freeze rule as guard_employee_advance_installment (138). */
 const NOT_FROZEN = `NOT EXISTS(SELECT 1 FROM payroll_employee_advance_recoveries r WHERE r.company_id=i.company_id AND r.installment_id=i.id AND r.status IN('reserved','posted'))
- AND NOT EXISTS(SELECT 1 FROM payroll_drafts d WHERE d.company_id=i.company_id AND d.period_month=i.due_month AND d.status<>'draft')`;
+ AND NOT EXISTS(SELECT 1 FROM payroll_drafts d WHERE d.company_id=i.company_id AND d.period_month=i.due_month AND d.status NOT IN ('draft','reversed'))`;
 /** Recognized advance balance, same derivation as the salary advance list (126 corrections included). */
 const BALANCE = `a.amount-COALESCE((SELECT sum(r.amount) FROM payroll_employee_advance_recoveries r WHERE r.company_id=a.company_id AND r.advance_id=a.id AND r.status='posted'),0)
  +COALESCE((SELECT sum(c.amount) FROM payroll_recovery_corrections c JOIN payroll_employee_advance_recoveries r ON r.id=c.recovery_id AND r.company_id=c.company_id WHERE c.company_id=a.company_id AND r.advance_id=a.id AND c.status='posted'),0)`;
@@ -285,7 +285,7 @@ export class AdvanceInstallmentPlanService {
         RETURNING i.due_month::text`,
       [company, plan.advance_id, planId, months, plan.method === 'fixed' ? plan.fixed_amount : null, actor])).rows.map(r => r.due_month).sort();
       const existing = new Set((await c.query<{ due_month: string }>('SELECT due_month::text FROM employee_advance_installments WHERE company_id=$1 AND advance_id=$2 AND due_month=ANY($3::date[])', [company, plan.advance_id, months])).rows.map(r => r.due_month));
-      const locked = new Set((await c.query<{ period_month: string }>("SELECT period_month::text FROM payroll_drafts WHERE company_id=$1 AND period_month=ANY($2::date[]) AND status<>'draft'", [company, months])).rows.map(r => r.period_month));
+      const locked = new Set((await c.query<{ period_month: string }>("SELECT period_month::text FROM payroll_drafts WHERE company_id=$1 AND period_month=ANY($2::date[]) AND status NOT IN ('draft','reversed')", [company, months])).rows.map(r => r.period_month));
       const toCreate = months.filter(m => !existing.has(m) && !locked.has(m));
       const adoptedSet = new Set(adopted);
       const agreed = plan.method === 'fixed' ? plan.fixed_amount : null;
@@ -316,7 +316,7 @@ export class AdvanceInstallmentPlanService {
         EXISTS(SELECT 1 FROM payroll_employee_advance_recoveries r WHERE r.company_id=i.company_id AND r.installment_id=i.id AND r.status='selected') selected
       FROM employee_advance_installments i JOIN employee_advance_installment_plans p ON p.id=i.plan_id AND p.company_id=i.company_id
       WHERE i.company_id=$1 AND i.advance_id=$2 AND i.due_month=ANY($3::date[]) ORDER BY i.due_month`, [company, plan.advance_id, months])).rows;
-    const locked = new Set((await this.db.query<{ period_month: string }>("SELECT period_month::text FROM payroll_drafts WHERE company_id=$1 AND period_month=ANY($2::date[]) AND status<>'draft'", [company, months])).rows.map(r => r.period_month));
+    const locked = new Set((await this.db.query<{ period_month: string }>("SELECT period_month::text FROM payroll_drafts WHERE company_id=$1 AND period_month=ANY($2::date[]) AND status NOT IN ('draft','reversed')", [company, months])).rows.map(r => r.period_month));
     const byMonth = new Map(rows.map(r => [r.due_month, r]));
     const adoptable = rows.filter(r => r.plan_id !== planId && ['cancelled', 'superseded'].includes(r.plan_status) && !r.frozen && !r.selected);
     const resetDeferred = adoptable.filter(r => r.status === 'deferred').map(r => r.due_month);
@@ -343,7 +343,7 @@ export class AdvanceInstallmentPlanService {
       if ((await c.query("SELECT 1 FROM payroll_employee_advance_recoveries r JOIN employee_advance_installments i ON i.id=r.installment_id AND i.company_id=r.company_id WHERE r.company_id=$1 AND i.advance_id=$2 AND i.due_month=$3 AND r.status='posted'", [company, peek.advance_id, dueMonth])).rowCount) {
         throw installmentError(409, 'ADVANCE_INSTALLMENT_ALREADY_RECOVERED', 'This installment was already recovered by posted payroll');
       }
-      if ((await c.query("SELECT 1 FROM payroll_drafts WHERE company_id=$1 AND period_month=$2 AND status<>'draft'", [company, dueMonth])).rowCount) {
+      if ((await c.query("SELECT 1 FROM payroll_drafts WHERE company_id=$1 AND period_month=$2 AND status NOT IN ('draft','reversed')", [company, dueMonth])).rowCount) {
         throw installmentError(409, 'ADVANCE_INSTALLMENT_FROZEN', 'Payroll for this month is no longer editable; return it to draft through payroll first');
       }
       if (row) {

@@ -3,7 +3,7 @@ import i18n from '../i18n';
 import ar from '../i18n/locales/ar';
 import en from '../i18n/locales/en';
 import { PAYMENT_CORRECTION_ERROR_CODES } from '../i18n/locales/paymentCorrections';
-import { CorrectPostedSource } from '../components/CorrectPostedSource';
+import { CORRECTABLE_SOURCES, CorrectPostedSource } from '../components/CorrectPostedSource';
 import { CounterpartyBalances } from '../components/CounterpartyBalances';
 import { InvoiceNotes } from '../components/InvoiceNotes';
 import { fireEvent, render, screen, waitFor, within } from './test-utils';
@@ -44,6 +44,20 @@ describe('Correction of a posted entry', () => {
     fireEvent.click(screen.getByRole('button', { name: 'تصحيح هذا القيد' })); expect(screen.queryByRole('checkbox')).toBeNull();
     fireEvent.change(screen.getByLabelText('السبب'), { target: { value: 'خطأ' } }); fireEvent.click(screen.getByRole('button', { name: 'ترحيل القيد العكسي' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('توجد دفعات مرتبطة'); expect(calls[0]!.body).toEqual({ reason: 'خطأ' });
+  });
+  it('reverses a payroll run with a longer reason, explains it, and may prepare the month again', async () => {
+    stub({}, () => [{ reversal_date: '2026-04-30' }, 201]);
+    render(<CorrectPostedSource journalId="j1" sourceType="payroll" onCorrected={vi.fn()} onUnauthorized={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Correct this entry' })); expect(screen.getByText(/record the difference in a later run/)).toBeInTheDocument();
+    const reason = screen.getByLabelText('Reason (at least 10 characters)'), confirm = screen.getByRole('button', { name: 'Post the reversal' });
+    fireEvent.change(reason, { target: { value: 'Too short' } }); expect(confirm).toBeDisabled();
+    fireEvent.change(reason, { target: { value: 'Wrong overtime' } }); expect(screen.getByRole('checkbox', { name: /Prepare the month again/ })).toBeChecked(); fireEvent.click(confirm);
+    await screen.findByRole('status'); expect(calls[0]!.body).toEqual({ reason: 'Wrong overtime', replace: true });
+  });
+  it('covers the remaining posted sources, and leaves invoices and depreciation to their own corrections', () => {
+    for (const source of CORRECTABLE_SOURCES) for (const l of [en, ar]) expect((l.paymentCorrections as Record<string, string>)[`source_${source}`], source).toBeTruthy();
+    for (const source of ['personal_payment', 'personal_payment_reimbursement', 'payroll', 'payroll_settlement', 'asset_disposal', 'vat_correction']) expect(CORRECTABLE_SOURCES).toContain(source);
+    for (const source of ['invoice', 'asset_depreciation']) expect(CORRECTABLE_SOURCES).not.toContain(source);
   });
   it('has every server refusal in both languages', () => {
     for (const code of PAYMENT_CORRECTION_ERROR_CODES) for (const l of [en, ar]) expect((l.errors as Record<string, unknown>)[code], code).toBeTruthy();

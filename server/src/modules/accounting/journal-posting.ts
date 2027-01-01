@@ -225,7 +225,7 @@ export async function postJournalInTransaction(
       JOIN bank_transactions t ON t.id=p.bank_transaction_id AND t.company_id=p.company_id
       JOIN bank_account_ledger_links b ON b.company_id=t.company_id AND b.bank_account_id=t.bank_account_id
         AND b.valid_from<=t.transaction_date AND (b.valid_to IS NULL OR b.valid_to>=t.transaction_date)
-      WHERE p.id=$3 AND p.company_id=$1 AND p.journal_entry_id=$2 AND t.transaction_date=$4::date
+      WHERE p.id=$3 AND p.company_id=$1 AND p.journal_entry_id=$2 AND COALESCE(p.posting_date,t.transaction_date)=$4::date
         AND b.account_id<>original.account_id
         AND (SELECT COUNT(*) FROM journal_lines l WHERE l.company_id=$1 AND l.journal_entry_id=$2)=2
         AND EXISTS(SELECT 1 FROM journal_lines l WHERE l.company_id=$1 AND l.journal_entry_id=$2 AND l.account_id=original.account_id AND l.debit=p.amount AND l.credit=0)

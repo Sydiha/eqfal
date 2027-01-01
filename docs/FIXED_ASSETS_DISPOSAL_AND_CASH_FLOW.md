@@ -22,6 +22,12 @@ Recoverable VAT is excluded from cost; non-recoverable VAT is part of it. A docu
 2. Depreciation already posted is recalculated per fiscal year and corrected in the same transaction as the register.
 3. An effect on a closed year needs a recorded materiality assessment. Not material: current year. Material: retained earnings **and** an approved restatement (comparative figures) for every closed year affected; the statement of changes in equity shows the restated opening balance.
 
+**Useful life, residual value and start date (migration 157).** Depreciation is never reversed directly. Two different cases:
+- *Error*: the figure was wrong when it was entered, and the right one was already known or available (IAS 8.5, 8.41). "Correct an error" recalculates every posted month, corrects the difference as in steps 2 and 3 above, and needs the written evidence of the error.
+- *Change in estimate*: new information (IAS 8.36-38). It is approved in the depreciation policy screen and changes the coming months only.
+
+An error cannot be corrected this way when the asset came with opening accumulated depreciation, when the start is before the first fiscal year, when an approved change in estimate took effect before that start, or against the approved policy of the category.
+
 "Compare with the ledger" on the fixed assets page lists register, ledger and difference per account.
 
 ## 5. Cash flow statement (IAS 7)
@@ -39,4 +45,5 @@ The package reports the cash flow section as blocked, with its reasons, whenever
 ## 8. Known limits
 - Money collected in a period that ended before the disposal was posted (a deposit, for example) stays operating.
 - Collections posted as manual journals cannot be traced to a disposal and follow the category of their account.
-- A credit note issued after the disposal does not change the posted gain or loss; the disposal entry cannot be reversed yet (G-08).
+- A posted disposal is reversed inside its open fiscal year (PAYMENT_CORRECTIONS.md). Receipts of the sale that were already collected show as operating until the asset is disposed of again.
+- A credit or debit note after the disposal is recorded in the period of the note in other income or other expense; the posted gain or loss does not change (PURCHASE_LINES_AND_SELF_ASSESSED_VAT.md).

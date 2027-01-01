@@ -9,7 +9,7 @@ import {
 import { assertAccountingDateWritable } from '../monthly-close/accounting-period.guard';
 import { pendingLineAssetCost } from '../invoices/purchase-lines';
 import { AssetRuleError } from './asset-rule-error';
-import { cents, effective, insertPendingRows, loadApprovedChanges, loadEntries, money, replaySchedule, runBalances, signedCents } from './depreciation-schedule';
+import { cents, effective, insertPendingRows, loadEntries, money, restoredSchedule, runBalances, signedCents } from './depreciation-schedule';
 
 export type DisposalInput = {
   type: 'sale' | 'scrap_write_off' | 'other'; date: string; proceeds: string; reason: string; saleDocumentId: string | null; obligationId: string | null; cashAccountId: string | null;
@@ -53,7 +53,7 @@ export async function postSourceJournal(
  */
 export async function postDepreciationAdjustment(
   client: PoolClient, companyId: string, actor: string,
-  input: { assetId: string; reference: string; label: string; date: string; owner: { disposal_id: string } | { cost_correction_id: string }; parts: Array<{ entry_id: string; amount: bigint; prior: boolean }>;
+  input: { assetId: string; reference: string; label: string; date: string; owner: { disposal_id: string } | { cost_correction_id: string } | { source_correction_id: string }; parts: Array<{ entry_id: string; amount: bigint; prior: boolean }>;
     accounts: { accumulated: string; expense: string; retained: string | null } },
 ) {
   const total = input.parts.reduce((sum, x) => sum + x.amount, 0n), retained = input.accounts.retained ? input.parts.filter((x) => x.prior).reduce((sum, x) => sum + x.amount, 0n) : 0n;
@@ -64,8 +64,8 @@ export async function postDepreciationAdjustment(
   const journal = await postSourceJournal(client, companyId, actor,
     { date: input.date, description: `${input.label}: ${input.reference}`, reference: input.reference, sourceType: 'asset_depreciation_adjustment', sourceId: id, lines }, { depreciationAdjustmentId: id },
     async (journalId) => {
-      await client.query('INSERT INTO asset_depreciation_adjustments(id,company_id,asset_id,disposal_id,cost_correction_id,accounting_date,amount,journal_entry_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
-        [id, companyId, input.assetId, 'disposal_id' in input.owner ? input.owner.disposal_id : null, 'cost_correction_id' in input.owner ? input.owner.cost_correction_id : null, input.date, money(total), journalId, actor]);
+      await client.query('INSERT INTO asset_depreciation_adjustments(id,company_id,asset_id,disposal_id,cost_correction_id,accounting_date,amount,journal_entry_id,created_by,source_correction_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+        [id, companyId, input.assetId, 'disposal_id' in input.owner ? input.owner.disposal_id : null, 'cost_correction_id' in input.owner ? input.owner.cost_correction_id : null, input.date, money(total), journalId, actor, 'source_correction_id' in input.owner ? input.owner.source_correction_id : null]);
       for (const part of input.parts) await client.query('INSERT INTO asset_depreciation_adjustment_lines(company_id,adjustment_id,depreciation_entry_id,amount) VALUES($1,$2,$3,$4)', [companyId, id, part.entry_id, money(part.amount)]);
     });
   await new AuditLogRepository().logEvent({ company_id: companyId, actor_user_id: actor, action: 'asset.depreciation.adjust', entity_type: 'fixed_asset', entity_id: input.assetId, before_data: null,
@@ -285,12 +285,9 @@ export class AssetDisposalService {
     });
   }
   private async restoreSchedule(client: PoolClient, companyId: string, asset: AssetRow): Promise<number> {
-    if (!asset.useful_life_months || !asset.depreciation_start_date) return 0;
-    const existing = await loadEntries(client, companyId, asset.id), last = existing[existing.length - 1]?.period_end ?? '';
-    const schedule = replaySchedule({ cost: asset.acquisition_cost, residual: asset.residual_value, opening: asset.opening_accumulated_depreciation, life: asset.useful_life_months, start: asset.depreciation_start_date }, await loadApprovedChanges(client, companyId, asset.id));
-    const rows = schedule?.filter((x) => x.periodEnd > last);
-    const charged = existing.reduce((sum, x) => sum + effective(x), 0n), expected = schedule?.filter((x) => x.periodEnd <= last).reduce((sum, x) => sum + cents(x.amount)!, 0n);
-    if (!rows || charged !== expected) throw rule('ASSET_SCHEDULE_NOT_REPRODUCIBLE', 'The depreciation schedule before the disposal cannot be rebuilt exactly');
+    const rows = await restoredSchedule(client, companyId, asset);
+    if (!rows) throw rule('ASSET_SCHEDULE_NOT_REPRODUCIBLE', 'The depreciation schedule before the disposal cannot be rebuilt exactly');
+    const charged = (await loadEntries(client, companyId, asset.id)).reduce((sum, x) => sum + effective(x), 0n);
     await insertPendingRows(client, companyId, asset.id, runBalances(cents(asset.acquisition_cost)!, cents(asset.opening_accumulated_depreciation)! + charged, rows.map((x) => ({ ...x, amount: cents(x.amount)! }))));
     return rows.length;
   }

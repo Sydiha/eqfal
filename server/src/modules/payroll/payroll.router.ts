@@ -10,7 +10,8 @@ import { PayrollSettlementError, PayrollSettlementService } from './payroll-sett
 import { hasPrivilegedFinancialAuthority } from '../memberships/privileged-financial-authority';
 import { AccountingPeriodClosedError, assertAccountingDateWritable } from '../monthly-close/accounting-period.guard';
 import { PayrollRecoveryCorrectionError,PayrollRecoveryCorrectionService } from './payroll-recovery-correction';
-import { AdvanceRecoveryPolicyError,assertDraftRecoveriesApprovable,assertEmployeeRecoveriesWithinPolicy,confirmProposals,findStaleProposals,proposeForEmployee } from './advance-recovery-proposal';
+import { addDifference,listDifferences } from './payroll-difference';
+import { cents as signedCents,AdvanceRecoveryPolicyError,assertDraftRecoveriesApprovable,assertEmployeeRecoveriesWithinPolicy,confirmProposals,findStaleProposals,proposeForEmployee } from './advance-recovery-proposal';
 
 export const payrollRouter=Router();
 const month=/^\d{4}-(0[1-9]|1[0-2])-01$/;
@@ -38,13 +39,13 @@ const canSelectRecovery=(q:Request)=>getAuthenticatedContext(q)!.capabilities.in
 const validMonth=(v:unknown):v is string=>typeof v==='string'&&month.test(v)&&!Number.isNaN(Date.parse(v));
 const summary=`SELECT d.id,d.period_month::text,d.currency_code,d.version,d.status,d.approved_at::text,
  u.email approved_by_email,d.created_at::text,d.updated_at::text,
- COALESCE(SUM(e.salary+e.allowances+e.bonus+e.overtime),0)::text gross_earnings,
+ COALESCE(SUM(e.salary+e.allowances+e.bonus+e.overtime+e.prior_period_earnings),0)::text gross_earnings,
  COALESCE(SUM(e.deductions),0)::text employee_deductions,
- COALESCE(SUM(e.employer_contributions),0)::text employer_contributions,
- COALESCE(SUM(e.salary+e.allowances+e.bonus+e.overtime-e.deductions-COALESCE((SELECT sum(r.amount) FROM payroll_employee_advance_recoveries r WHERE r.company_id=e.company_id AND r.draft_id=e.draft_id AND r.employee_id=e.employee_id AND r.status IN('selected','reserved','posted')),0)),0)::text net_payable
+ COALESCE(SUM(e.employer_contributions+e.prior_period_employer),0)::text employer_contributions,
+ COALESCE(SUM(e.salary+e.allowances+e.bonus+e.overtime+e.prior_period_earnings-e.deductions-COALESCE((SELECT sum(r.amount) FROM payroll_employee_advance_recoveries r WHERE r.company_id=e.company_id AND r.draft_id=e.draft_id AND r.employee_id=e.employee_id AND r.status IN('selected','reserved','posted')),0)),0)::text net_payable
  FROM payroll_drafts d LEFT JOIN payroll_draft_employees e ON e.draft_id=d.id AND e.company_id=d.company_id
  LEFT JOIN users u ON u.id=d.approved_by
- WHERE d.company_id=$1 AND d.period_month=$2 GROUP BY d.id,u.email`;
+ WHERE d.company_id=$1 AND d.period_month=$2 AND d.status<>'reversed' GROUP BY d.id,u.email`;
 async function detail(q:Request,s:Response,period:string){
  const eligibility=(await pool!.query<{eligible:boolean}>(`SELECT
    (SELECT count(*)=1 AND bool_and(f.status='open') FROM fiscal_years f WHERE f.company_id=$1 AND $2::date BETWEEN f.start_date AND f.end_date)
@@ -53,9 +54,9 @@ async function detail(q:Request,s:Response,period:string){
  const draft=(await pool!.query(summary,[company(q),period])).rows[0]??null;
  const available_employees=(await pool!.query('SELECT id,employee_number,display_name,is_active FROM employees WHERE company_id=$1 ORDER BY employee_number,id',[company(q)])).rows;
  if(!draft){s.json({draft:null,employees:[],available_employees,period_eligibility:{eligible:eligibility}});return;}
- let employees=(await pool!.query(`SELECT p.id,p.employee_id,e.employee_number,e.display_name,p.version,p.salary::text,p.allowances::text,COALESCE(p.legacy_allowances,p.allowances)::text legacy_allowances,p.housing_allowance::text,p.transportation_allowance::text,p.other_allowance::text,p.bonus::text,p.overtime::text,p.deductions::text,p.employer_contributions::text,
- (p.salary+p.allowances+p.bonus+p.overtime)::text gross_earnings,COALESCE((SELECT sum(r.amount) FROM payroll_employee_advance_recoveries r WHERE r.company_id=p.company_id AND r.draft_id=p.draft_id AND r.employee_id=p.employee_id AND r.status IN('selected','reserved','posted')),0)::text recovery_total,
- (p.salary+p.allowances+p.bonus+p.overtime-p.deductions-COALESCE((SELECT sum(r.amount) FROM payroll_employee_advance_recoveries r WHERE r.company_id=p.company_id AND r.draft_id=p.draft_id AND r.employee_id=p.employee_id AND r.status IN('selected','reserved','posted')),0))::text net_payable
+ let employees=(await pool!.query(`SELECT p.id,p.employee_id,e.employee_number,e.display_name,p.version,p.salary::text,p.allowances::text,COALESCE(p.legacy_allowances,p.allowances)::text legacy_allowances,p.housing_allowance::text,p.transportation_allowance::text,p.other_allowance::text,p.bonus::text,p.overtime::text,p.deductions::text,p.employer_contributions::text,p.prior_period_earnings::text,p.prior_period_employer::text,
+ (p.salary+p.allowances+p.bonus+p.overtime+p.prior_period_earnings)::text gross_earnings,COALESCE((SELECT sum(r.amount) FROM payroll_employee_advance_recoveries r WHERE r.company_id=p.company_id AND r.draft_id=p.draft_id AND r.employee_id=p.employee_id AND r.status IN('selected','reserved','posted')),0)::text recovery_total,
+ (p.salary+p.allowances+p.bonus+p.overtime+p.prior_period_earnings-p.deductions-COALESCE((SELECT sum(r.amount) FROM payroll_employee_advance_recoveries r WHERE r.company_id=p.company_id AND r.draft_id=p.draft_id AND r.employee_id=p.employee_id AND r.status IN('selected','reserved','posted')),0))::text net_payable
  FROM payroll_draft_employees p JOIN employees e ON e.id=p.employee_id AND e.company_id=p.company_id WHERE p.company_id=$1 AND p.draft_id=$2 ORDER BY e.employee_number,e.id`,[company(q),draft.id])).rows;
  if(getAuthenticatedContext(q)!.capabilities.includes('payroll.employee_advance_recovery.view')){
   const recoveries=(await pool!.query(`SELECT employee_id,advance_id,amount::text,status,expires_at::text FROM payroll_employee_advance_recoveries WHERE company_id=$1 AND draft_id=$2 AND status IN('selected','reserved','posted') ORDER BY employee_id,advance_id`,[company(q),draft.id])).rows;
@@ -80,12 +81,12 @@ payrollRouter.put('/payroll/drafts/:id/employees/:employeeId',...write,route(asy
   if(draft.status!=='draft'){await c.query('ROLLBACK');return void error(s,'PAYROLL_ALREADY_APPROVED',409);}
   const employee=(await c.query('SELECT id FROM employees WHERE id=$1 AND company_id=$2 FOR SHARE',[q.params.employeeId,company(q)])).rows[0];
   if(!employee){await c.query('ROLLBACK');return void error(s,'PAYROLL_NOT_FOUND',404);}
-  const prior=(await c.query('SELECT version,salary::text,allowances::text,legacy_allowances::text,housing_allowance::text,transportation_allowance::text,other_allowance::text,bonus::text,overtime::text,deductions::text,employer_contributions::text FROM payroll_draft_employees WHERE draft_id=$1 AND company_id=$2 AND employee_id=$3 FOR UPDATE',[q.params.id,company(q),q.params.employeeId])).rows[0];
+  const prior=(await c.query('SELECT version,salary::text,allowances::text,legacy_allowances::text,housing_allowance::text,transportation_allowance::text,other_allowance::text,bonus::text,overtime::text,deductions::text,employer_contributions::text,prior_period_earnings::text,prior_period_employer::text FROM payroll_draft_employees WHERE draft_id=$1 AND company_id=$2 AND employee_id=$3 FOR UPDATE',[q.params.id,company(q),q.params.employeeId])).rows[0];
   if((prior?.version??0)!==b.version){await c.query('ROLLBACK');return void error(s,'PAYROLL_CONFLICT',409);}
   const legacy=prior?cents(prior.legacy_allowances??prior.allowances):0n;
   const allowances=legacy+cents(b.housing_allowance)+cents(b.transportation_allowance)+cents(b.other_allowance);
-  const gross=cents(b.salary)+allowances+cents(b.bonus)+cents(b.overtime);
-  if(allowances>maxMoney||gross<cents(b.deductions)){await c.query('ROLLBACK');return void error(s,'PAYROLL_INVALID');}
+  const gross=cents(b.salary)+allowances+cents(b.bonus)+cents(b.overtime)+signedCents(prior?.prior_period_earnings??'0');
+  if(allowances>maxMoney||gross<cents(b.deductions)||cents(b.employer_contributions)+signedCents(prior?.prior_period_employer??'0')<0n){await c.query('ROLLBACK');return void error(s,'PAYROLL_INVALID');}
   const linkedRecovery=(await c.query<{amount:string}>('SELECT COALESCE(sum(amount),0)::text amount FROM payroll_employee_advance_recoveries WHERE company_id=$1 AND draft_id=$2 AND employee_id=$3 AND status=\'selected\'',[company(q),q.params.id,q.params.employeeId])).rows[0]!.amount;
   if(gross<cents(b.deductions)+cents(linkedRecovery)){await c.query('ROLLBACK');return void error(s,'PAYROLL_RECOVERY_EXCEEDS_NET',409);}
   const stored={...b,allowances:decimal(allowances),legacy_allowances:decimal(legacy)};
@@ -111,7 +112,7 @@ payrollRouter.put('/payroll/drafts/:id/employees/:employeeId',...write,route(asy
 payrollRouter.put('/payroll/drafts/:id/employees/:employeeId/advance-recoveries',...write,requireCapability('payroll.employee_advance_recovery.select'),route(async(q,s)=>{
  const b=q.body;if(!uuid.test(q.params.id)||!uuid.test(q.params.employeeId)||!b||!(Object.keys(b).sort().join(',')==='recoveries,version'||(Object.keys(b).sort().join(',')==='confirm_replace_proposals,recoveries,version'&&typeof b.confirm_replace_proposals==='boolean'))||!Number.isInteger(b.version)||!Array.isArray(b.recoveries)||b.recoveries.some((x: any)=>!x||Object.keys(x).sort().join(',')!=='advance_id,amount'||!uuid.test(x.advance_id)||typeof x.amount!=='string'||!money.test(x.amount)||cents(x.amount)<=0n))return void error(s,'PAYROLL_INVALID');
  const c=await pool!.connect();try{await c.query('BEGIN');const d=(await c.query<{period_month:string;status:string}>('SELECT period_month::text,status FROM payroll_drafts WHERE id=$1 AND company_id=$2 FOR UPDATE',[q.params.id,company(q)])).rows[0];if(!d){await c.query('ROLLBACK');return void error(s,'PAYROLL_NOT_FOUND',404);}if(d.status!=='draft'){await c.query('ROLLBACK');return void error(s,'PAYROLL_ALREADY_APPROVED',409);}
- const line=(await c.query<{version:number;salary:string;allowances:string;bonus:string;overtime:string;deductions:string}>('SELECT version,salary::text,allowances::text,bonus::text,overtime::text,deductions::text FROM payroll_draft_employees WHERE company_id=$1 AND draft_id=$2 AND employee_id=$3 FOR UPDATE',[company(q),q.params.id,q.params.employeeId])).rows[0];if(!line||line.version!==b.version){await c.query('ROLLBACK');return void error(s,'PAYROLL_CONFLICT',409);}
+ const line=(await c.query<{version:number;salary:string;allowances:string;bonus:string;overtime:string;prior_period_earnings?:string;deductions:string}>('SELECT version,salary::text,allowances::text,bonus::text,overtime::text,prior_period_earnings::text,deductions::text FROM payroll_draft_employees WHERE company_id=$1 AND draft_id=$2 AND employee_id=$3 FOR UPDATE',[company(q),q.params.id,q.params.employeeId])).rows[0];if(!line||line.version!==b.version){await c.query('ROLLBACK');return void error(s,'PAYROLL_CONFLICT',409);}
  const ids=b.recoveries.map((x:any)=>x.advance_id);if(new Set(ids).size!==ids.length){await c.query('ROLLBACK');return void error(s,'PAYROLL_INVALID');}
  for(const x of b.recoveries){const a=(await c.query<{amount:string;employee_id:string;status:string}>('SELECT amount::text,employee_id,status FROM employee_salary_advances WHERE company_id=$1 AND id=$2 FOR UPDATE',[company(q),x.advance_id])).rows[0];if(!a||a.employee_id!==q.params.employeeId||a.status!=='issued'){await c.query('ROLLBACK');return void error(s,'PAYROLL_ADVANCE_INELIGIBLE',409);}const sums=(await c.query<{used:string}>('SELECT COALESCE(sum(amount) FILTER(WHERE status=\'posted\'),0)-COALESCE((SELECT sum(c.amount) FROM payroll_recovery_corrections c JOIN payroll_employee_advance_recoveries r ON r.id=c.recovery_id WHERE r.company_id=$1 AND r.advance_id=$2 AND c.status=\'posted\'),0) + COALESCE(sum(amount) FILTER(WHERE status=\'reserved\' AND expires_at>clock_timestamp()),0) used FROM payroll_employee_advance_recoveries WHERE company_id=$1 AND advance_id=$2',[company(q),x.advance_id])).rows[0]!;if(cents(sums.used)+cents(x.amount)>cents(a.amount)){await c.query('ROLLBACK');return void error(s,'PAYROLL_ADVANCE_BALANCE_EXCEEDED',409);}}
  // PR-C: automatic installment proposals are never replaced silently; the caller must confirm.
@@ -120,7 +121,7 @@ payrollRouter.put('/payroll/drafts/:id/employees/:employeeId/advance-recoveries'
  try{await assertEmployeeRecoveriesWithinPolicy(c,{company:company(q),draftId:q.params.id,month:d.period_month,employeeId:q.params.employeeId,recoveries:b.recoveries});}catch(e){await c.query('ROLLBACK');if(policyFailure(e,s))return;throw e;}
  await c.query("UPDATE payroll_employee_advance_recoveries SET status='released',ended_at=clock_timestamp(),end_reason='selection_replaced' WHERE company_id=$1 AND draft_id=$2 AND employee_id=$3 AND status='selected'",[company(q),q.params.id,q.params.employeeId]);
  for(const x of b.recoveries)await c.query("INSERT INTO payroll_employee_advance_recoveries(company_id,draft_id,employee_id,advance_id,amount,status,created_by) VALUES($1,$2,$3,$4,$5,'selected',$6)",[company(q),q.params.id,q.params.employeeId,x.advance_id,x.amount,getAuthenticatedContext(q)!.user.id]);
- const total=b.recoveries.reduce((v:any,x:any)=>v+cents(x.amount),0n);const gross=cents(line.salary)+cents(line.allowances)+cents(line.bonus)+cents(line.overtime);if(total+ cents(line.deductions)>gross){await c.query('ROLLBACK');return void error(s,'PAYROLL_INVALID');}
+ const total=b.recoveries.reduce((v:any,x:any)=>v+cents(x.amount),0n);const gross=cents(line.salary)+cents(line.allowances)+cents(line.bonus)+cents(line.overtime)+signedCents(line.prior_period_earnings??'0');if(total+ cents(line.deductions)>gross){await c.query('ROLLBACK');return void error(s,'PAYROLL_INVALID');}
  await c.query('UPDATE payroll_drafts SET version=version+1,updated_at=NOW() WHERE id=$1 AND company_id=$2',[q.params.id,company(q)]);await audit.logEvent({company_id:company(q),actor_user_id:getAuthenticatedContext(q)!.user.id,action:'payroll.advance_recovery.select',entity_type:'payroll_draft',entity_id:q.params.id,after_data:{employee_id:q.params.employeeId,recoveries:b.recoveries,released_proposals:proposals}},c);await c.query('COMMIT');s.json({recoveries:b.recoveries});
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }));
@@ -193,6 +194,47 @@ payrollRouter.get('/payroll/drafts/:id/advance-installments',...read,requireCapa
  for(const x of installments as Record<string,unknown>[]){const reasons=staleBy.get(x['recovery_id'] as string);x['stale']=!!reasons;x['stale_reasons']=reasons??[];}
  s.json({period_month:d.period_month,installments,review_required:installments.some(x=>x.review_required),refresh_required:stale.length>0,stale_proposals:stale});
 }));
+// The difference of a posted run whose month is closed, carried by the run in preparation (payroll-difference.ts).
+const signedMoney=/^-?(?:0|[1-9]\d{0,15})(?:\.\d{1,2})?$/;
+const trimmed=(v:unknown,min:number,max:number)=>typeof v==='string'&&v.trim().length>=min&&v.trim().length<=max?v.trim():null;
+payrollRouter.get('/payroll/drafts/:id/prior-period-differences',...read,route(async(q,s)=>{
+ if(!uuid.test(q.params.id))return void error(s,'PAYROLL_INVALID');
+ const c=await pool!.connect();try{s.json(await listDifferences(c,company(q),q.params.id));}catch(e){if(!accountingFailure(e,s))throw e;}finally{c.release();}
+}));
+const changeDifference=async(q:Request,s:Response,version:number,status:number,change:(c:PoolClient,month:string,actor:string)=>Promise<{action:string;before?:Record<string,unknown>;after?:Record<string,unknown>;reason?:string}>)=>{
+ const actor=getAuthenticatedContext(q)!.user.id,c=await pool!.connect();let month='';try{await c.query('BEGIN');
+  const d=await lockEditableLine(c,q,s,version);if(!d){await c.query('ROLLBACK');return;}month=d.period_month;
+  const event=await change(c,month,actor);
+  // A selected advance recovery must still fit in what is left to pay.
+  const over=(await c.query(`SELECT 1 FROM payroll_draft_employees p WHERE p.company_id=$1 AND p.draft_id=$2 AND p.employee_id=$3 AND p.salary+p.allowances+p.bonus+p.overtime+p.prior_period_earnings-p.deductions<
+    COALESCE((SELECT sum(r.amount) FROM payroll_employee_advance_recoveries r WHERE r.company_id=p.company_id AND r.draft_id=p.draft_id AND r.employee_id=p.employee_id AND r.status='selected'),0)`,[company(q),q.params.id,q.params.employeeId])).rowCount;
+  if(over)throw new PayrollAccountingError('PAYROLL_RECOVERY_EXCEEDS_NET',409);
+  await c.query('UPDATE payroll_drafts SET version=version+1,updated_at=NOW() WHERE id=$1 AND company_id=$2',[q.params.id,company(q)]);
+  await c.query('INSERT INTO payroll_draft_contributors(company_id,draft_id,user_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[company(q),q.params.id,actor]);
+  await audit.logEvent({company_id:company(q),actor_user_id:actor,action:event.action,entity_type:'payroll_draft',entity_id:q.params.id,before_data:event.before??null,after_data:event.after??null,reason:event.reason},c);
+  await c.query('COMMIT');
+ }catch(e){await c.query('ROLLBACK');if(accountingFailure(e,s))return;if((e as {code?:string}).code==='23514')return void error(s,'PAYROLL_DIFFERENCE_EXCEEDS_LINE',409);throw e;}finally{c.release();}
+ s.status(status);await detail(q,s,month);
+};
+payrollRouter.post('/payroll/drafts/:id/employees/:employeeId/prior-period-differences',...write,route(async(q,s)=>{
+ const b=q.body,allowed=['version','origin_draft_id','kind','amount','reason','prior_period_materiality','prior_period_basis'];
+ const reason=trimmed(b?.reason,10,1000),basis=b?.prior_period_basis==null?null:trimmed(b.prior_period_basis,10,2000),materiality=b?.prior_period_materiality??null;
+ if(!uuid.test(q.params.id)||!uuid.test(q.params.employeeId)||!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).some(k=>!allowed.includes(k))||!Number.isInteger(b.version)||b.version<1||typeof b.origin_draft_id!=='string'||!uuid.test(b.origin_draft_id)||
+    !['earnings','employer_contributions'].includes(b.kind)||typeof b.amount!=='string'||!signedMoney.test(b.amount)||signedCents(b.amount)===0n||!reason||(b.prior_period_basis!=null&&!basis)||![null,'material','not_material'].includes(materiality))return void error(s,'PAYROLL_INVALID');
+ await changeDifference(q,s,b.version,201,async(c,month,actor)=>{
+  const input={originDraftId:b.origin_draft_id,kind:b.kind,amount:b.amount,reason,materiality,basis};
+  const row=await addDifference(c,{companyId:company(q),actor,draftId:q.params.id,month,employeeId:q.params.employeeId,...input});
+  return{action:'payroll.prior_period_difference.add',after:{employee_id:q.params.employeeId,difference_id:row.id,origin_month:row.origin_month,...input},reason};
+ });
+}));
+payrollRouter.delete('/payroll/drafts/:id/employees/:employeeId/prior-period-differences/:differenceId',...write,route(async(q,s)=>{
+ const b=q.body;if(!uuid.test(q.params.id)||!uuid.test(q.params.employeeId)||!uuid.test(q.params.differenceId)||!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).join(',')!=='version'||!Number.isInteger(b.version)||b.version<1)return void error(s,'PAYROLL_INVALID');
+ await changeDifference(q,s,b.version,200,async c=>{
+  const row=(await c.query('DELETE FROM payroll_prior_period_differences WHERE id=$1 AND company_id=$2 AND draft_id=$3 AND employee_id=$4 RETURNING id,employee_id,origin_draft_id,kind,amount::text,reason',[q.params.differenceId,company(q),q.params.id,q.params.employeeId])).rows[0];
+  if(!row)throw new PayrollAccountingError('PAYROLL_NOT_FOUND',404);
+  return{action:'payroll.prior_period_difference.remove',before:row};
+ });
+}));
 payrollRouter.post('/payroll/drafts/:id/approve',...approve,route(async(q,s)=>{
  const b=q.body;
  if(!uuid.test(q.params.id)||!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).join(',')!=='version'||!Number.isInteger(b.version)||b.version<1)return void error(s,'PAYROLL_INVALID');
@@ -213,7 +255,7 @@ payrollRouter.post('/payroll/drafts/:id/approve',...approve,route(async(q,s)=>{
   const contributed=(await c.query<{ok:boolean}>('SELECT EXISTS(SELECT 1 FROM payroll_draft_contributors WHERE company_id=$1 AND draft_id=$2 AND user_id=$3) AS ok',[company(q),q.params.id,actor])).rows[0]!.ok;
   if(contributed&&!privileged){await c.query('ROLLBACK');return void error(s,'PAYROLL_SELF_APPROVAL',403);}
   const totals=(await c.query<{count:string;invalid:string}>(`SELECT COUNT(*)::text AS count,
-    COUNT(*) FILTER (WHERE salary+allowances+bonus+overtime<deductions+COALESCE((SELECT sum(r.amount) FROM payroll_employee_advance_recoveries r WHERE r.company_id=payroll_draft_employees.company_id AND r.draft_id=payroll_draft_employees.draft_id AND r.employee_id=payroll_draft_employees.employee_id AND r.status='selected'),0)
+    COUNT(*) FILTER (WHERE salary+allowances+bonus+overtime+prior_period_earnings<deductions+COALESCE((SELECT sum(r.amount) FROM payroll_employee_advance_recoveries r WHERE r.company_id=payroll_draft_employees.company_id AND r.draft_id=payroll_draft_employees.draft_id AND r.employee_id=payroll_draft_employees.employee_id AND r.status='selected'),0)
       OR (legacy_allowances IS NOT NULL AND allowances<>legacy_allowances+housing_allowance+transportation_allowance+other_allowance)
       OR (legacy_allowances IS NULL AND (housing_allowance<>0 OR transportation_allowance<>0 OR other_allowance<>0)))::text AS invalid
     FROM payroll_draft_employees WHERE company_id=$1 AND draft_id=$2`,[company(q),q.params.id])).rows[0]!;

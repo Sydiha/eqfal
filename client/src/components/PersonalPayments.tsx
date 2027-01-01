@@ -10,7 +10,7 @@ import { operationalToday } from '../operational-date';
 // Personal expense payments made on behalf of the company: draft -> submit -> approve/reject -> reimbursement.
 // Presentation only: payer mapping, balanced journals, closed periods, duplicate prevention and permissions are all enforced by the server.
 
-type Status = 'draft' | 'submitted' | 'approved' | 'rejected';
+type Status = 'draft' | 'submitted' | 'approved' | 'rejected' | 'corrected';
 type Treatment = 'new_expense' | 'existing_obligation';
 type Payment = {
   id: string; payer_id: string; payer_name?: string; payer_kind?: 'partner' | 'employee'; treatment: Treatment; payment_date: string; accounting_date: string; amount: string;
@@ -58,7 +58,8 @@ const TEXT = {
     forbidden: 'You do not have permission to view personal payments.', employee: 'Employee / manager', partner: 'Partner (current account)', owed: 'Owed to payer', approvedTotal: 'Approved',
     asOf: 'As of', payersEmpty: 'No payers registered.', displayName: 'Display name', payableAccount: 'Payable account (liability)', partnerLink: 'Partner (uses current account)', member: 'Company member (optional)',
     addPayer: 'Add payer', mappingMissing: 'Mapping missing', active: 'Active', inactive: 'Inactive', deactivate: 'Deactivate', activate: 'Activate', none: 'None',
-    statuses: { draft: 'Draft', submitted: 'Submitted', approved: 'Approved', rejected: 'Rejected' } as Record<Status, string>,
+    statuses: { draft: 'Draft', submitted: 'Submitted', approved: 'Approved', rejected: 'Rejected', corrected: 'Corrected' } as Record<Status, string>,
+    events: { corrected: 'Entry reversed', reimbursement_corrected: 'Reimbursement reversed' } as Record<string, string>,
     settleLabel: 'Reimbursement',
     settle: { none: 'Not reimbursed', partial: 'Partly reimbursed', full: 'Fully reimbursed' } as Record<string, string>,
     badAmount: 'Enter a valid positive amount with at most two decimals.', errors: {
@@ -68,6 +69,7 @@ const TEXT = {
       PERSONAL_PAYMENT_DOCUMENT_AMOUNT_MISMATCH: 'The amount must equal the document total.', PERSONAL_PAYMENT_EXCEEDS_OUTSTANDING: 'The amount exceeds the obligation outstanding balance.',
       PERSONAL_PAYMENT_OVER_REIMBURSEMENT: 'The reimbursement exceeds the remaining balance.', PERSONAL_BANK_TRANSACTION_ALREADY_EXPLAINED: 'This bank transaction is already explained elsewhere.',
       PERSONAL_PAYMENT_BANK_LEDGER_UNMAPPED: 'The bank account is not linked to a ledger account.', PERSONAL_PAYMENT_VERSION_CONFLICT: 'The record changed. Reload and try again.',
+      PERSONAL_PAYMENT_OVERLAPS_REVERSED_PAYMENT: 'The obligation was already settled on that date by a payment that was reversed later. Date this payment on or after the reversal date.',
       PERSONAL_PAYMENT_CHANGED_SINCE_REVIEW: 'The payment changed after you opened it. Review it again.',
       PERSONAL_PAYMENT_REVIEW_CONFIRMATION_REQUIRED: 'Confirm that you reviewed the payment first.', PERSONAL_PAYER_INACTIVE: 'The payer is inactive.', PERSONAL_PAYER_DUPLICATE: 'This payer is already registered.',
     } as Record<string, string>, generic: 'The action could not be completed.',
@@ -86,7 +88,8 @@ const TEXT = {
     forbidden: 'لا تملك صلاحية عرض المدفوعات الشخصية.', employee: 'موظف / مدير', partner: 'شريك (الحساب الجاري)', owed: 'مستحق للدافع', approvedTotal: 'المعتمد',
     asOf: 'كما في', payersEmpty: 'لا يوجد دافعون مسجلون.', displayName: 'الاسم', payableAccount: 'حساب الذمة (التزامات)', partnerLink: 'الشريك (يستخدم حسابه الجاري)', member: 'عضو في الشركة (اختياري)',
     addPayer: 'إضافة دافع', mappingMissing: 'الربط المحاسبي ناقص', active: 'نشط', inactive: 'غير نشط', deactivate: 'إيقاف', activate: 'تفعيل', none: 'لا يوجد',
-    statuses: { draft: 'مسودة', submitted: 'مرسلة', approved: 'معتمدة', rejected: 'مرفوضة' } as Record<Status, string>,
+    statuses: { draft: 'مسودة', submitted: 'مرسلة', approved: 'معتمدة', rejected: 'مرفوضة', corrected: 'مُصحَّحة' } as Record<Status, string>,
+    events: { corrected: 'عُكس القيد', reimbursement_corrected: 'عُكس الاسترداد' } as Record<string, string>,
     settleLabel: 'الاسترداد',
     settle: { none: 'غير مستردة', partial: 'مستردة جزئياً', full: 'مستردة بالكامل' } as Record<string, string>,
     badAmount: 'أدخل مبلغاً موجباً صحيحاً بحد أقصى منزلتين عشريتين.', errors: {
@@ -96,6 +99,7 @@ const TEXT = {
       PERSONAL_PAYMENT_DOCUMENT_AMOUNT_MISMATCH: 'يجب أن يساوي المبلغ إجمالي المستند.', PERSONAL_PAYMENT_EXCEEDS_OUTSTANDING: 'المبلغ يتجاوز المتبقي من الذمة.',
       PERSONAL_PAYMENT_OVER_REIMBURSEMENT: 'الاسترداد يتجاوز الرصيد المتبقي.', PERSONAL_BANK_TRANSACTION_ALREADY_EXPLAINED: 'هذه الحركة البنكية مفسَّرة بالفعل في مسار آخر.',
       PERSONAL_PAYMENT_BANK_LEDGER_UNMAPPED: 'الحساب البنكي غير مربوط بحساب دفتري.', PERSONAL_PAYMENT_VERSION_CONFLICT: 'تغيّر السجل. أعد التحميل وحاول مجدداً.',
+      PERSONAL_PAYMENT_OVERLAPS_REVERSED_PAYMENT: 'سُددت هذه الذمة في ذلك التاريخ بدفعة عُكست لاحقاً. اجعل تاريخ هذه الدفعة في تاريخ العكس أو بعده.',
       PERSONAL_PAYMENT_CHANGED_SINCE_REVIEW: 'تغيّرت الدفعة بعد فتحها. راجعها من جديد.',
       PERSONAL_PAYMENT_REVIEW_CONFIRMATION_REQUIRED: 'أكّد أولاً أنك راجعت الدفعة.', PERSONAL_PAYER_INACTIVE: 'الدافع غير نشط.', PERSONAL_PAYER_DUPLICATE: 'هذا الدافع مسجل بالفعل.',
     } as Record<string, string>, generic: 'تعذّر تنفيذ الإجراء.',
@@ -265,7 +269,7 @@ export function PersonalPayments({ capabilities, onUnauthorized }: PersonalPayme
               {rv.accounts && <><dt>{L.debitAccount}</dt><dd>{acct(rv.accounts.debit)}</dd><dt>{L.creditAccount}</dt><dd>{acct(rv.accounts.credit)}</dd></>}
             </dl>
             {rv.accounts && <small>{rv.accounts.source === 'projected' ? L.projected : L.posted}</small>}
-            {history && history.length > 0 && <><h4>{L.history}</h4><ul className="pp-history">{history.map(h => <li key={h.id}>{h.created_at.slice(0, 16).replace('T', ' ')} — {h.event_type}{h.reason ? `: ${h.reason}` : ''} <small dir="ltr">{h.actor_email}</small></li>)}</ul></>}
+            {history && history.length > 0 && <><h4>{L.history}</h4><ul className="pp-history">{history.map(h => <li key={h.id}>{h.created_at.slice(0, 16).replace('T', ' ')} — {L.events[h.event_type] ?? h.event_type}{h.reason ? `: ${h.reason}` : ''} <small dir="ltr">{h.actor_email}</small></li>)}</ul></>}
             {rv.blockers.length > 0 && <p role="status">{L.blocked} {rv.blockers.map(b => L.errors[b] ?? b).join(' ')}</p>}
             <div className="pp-review-footer">
               {rp.status === 'submitted' && <label className="pp-confirm"><input type="checkbox" checked={reviewing.confirmed} onChange={e => setReviewing({ ...reviewing, confirmed: e.target.checked })} /><span>{L.confirmReview}</span></label>}

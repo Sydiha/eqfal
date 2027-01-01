@@ -122,6 +122,17 @@ db('payroll posting (PostgreSQL)',()=>{
   expect(totals).toEqual({ accounting_date:'2026-03-15',balanced:true,
     expense:'100.70',allocated:total,
     net:newExpense==='0.00'?'10100.20':'12100.20' });
+  // G-08: reversing the run gives the recognised bonuses back, and the run prepared again consumes them once more.
+  const corrector=await h.user(`corrector-${randomUUID().slice(0,8)}`);await h.member(x.co,corrector.id,['payroll.view','payroll.accounting.post','accounting.view','accounting.journal.reverse']);await corrector.client.login();
+  const reversed=await corrector.client.req('POST',`/journals/${posted.json.journal.id}/correct-source`,{reason:'Salary of March was wrong',replace:true});
+  expect(reversed.status,JSON.stringify(reversed.json)).toBe(201);
+  const again=`/payroll/drafts/${reversed.json.replacement_payroll_draft_id}`;
+  expect((await x.approver.client.req('POST',`${again}/approve`,{version:1})).status).toBe(200);
+  expect((await x.poster.client.req('GET',`${again}/bonus-options`)).json.options).toEqual(expect.arrayContaining([expect.objectContaining({entitlement_id:bonus!.id,maximum:'10000.00'})]));
+  const second=await x.poster.client.req('POST',`${again}/accounting-post`,{bonus_allocations:allocations});
+  expect(second.status,JSON.stringify(second.json)).toBe(201);
+  expect(await h.q("SELECT COALESCE(sum(l.debit-l.credit),0)::text s FROM journal_lines l JOIN journal_entries j ON j.id=l.journal_entry_id WHERE j.company_id=$1 AND j.status='posted' AND l.account_id=$2",[x.co,liability])).toEqual([{s:'0.00'}]);
+  expect((await x.poster.client.req('GET','/employee-bonuses')).json.bonuses.find((b:{id:string})=>b.id===bonus!.id)).toMatchObject({outstanding:'10000.00',pending_payroll:'10000.00',settled:'0.00'});
  });
  it.each([
    {label:'fully bank settled',paid:'10000',available:'0',race:false},

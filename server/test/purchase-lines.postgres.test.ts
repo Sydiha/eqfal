@@ -222,6 +222,27 @@ describeDatabase('purchase invoice lines: accounts, assets, reverse charge, impo
     expect(quarter).toBeTruthy(); expect(await agree(co)).toEqual(['0.00', '315.00']);
   });
 
+  it('a note on an asset that left without gain or loss goes to other income or other expense in its own period, and the disposal is then not reversible', async () => {
+    const { co, fx } = await company('pl-asset-even'); await vatPeriod(co); const inv = await invoice(co, [std('1200.00', { ...full, asset_category_id: fx.category() }), std('300.00')]), line = inv.lines[0];
+    const draft = ok(await co.req('GET', `/assets/${line.asset.id}`), 200);
+    ok(await co.req('PATCH', `/assets/${draft.id}`, { useful_life_months: 60, residual_value: '0.00', depreciation_start_date: '2026-02-01' }, { 'if-match': String(draft.version ?? 1) }), 200); ok(await co.req('POST', `/assets/${draft.id}/approve`, {}), 200);
+    await fx.depreciate(line.asset, '2026-02-28'); const cash = await h.account(co.id, 'CASH', 'asset', 'current_asset'); await h.q("UPDATE accounts SET cash_role='cash' WHERE id=$1", [cash]);
+    const disposal = ok(await fx.dispose(line.asset, { disposal_date: '2026-02-28', disposal_proceeds: '1180.00', proceeds_cash_account_id: cash })); ok(await fx.post(line.asset), 200);
+    const on = (net: string, extra: Line = {}) => [noteLine('standard', net, { ...full, invoice_line_id: line.id, ...extra })];
+    // One eligible account: it is used without asking. Purchases are never touched.
+    expect((await entry((await note(co, inv.id, 'credit', on('100.00'), '2026-03-05')).journal)).sort()).toEqual([['AP', '115.00', null], ['GAIN', '-100.00', null], ['VATIN', '-15.00', 'VAT_INPUT']]);
+    expect((await entry((await note(co, inv.id, 'debit', on('40.00'), '2026-03-06')).journal)).sort()).toEqual([['AP', '-46.00', null], ['LOSS', '40.00', null], ['VATIN', '6.00', 'VAT_INPUT']]);
+    const other = await h.account(co.id, 'GAIN2', 'revenue', 'other_income');
+    const asked = (await addNote(co, inv.id, 'credit', on('50.00'), '2026-03-07')).json; expect(asked.code).toBe('INVOICE_ADJUSTMENT_DISPOSED_ACCOUNT_REQUIRED'); expect(asked.details.accounts.map((x: any) => x.code)).toEqual(['GAIN', 'GAIN2']);
+    for (const wrong of [co.a.expense, co.a.revenue, co.a.loss, co.a.ap]) expect((await addNote(co, inv.id, 'credit', on('50.00', { result_account_id: wrong }), '2026-03-07')).json.code).toBe('INVOICE_ADJUSTMENT_DISPOSED_ACCOUNT_INVALID');
+    expect((await addNote(co, inv.id, 'credit', [noteLine('standard', '50.00', { ...full, invoice_line_id: inv.lines[1].id, result_account_id: other })], '2026-03-07')).json.code).toBe('INVOICE_ADJUSTMENT_DISPOSED_ACCOUNT_INVALID');
+    expect((await entry((await note(co, inv.id, 'credit', on('50.00', { result_account_id: other }), '2026-03-07')).journal)).sort()).toEqual([['AP', '57.50', null], ['GAIN2', '-50.00', null], ['VATIN', '-7.50', 'VAT_INPUT']]);
+    expect(JSON.stringify(await fx.register())).not.toMatch(/"difference":"-?(?!0\.00")[0-9]/); await agree(co);
+    const journal = (await h.q<{ id: string }>("SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='asset_disposal' AND source_id=$2", [co.id, disposal.id]))[0]!.id;
+    const undo = () => co.req('POST', `/journals/${journal}/correct-source`, { reason: 'Recorded on the wrong asset' }); expect((await undo()).json.code).toBe('CORRECTION_HAS_DEPENDENTS');
+    await note(co, inv.id, 'debit', on('110.00'), '2026-03-08'); ok(await undo());
+  });
+
   it('a disposal waits until the register carries the cost after a credit note, before it is recorded and before it is posted', async () => {
     const { co, fx } = await company('pl-asset-disp'); await vatPeriod(co);
     const inv = await invoice(co, [std('1000.00', { ...full, asset_category_id: fx.category() })]), asset = inv.lines[0].asset, line = { ...full, invoice_line_id: inv.lines[0].id };

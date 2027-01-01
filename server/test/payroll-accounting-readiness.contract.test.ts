@@ -49,7 +49,10 @@ describe('PAYROLL-02 accounting readiness contract', () => {
   });
 
   it('uses decimal-safe arithmetic and identifies supported ECC overlaps and source-less journal ambiguity', () => {
-    expect(service).toContain('BigInt');
+    // The shared halala arithmetic of payroll: integers only, never a float.
+    expect(service).toMatch(/import \{ cents, decimal as money \} from '\.\/advance-recovery-proposal'/);
+    expect(readFileSync(new URL('../src/modules/payroll/advance-recovery-proposal.ts', import.meta.url), 'utf8')).toContain('BigInt(');
+    expect(service).not.toContain('parseFloat');
     expect(service).toContain("r.status='approved'");
     expect(service).toContain('a.allocation_month=$2::date');
     expect(service).toContain('journal_entries WHERE company_id=$1 AND source_type IS NULL');
