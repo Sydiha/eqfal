@@ -4,6 +4,7 @@ import {formatDisplayDate} from '../date-format';
 import { formatMoney, normalizeMoneyInput, parseMoneyInput } from '../money-format';
 import { DateInput } from './DateInput';
 import { localizedAccountName } from './accounting-contracts';
+import { carriesVat, enteredRate, treatmentsFor } from './purchaseLines';
 
 type CreditChoice={note:Note;excess:string;account:string;options:Array<{id:string;code:string;name:string;name_ar:string|null;name_en:string|null}>};
 
@@ -12,18 +13,20 @@ type CreditChoice={note:Note;excess:string;account:string;options:Array<{id:stri
  * Amounts, VAT, period rules and caps are decided by the server; this only collects raw inputs and shows the stored result.
  */
 type Note={id:string;adjustment_type:'credit'|'debit';status:'draft'|'approved'|'cancelled';adjustment_date:string;external_number:string;internal_number?:string|null;reason:string;subtotal_amount:string;vat_amount:string;total_amount:string;version:number;journal_id:string|null;journal_status:string|null};
-type FormLine={description:string;vat_treatment:string;vat_rate:string;net_amount:string;vat_recoverability:string;vat_recoverable_percent:string};
+type FormLine={description:string;vat_treatment:string;vat_rate:string;net_amount:string;vat_recoverability:string;vat_recoverable_percent:string;invoice_line_id:string};
+/** The lines of the invoice, so that a note of a purchase can name the line it corrects. */
+export type NoteInvoiceLine={id?:string;line_number?:number;description:string;vat_treatment:string|null;vat_rate:string;self_vat_rate?:string|null;vat_recoverability?:string|null;vat_recoverable_percent?:string|null};
 type Form={adjustment_type:'credit'|'debit';external_number:string;adjustment_date:string;reason:string;lines:FormLine[]};
-const TREATMENTS=['standard','zero_rated','exempt','out_of_scope'] as const;
-const emptyLine=():FormLine=>({description:'',vat_treatment:'standard',vat_rate:'15',net_amount:'',vat_recoverability:'',vat_recoverable_percent:''});
+const emptyLine=():FormLine=>({description:'',vat_treatment:'standard',vat_rate:'15',net_amount:'',vat_recoverability:'',vat_recoverable_percent:'',invoice_line_id:''});
 const emptyForm=():Form=>({adjustment_type:'credit',external_number:'',adjustment_date:'',reason:'',lines:[emptyLine()]});
-const toPayload=(f:Form,purchase:boolean)=>({adjustment_type:f.adjustment_type,external_number:f.external_number.trim(),adjustment_date:f.adjustment_date,reason:f.reason.trim(),lines:f.lines.map(l=>({description:l.description.trim(),vat_treatment:l.vat_treatment,vat_rate:l.vat_treatment==='standard'?l.vat_rate:'0',net_amount:normalizeMoneyInput(l.net_amount,{allowZero:false})!,...(purchase&&l.vat_treatment==='standard'?{vat_recoverability:l.vat_recoverability,...(l.vat_recoverability==='partially_recoverable'?{vat_recoverable_percent:l.vat_recoverable_percent}:{})}:{})}))});
+const toPayload=(f:Form,purchase:boolean)=>({adjustment_type:f.adjustment_type,external_number:f.external_number.trim(),adjustment_date:f.adjustment_date,reason:f.reason.trim(),lines:f.lines.map(l=>({description:l.description.trim(),vat_treatment:l.vat_treatment,vat_rate:carriesVat(l.vat_treatment)?l.vat_rate:'0',[l.vat_treatment==='import'?'vat_base_amount':'net_amount']:normalizeMoneyInput(l.net_amount,{allowZero:false})!,...(l.invoice_line_id?{invoice_line_id:l.invoice_line_id}:{}),...(purchase&&carriesVat(l.vat_treatment)?{vat_recoverability:l.vat_recoverability,...(l.vat_recoverability==='partially_recoverable'?{vat_recoverable_percent:l.vat_recoverable_percent}:{})}:{})}))});
 
-export function InvoiceNotes({invoiceId,purchase,currency,canAdjust,canApprove,canVoid=false,onChanged,onUnauthorized}:{invoiceId:string;purchase:boolean;currency:string;canAdjust:boolean;canApprove:boolean;canVoid?:boolean;onChanged:()=>void;onUnauthorized:()=>void}){
+export function InvoiceNotes({invoiceId,lines=[],purchase,currency,canAdjust,canApprove,canVoid=false,onChanged,onUnauthorized}:{invoiceId:string;lines?:NoteInvoiceLine[];purchase:boolean;currency:string;canAdjust:boolean;canApprove:boolean;canVoid?:boolean;onChanged:()=>void;onUnauthorized:()=>void}){
  const{t,i18n}=useTranslation();
  const[notes,setNotes]=useState<Note[]|null>(null),[loadError,setLoadError]=useState(false),[form,setForm]=useState<Form|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[cancelling,setCancelling]=useState<{id:string;reason:string}|null>(null),[voiding,setVoiding]=useState<{id:string;reason:string}|null>(null),[credit,setCredit]=useState<CreditChoice|null>(null);
  const money=(v:string)=>formatMoney(v,'0.00');
- const errorText=(code?:string,status?:number)=>{if(!code&&status===403)code='INVOICE_FORBIDDEN';const key=`invoiceNotes.errors.${code}`;const text=t(key);return code&&text!==key?text:t('invoiceNotes.errors.generic')};
+ const errorText=(code?:string,status?:number)=>{if(!code&&status===403)code='INVOICE_FORBIDDEN';for(const key of code?[`invoiceNotes.errors.${code}`,`errors.${code}`]:[]){const text=t(key);if(text!==key)return text;}return t('invoiceNotes.errors.generic')};
+ const chooseLine=(index:number,id:string)=>{const from=lines.find(x=>x.id===id);setLine(index,{invoice_line_id:id,...(from?{description:from.description,vat_treatment:from.vat_treatment??'standard',vat_rate:enteredRate(from),vat_recoverability:from.vat_recoverability??'',vat_recoverable_percent:from.vat_recoverable_percent??''}:{})})};
  const load=useCallback(async()=>{
   try{const response=await fetch(`/api/invoices/${invoiceId}/adjustments`);if(response.status===401){onUnauthorized();return;}if(!response.ok)throw new Error();const payload=await response.json() as {adjustments:Note[]};setNotes(payload.adjustments);setLoadError(false);}catch{setLoadError(true);}
  },[invoiceId,onUnauthorized]);
@@ -78,11 +81,12 @@ export function InvoiceNotes({invoiceId,purchase,currency,canAdjust,canApprove,c
    </div>
    <label>{t('invoiceNotes.reason')}<input required maxLength={500} value={form.reason} onChange={e=>setForm({...form,reason:e.target.value})}/></label>
    <fieldset><legend>{t('salesInvoice.lines')}</legend>{form.lines.map((l,i)=><div className="sales-invoices__line" key={i} role="group" aria-label={t('salesInvoice.lineN',{n:i+1})}>
+    {purchase&&lines.some(x=>x.id)&&<label>{t('purchaseLine.noteLine')}<select value={l.invoice_line_id} onChange={e=>chooseLine(i,e.target.value)}><option value="">{t('purchaseLine.noteLineAny')}</option>{lines.map(x=><option key={x.id} value={x.id}>{x.line_number}. {x.description}</option>)}</select><span className="sales-invoices__hint">{t('purchaseLine.noteLineHint')}</span></label>}
     <label>{t('salesInvoice.description')}<input required maxLength={500} value={l.description} onChange={e=>setLine(i,{description:e.target.value})}/></label>
-    <label>{t('salesInvoice.vatTreatment')}<select value={l.vat_treatment} onChange={e=>setLine(i,{vat_treatment:e.target.value,...(e.target.value!=='standard'?{vat_recoverability:'',vat_recoverable_percent:''}:{})})}>{TREATMENTS.map(x=><option key={x} value={x}>{t(`salesInvoice.treatments.${x}`)}</option>)}</select></label>
-    {l.vat_treatment==='standard'&&<label>{t('salesInvoice.vatRate')}<input required inputMode="decimal" dir="ltr" value={l.vat_rate} onChange={e=>setLine(i,{vat_rate:e.target.value})}/></label>}
-    <label>{t('invoiceNotes.net')}<input required inputMode="decimal" dir="ltr" value={l.net_amount} onChange={e=>setLine(i,{net_amount:e.target.value})}/></label>
-    {purchase&&l.vat_treatment==='standard'&&<><label>{t('purchaseInvoice.recoverability')}<select required value={l.vat_recoverability} onChange={e=>setLine(i,{vat_recoverability:e.target.value,...(e.target.value!=='partially_recoverable'?{vat_recoverable_percent:''}:{})})}><option value="">{t('purchaseInvoice.chooseRecoverability')}</option>{['fully_recoverable','partially_recoverable','non_recoverable'].map(x=><option key={x} value={x}>{t(`purchaseInvoice.recoverabilities.${x}`)}</option>)}</select></label>
+    <label>{t('salesInvoice.vatTreatment')}<select value={l.vat_treatment} onChange={e=>setLine(i,{vat_treatment:e.target.value,invoice_line_id:'',...(!carriesVat(e.target.value)?{vat_recoverability:'',vat_recoverable_percent:''}:{})})}>{treatmentsFor(purchase).map(x=><option key={x} value={x}>{t(`salesInvoice.treatments.${x}`)}</option>)}</select></label>
+    {carriesVat(l.vat_treatment)&&<label>{t('salesInvoice.vatRate')}<input required inputMode="decimal" dir="ltr" value={l.vat_rate} onChange={e=>setLine(i,{vat_rate:e.target.value})}/></label>}
+    <label>{t(l.vat_treatment==='import'?'purchaseLine.importBase':'invoiceNotes.net')}<input required inputMode="decimal" dir="ltr" value={l.net_amount} onChange={e=>setLine(i,{net_amount:e.target.value})}/></label>
+    {purchase&&carriesVat(l.vat_treatment)&&<><label>{t('purchaseInvoice.recoverability')}<select required value={l.vat_recoverability} onChange={e=>setLine(i,{vat_recoverability:e.target.value,...(e.target.value!=='partially_recoverable'?{vat_recoverable_percent:''}:{})})}><option value="">{t('purchaseInvoice.chooseRecoverability')}</option>{['fully_recoverable','partially_recoverable','non_recoverable'].map(x=><option key={x} value={x}>{t(`purchaseInvoice.recoverabilities.${x}`)}</option>)}</select></label>
      {l.vat_recoverability==='partially_recoverable'&&<label>{t('purchaseInvoice.recoverablePercent')}<input required inputMode="decimal" dir="ltr" value={l.vat_recoverable_percent} onChange={e=>setLine(i,{vat_recoverable_percent:e.target.value})}/></label>}</>}
     {form.lines.length>1&&<button type="button" onClick={()=>setForm({...form,lines:form.lines.filter((_,x)=>x!==i)})}>{t('salesInvoice.removeLine')}</button>}
    </div>)}<button type="button" onClick={()=>setForm({...form,lines:[...form.lines,emptyLine()]})}>{t('salesInvoice.addLine')}</button></fieldset>

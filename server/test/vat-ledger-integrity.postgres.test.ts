@@ -105,6 +105,8 @@ describeDatabase('VAT ledger integrity and VAT corrections (PostgreSQL, HTTP)', 
     const restatement = await x.restate(x.fy, [{ account_id: x.a.vatIn, debit: '150.00' }, { account_id: x.a.expense, credit: '150.00' }], 'VAT-2024');
     const posted = reply(await x.correct(await item(large), '2025-01-31', x.a.expense, { ...material, retained_earnings_account_id: x.a.retained, restatement_ids: [restatement] }));
     expect(await x.linesOf(posted.journal_entry_id)).toMatchObject([{ code: 'VATIN', debit: '150.00' }, { code: 'RE', credit: '150.00' }]);
+    const equity = reply(await x.req('GET', `/financial-statements/changes-in-equity?fiscal_year_id=${(await h.q("SELECT id FROM fiscal_years WHERE company_id=$1 AND start_date='2025-01-01'", [x.id]))[0]!.id}`), 200);
+    expect(equity).toMatchObject({ prior_period_adjustments: '150.00', direct_equity_movements: '0.00', reconciliation: { balanced: true } });
     // A supplier document of the closed year that arrived late: its own entry is impossible, so the correction recognises its VAT.
     expect(await item(late)).toMatchObject({ status: 'not_recognised', late_document_date: '2024-12-28', correctable: true });
     reply(await x.correct(await item(late), '2025-01-31', x.a.expense, { materiality: 'not_material', materiality_basis: 'Small supplier bill received late' }));

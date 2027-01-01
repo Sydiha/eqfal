@@ -7,12 +7,14 @@ import {isolateLtrText,LtrValue} from './LtrValue';
 import {clearQueryParameters,readQueryParameter,writeQueryParameters} from '../navigation/queryState';
 import {INVOICE_STATUSES,InvoiceCaps,PAGE_SIZE,deleteAction,nextAction,settlementAction,sumDecimalStrings} from './invoiceWorkspaceLogic';
 import {InvoiceNotes} from './InvoiceNotes';
+import {PurchaseAccountField,carriesVat,enteredRate,treatmentsFor,usePurchaseOptions} from './purchaseLines';
 import {RecurringInvoices} from './RecurringInvoices';
 import {IndependentScopeNote} from './IndependentScopeNote';
 import {UUID_PATTERN} from './obligationSettlementLogic';
 import './SalesInvoices.css';
 import { formatMoney, normalizeMoneyInput, parseMoneyInput } from '../money-format';
 import { DateInput } from './DateInput';
+import { localizedAccountName } from './accounting-contracts';
 
 /**
  * One invoice workspace for both directions (sales and purchase). Amounts, numbering, VAT, obligations and journals are
@@ -20,22 +22,21 @@ import { DateInput } from './DateInput';
  */
 export type SalesInvoiceCapabilities=InvoiceCaps;
 export type InvoiceDirection='sales'|'purchase';
-type Line={line_number?:number;description:string;quantity:string;unit_price:string;discount_amount:string;vat_rate:string;net_amount?:string;vat_amount?:string;total_amount?:string;vat_treatment:string|null;vat_recoverability?:string|null;vat_recoverable_percent?:string|null};
+type Line={id?:string;line_number?:number;account_id?:string|null;asset_category_id?:string|null;vat_base_amount?:string|null;self_vat_rate?:string|null;self_vat_amount?:string|null;account?:{id:string;code:string;name:string;name_ar:string|null;name_en:string|null}|null;asset?:{id:string;asset_number:string;status:string}|null;description:string;quantity:string;unit_price:string;discount_amount:string;vat_rate:string;net_amount?:string;vat_amount?:string;total_amount?:string;vat_treatment:string|null;vat_recoverability?:string|null;vat_recoverable_percent?:string|null};
 type Invoice={id:string;status:'draft'|'submitted'|'approved'|'cancelled';counterparty_id:string;counterparty_name:string;internal_number:string|null;external_reference:string|null;issue_date:string;due_date:string|null;supply_date:string|null;tax_point_date:string|null;currency:string;subtotal_amount:string;vat_amount:string;total_amount:string;notes:string|null;version:number;created_by_user_id?:string|null;source_document_id?:string|null;lines?:Line[];
  obligation?:{id:string;is_cancelled:boolean;original_amount:string}|null;cancellation?:{cancelled_by_user_id:string;cancelled_at:string;reason:string}|null;adjusted_amount?:string;adjustments?:{id:string;adjustment_type:'credit'|'debit';status:string;adjustment_date:string;total_amount:string;reason:string}[];journal?:{id:string;status:string}|null;vat?:{status:'pending'|'reviewed'|'missing';review_id:string|null;tax_date:string|null};paid_amount?:string|null;outstanding_amount?:string|null;actionable_status?:string;settlements?:Array<{id:string;amount:string;transaction_date:string;description:string|null;note:string|null}>};
 type Counterparty={id:string;name:string;type:string};
 type EvidenceDocument={id:string;original_filename:string;reference_number:string|null;document_type:string|null;status:string;document_date:string|null};
-type FormLine={description:string;quantity:string;unit_price:string;discount_amount:string;vat_rate:string;vat_treatment:string;vat_recoverability:string;vat_recoverable_percent:string;rate_source:'auto'|'saved'};
+type FormLine={description:string;quantity:string;unit_price:string;discount_amount:string;vat_rate:string;vat_treatment:string;vat_recoverability:string;vat_recoverable_percent:string;vat_base_amount:string;account_id:string;asset_category_id:string;rate_source:'auto'|'saved'};
 type RateState={date:string;status:'loading'|'ok'|'missing'|'error';value?:string};
 type FormValues={counterparty_id:string;issue_date:string;due_date:string;supply_date:string;tax_point_date:string;external_reference:string;notes:string;source_document_id:string;lines:FormLine[]};
 type Filters={q:string;status:string;party:string;from:string;to:string};
-const TREATMENTS=['standard','zero_rated','exempt','out_of_scope'] as const;
-const emptyLine=():FormLine=>({description:'',quantity:'1',unit_price:'',discount_amount:'',vat_rate:'',vat_treatment:'',vat_recoverability:'',vat_recoverable_percent:'',rate_source:'auto'});
+const emptyLine=():FormLine=>({description:'',quantity:'1',unit_price:'',discount_amount:'',vat_rate:'',vat_treatment:'',vat_recoverability:'',vat_recoverable_percent:'',vat_base_amount:'',account_id:'',asset_category_id:'',rate_source:'auto'});
 const emptyForm=():FormValues=>({counterparty_id:'',issue_date:'',due_date:'',supply_date:'',tax_point_date:'',external_reference:'',notes:'',source_document_id:'',lines:[emptyLine()]});
-const fromInvoice=(i:Invoice):FormValues=>({counterparty_id:i.counterparty_id,issue_date:i.issue_date,due_date:i.due_date??'',supply_date:i.supply_date??'',tax_point_date:i.tax_point_date??'',external_reference:i.external_reference??'',notes:i.notes??'',source_document_id:i.source_document_id??'',lines:(i.lines??[]).map(l=>({description:l.description,quantity:l.quantity,unit_price:l.unit_price,discount_amount:l.discount_amount==='0.00'?'':l.discount_amount,vat_rate:l.vat_rate,vat_treatment:l.vat_treatment??'',vat_recoverability:l.vat_recoverability??'',vat_recoverable_percent:l.vat_recoverable_percent??'',rate_source:'saved'}))});
+const fromInvoice=(i:Invoice):FormValues=>({counterparty_id:i.counterparty_id,issue_date:i.issue_date,due_date:i.due_date??'',supply_date:i.supply_date??'',tax_point_date:i.tax_point_date??'',external_reference:i.external_reference??'',notes:i.notes??'',source_document_id:i.source_document_id??'',lines:(i.lines??[]).map(l=>({description:l.description,quantity:l.quantity,unit_price:l.unit_price,discount_amount:l.discount_amount==='0.00'?'':l.discount_amount,vat_rate:enteredRate(l),vat_treatment:l.vat_treatment??'',vat_base_amount:l.vat_base_amount??'',account_id:l.asset_category_id?'':l.account_id??'',asset_category_id:l.asset_category_id??'',vat_recoverability:l.vat_recoverability??'',vat_recoverable_percent:l.vat_recoverable_percent??'',rate_source:'saved'}))});
 // Amounts are always computed by the server; the client only sends the raw inputs as strings.
 // The source document link is part of the full draft replacement, so an edit must send the existing link back or the server removes it.
-const toPayload=(v:FormValues,direction:InvoiceDirection)=>({counterparty_id:v.counterparty_id,issue_date:v.issue_date,due_date:v.due_date||null,supply_date:v.supply_date||null,tax_point_date:v.tax_point_date||null,external_reference:v.external_reference.trim()||null,notes:v.notes.trim()||null,source_document_id:v.source_document_id||null,lines:v.lines.map(l=>({description:l.description,quantity:l.quantity,unit_price:normalizeMoneyInput(l.unit_price)!,...(l.discount_amount?{discount_amount:normalizeMoneyInput(l.discount_amount)!}:{}),vat_rate:l.vat_treatment==='standard'?l.vat_rate:l.vat_treatment?'0':l.vat_rate,vat_treatment:l.vat_treatment||null,...(direction==='purchase'&&l.vat_treatment==='standard'&&l.vat_recoverability?{vat_recoverability:l.vat_recoverability,...(l.vat_recoverability==='partially_recoverable'?{vat_recoverable_percent:l.vat_recoverable_percent}:{})}:{})}))});
+const toPayload=(v:FormValues,direction:InvoiceDirection)=>({counterparty_id:v.counterparty_id,issue_date:v.issue_date,due_date:v.due_date||null,supply_date:v.supply_date||null,tax_point_date:v.tax_point_date||null,external_reference:v.external_reference.trim()||null,notes:v.notes.trim()||null,source_document_id:v.source_document_id||null,lines:v.lines.map(l=>({description:l.description,...(l.vat_treatment==='import'?{quantity:'1',unit_price:'0',vat_base_amount:normalizeMoneyInput(l.vat_base_amount)!}:{quantity:l.quantity,unit_price:normalizeMoneyInput(l.unit_price)!}),...(direction==='purchase'&&l.asset_category_id?{asset_category_id:l.asset_category_id}:direction==='purchase'&&l.account_id?{account_id:l.account_id}:{}),...(l.discount_amount&&l.vat_treatment!=='import'?{discount_amount:normalizeMoneyInput(l.discount_amount)!}:{}),vat_rate:carriesVat(l.vat_treatment)?l.vat_rate:l.vat_treatment?'0':l.vat_rate,vat_treatment:l.vat_treatment||null,...(direction==='purchase'&&carriesVat(l.vat_treatment)&&l.vat_recoverability?{vat_recoverability:l.vat_recoverability,...(l.vat_recoverability==='partially_recoverable'?{vat_recoverable_percent:l.vat_recoverable_percent}:{})}:{})}))});
 const validDate=(value:string|null)=>value&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&new Date(`${value}T00:00:00Z`).toISOString().slice(0,10)===value?value:'';
 
 type MoreItem={key:string;label:string;enabled:boolean;onSelect:()=>void;note?:ReactNode};
@@ -104,6 +105,7 @@ export function InvoiceWorkspace({direction='sales',onNavigate,onUnauthorized,..
  const rangeInvalid=!!filters.from&&!!filters.to&&filters.to<filters.from;
  const filtersActive=Object.values(filters).some(Boolean);
  // Sales may show a provisional rate from the issue date; purchases suggest a rate only once the tax point date is known.
+ const purchaseOptions=usePurchaseOptions(isPurchase&&!!form,unauthorized);
  const rateDate=form?(isPurchase?form.values.tax_point_date:(form.values.tax_point_date||form.values.issue_date)):'';
  const formOpen=!!form;
  const money=(value:string|null|undefined)=>formatMoney(value,'0.00');
@@ -156,15 +158,15 @@ export function InvoiceWorkspace({direction='sales',onNavigate,onUnauthorized,..
    if(response.status===401){unauthorized();return;}
    if(response.ok){const payload=await response.json() as {rate:string};if(cancelled)return;setRate({date:rateDate,status:'ok',value:payload.rate});
     // Only lines whose rate was resolved automatically (or is still empty) follow the resolved rate; a saved rate is never overwritten.
-    setForm(current=>current&&{...current,values:{...current.values,lines:current.values.lines.map(l=>l.vat_treatment==='standard'&&(isPurchase?l.vat_rate==='':(l.rate_source==='auto'||l.vat_rate===''))?{...l,vat_rate:payload.rate,rate_source:'auto'}:l)}});}
+    setForm(current=>current&&{...current,values:{...current.values,lines:current.values.lines.map(l=>carriesVat(l.vat_treatment)&&(isPurchase?l.vat_rate==='':(l.rate_source==='auto'||l.vat_rate===''))?{...l,vat_rate:payload.rate,rate_source:'auto'}:l)}});}
    else setRate({date:rateDate,status:response.status===404?'missing':'error'});
   }).catch(()=>{if(!cancelled)setRate({date:rateDate,status:'error'})});
   return()=>{cancelled=true};
  },[formOpen,rateDate,unauthorized,isPurchase]);
  const sameRate=(a:string,b:string)=>a!==''&&b!==''&&Number(a).toFixed(2)===Number(b).toFixed(2);
- // The effective-rate check is a sales rule; purchase lines carry the supplier's stated rate and the server validates it.
+ // Every line with VAT uses the rate in force on the tax point date; the server applies the same rule.
  const lineRateState=(line:FormLine):'na'|'ok'|'pending'|'mismatch'|'missing'|'error'|'loading'=>{
-  if(line.vat_treatment!=='standard')return 'na';
+  if(!carriesVat(line.vat_treatment))return 'na';
   if(isPurchase&&!rateDate)return 'na';
   if(!rate||rate.status==='loading')return 'loading';
   if(rate.status==='missing')return 'missing';
@@ -185,7 +187,7 @@ export function InvoiceWorkspace({direction='sales',onNavigate,onUnauthorized,..
  const startEdit=(invoice:Invoice)=>{setError(null);setDetail(null);setForm({id:invoice.id,version:invoice.version,values:fromInvoice(invoice)});void loadParties();void loadDocuments()};
  const save=async(event:FormEvent)=>{
   event.preventDefault();if(!form)return;
-  if(form.values.lines.some(line=>parseMoneyInput(line.unit_price,{maxWholeDigits:16})===null||(line.discount_amount.trim()&&parseMoneyInput(line.discount_amount,{maxWholeDigits:16})===null))){setError(i18n.language.startsWith('ar')?'أدخل سعر الوحدة والخصم كمبالغ صحيحة بحد أقصى منزلتين عشريتين.':'Enter valid unit prices and discounts with at most two decimal places.');return;}
+  if(form.values.lines.some(line=>line.vat_treatment==='import'?parseMoneyInput(line.vat_base_amount,{maxWholeDigits:16,allowZero:false})===null:parseMoneyInput(line.unit_price,{maxWholeDigits:16})===null||(line.discount_amount.trim()&&parseMoneyInput(line.discount_amount,{maxWholeDigits:16})===null))){setError(i18n.language.startsWith('ar')?'أدخل سعر الوحدة والخصم كمبالغ صحيحة بحد أقصى منزلتين عشريتين.':'Enter valid unit prices and discounts with at most two decimal places.');return;}
   const saved=form.id?await request(`/api/invoices/${form.id}`,'PUT',{...toPayload(form.values,direction),version:form.version}):await request('/api/invoices','POST',{direction,...toPayload(form.values,direction)});
   if(saved){setForm(null);await refresh();await open(saved.id)}
  };
@@ -209,6 +211,13 @@ export function InvoiceWorkspace({direction='sales',onNavigate,onUnauthorized,..
    setConfirmDelete(false);setDetail(null);await refresh();
   }catch{setError(errorText(undefined));}
   finally{setBusy(false)}
+ };
+ // The draft asset of an approved line was cancelled: it is registered again from the line, with the same cost and without another entry.
+ const registerAsset=async(invoice:Invoice,lineId:string)=>{
+  setBusy(true);setError(null);
+  try{const response=await fetch('/api/assets/from-invoice-line',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({invoice_line_id:lineId})});if(response.status===401){unauthorized();return;}if(!response.ok){setError(errorText(((await response.json().catch(()=>({}))) as {code?:string}).code));return;}}
+  catch{setError(errorText(undefined));return;}finally{setBusy(false)}
+  await open(invoice.id);
  };
  // Posting is an explicit, separate accounting act through the authorized journal API. The invoice is re-read afterwards so every figure comes from the server.
  const postJournal=async(invoice:Invoice)=>{
@@ -234,7 +243,7 @@ export function InvoiceWorkspace({direction='sales',onNavigate,onUnauthorized,..
  const goToPage=(page:number)=>{setOffset((page-1)*PAGE_SIZE);writeQueryParameters({[`${prefix}Page`]:page>1?String(page):null})};
 
  if(!canView&&!canCreate)return null;
- const saveBlocked=!isPurchase&&!!form&&form.values.lines.some(l=>{const st=lineRateState(l);return st==='pending'||st==='loading'||(!!form.values.tax_point_date&&(st==='mismatch'||st==='missing'||st==='error'))});
+ const saveBlocked=!!form&&form.values.lines.some(l=>{const st=lineRateState(l);return st==='pending'||st==='loading'||(!!form.values.tax_point_date&&(st==='mismatch'||st==='missing'||st==='error'))});
  const statusLabel=(status:string)=>t(`salesInvoice.statuses.${status}`);
  const stageLabel=(invoice:Invoice)=>invoice.actionable_status?t(`invoiceWorkspace.stages.${invoice.actionable_status}`):statusLabel(invoice.status);
  const numberOf=(i:Invoice)=>i.internal_number??i.external_reference??t('salesInvoice.draftNumber');
@@ -316,7 +325,9 @@ export function InvoiceWorkspace({direction='sales',onNavigate,onUnauthorized,..
     <dl className="sales-invoices__facts"><div><dt>{d('counterparty')}</dt><dd>{detail.counterparty_name}</dd></div><div><dt>{t('salesInvoice.status')}</dt><dd>{stageLabel(detail)}</dd></div><div><dt>{t('salesInvoice.issueDate')}</dt><dd>{displayDate(detail.issue_date)}</dd></div><div><dt>{t('salesInvoice.dueDate')}</dt><dd>{displayDate(detail.due_date)}</dd></div><div><dt>{t('salesInvoice.taxPointDate')}</dt><dd>{displayDate(detail.tax_point_date)}</dd></div>{detail.external_reference&&<div><dt>{t('salesInvoice.reference')}</dt><dd>{detail.external_reference}</dd></div>}</dl>
     {detail.source_document_id&&canViewDocuments&&<p className="sales-invoices__hint">{t('invoiceWorkspace.evidence')}: <a href={`/api/documents/${detail.source_document_id}/file`} target="_blank" rel="noreferrer">{t('invoiceWorkspace.openDocument')}</a></p>}
     <div className="sales-invoices__scroll"><table className="sales-invoices__lines"><thead><tr>{(['description','quantity','unitPrice','discount','vatTreatment','vatRate','net','vat','lineTotal'] as const).map(k=><th key={k} className={k==='description'||k==='vatTreatment'?undefined:'sales-invoices__num'}>{t(`salesInvoice.${k}`)}</th>)}</tr></thead><tbody>{(detail.lines??[]).map(l=><tr key={l.line_number}>
-     <td data-label={t('salesInvoice.description')}>{l.description}{isPurchase&&l.vat_recoverability&&<span className="sales-invoices__line-note">{t('purchaseInvoice.recoverability')}: {t(`purchaseInvoice.recoverabilities.${l.vat_recoverability}`)}{l.vat_recoverability==='partially_recoverable'&&l.vat_recoverable_percent?<> (<LtrValue>{formatPercentage(l.vat_recoverable_percent)}</LtrValue>)</>:null}</span>}</td>
+     <td data-label={t('salesInvoice.description')}>{l.description}{isPurchase&&l.vat_recoverability&&<span className="sales-invoices__line-note">{t('purchaseInvoice.recoverability')}: {t(`purchaseInvoice.recoverabilities.${l.vat_recoverability}`)}{l.vat_recoverability==='partially_recoverable'&&l.vat_recoverable_percent?<> (<LtrValue>{formatPercentage(l.vat_recoverable_percent)}</LtrValue>)</>:null}</span>}
+      {l.self_vat_amount&&<span className="sales-invoices__line-note">{t('purchaseLine.selfVat',{amount:isolateLtrText(money(l.self_vat_amount)),rate:Number(l.self_vat_rate)})}</span>}{l.vat_base_amount&&<span className="sales-invoices__line-note">{t('purchaseLine.importOn',{amount:isolateLtrText(money(l.vat_base_amount))})}</span>}
+      {l.account&&<span className="sales-invoices__line-note">{t('purchaseLine.account')}: <bdi>{l.account.code} — {localizedAccountName(l.account,i18n.language)}</bdi></span>}{l.asset_category_id&&<span className="sales-invoices__line-note">{l.asset?t('purchaseLine.assetLink',{number:isolateLtrText(l.asset.asset_number)}):detail.status==='approved'?<button type="button" className="sales-invoices__link" disabled={busy} onClick={()=>void registerAsset(detail,l.id!)}>{t('purchaseLine.registerAsset')}</button>:t('purchaseLine.assetPending')}</span>}</td>
      <td className="sales-invoices__num" data-label={t('salesInvoice.quantity')}><LtrValue>{l.quantity}</LtrValue></td>
      <td className="sales-invoices__num" data-label={t('salesInvoice.unitPrice')}><LtrValue>{money(l.unit_price)}</LtrValue></td>
      <td className="sales-invoices__num" data-label={t('salesInvoice.discount')}><LtrValue>{l.discount_amount&&!/^0+(?:\.0+)?$/.test(l.discount_amount)?money(l.discount_amount):'—'}</LtrValue></td>
@@ -344,7 +355,7 @@ export function InvoiceWorkspace({direction='sales',onNavigate,onUnauthorized,..
    <details className="sales-invoices__section" open><summary tabIndex={0}>{t('invoiceWorkspace.sections.corrections')}</summary><div className="sales-invoices__section-body">
     {detail.status==='approved'&&<p className="sales-invoices__hint" data-testid="correction-hint">{t('invoiceWorkspace.correctionApprovedHint')}</p>}
     {/* An approved invoice's notes are listed once, by InvoiceNotes, together with their permitted actions. */}
-    {detail.status==='approved'&&canView&&<InvoiceNotes invoiceId={detail.id} purchase={isPurchase} currency={detail.currency} canAdjust={canAdjust} canApprove={canAdjustApprove} canVoid={canAdjustVoid} onChanged={()=>void open(detail.id)} onUnauthorized={unauthorized}/>}
+    {detail.status==='approved'&&canView&&<InvoiceNotes invoiceId={detail.id} lines={detail.lines} purchase={isPurchase} currency={detail.currency} canAdjust={canAdjust} canApprove={canAdjustApprove} canVoid={canAdjustVoid} onChanged={()=>void open(detail.id)} onUnauthorized={unauthorized}/>}
     {(detail.cancellation||(detail.status!=='approved'&&(detail.adjustments?.length??0)>0))&&<section className="sales-invoices__finance" aria-label={t('invoiceWorkspace.correctionTitle')} data-testid="correction-history"><h4>{t('invoiceWorkspace.correctionTitle')}</h4>
      {detail.cancellation&&<dl className="sales-invoices__facts"><div><dt>{t('invoiceWorkspace.cancelledOn')}</dt><dd>{displayDate(detail.cancellation.cancelled_at.slice(0,10))}</dd></div><div><dt>{t('invoiceWorkspace.cancellationReason')}</dt><dd>{detail.cancellation.reason}</dd></div></dl>}
      {detail.status!=='approved'&&(detail.adjustments?.length??0)>0&&<ul className="sales-invoices__settlements" data-testid="invoice-adjustments">{detail.adjustments!.map(x=><li key={x.id}><span>{t(`invoiceWorkspace.adjustmentTypes.${x.adjustment_type}`)} | {t(`invoiceWorkspace.adjustmentStatuses.${x.status}`)}</span><span>{displayDate(x.adjustment_date)} | {x.reason}</span><strong><LtrValue>{money(x.total_amount)} {detail.currency}</LtrValue></strong></li>)}</ul>}
@@ -376,15 +387,17 @@ export function InvoiceWorkspace({direction='sales',onNavigate,onUnauthorized,..
     {canViewDocuments&&<label>{t('invoiceWorkspace.evidenceDocument')}<select value={form.values.source_document_id} onChange={e=>setValue({source_document_id:e.target.value})}><option value="">{t('invoiceWorkspace.noEvidence')}</option>{form.values.source_document_id&&!eligibleDocuments.some(x=>x.id===form.values.source_document_id)&&<option value={form.values.source_document_id}>{t('invoiceWorkspace.currentEvidence')}</option>}{eligibleDocuments.map(x=><option key={x.id} value={x.id}>{x.reference_number??x.original_filename}{x.document_date?` · ${x.document_date}`:''}</option>)}</select><span className="sales-invoices__hint">{t('invoiceWorkspace.evidenceHint')}</span></label>}
     <fieldset><legend>{t('salesInvoice.lines')}</legend>{form.values.lines.map((line,index)=><div className="sales-invoices__line" key={index} role="group" aria-label={t('salesInvoice.lineN',{n:index+1})}>
      <label>{t('salesInvoice.description')}<input required maxLength={500} value={line.description} onChange={e=>setLine(index,{description:e.target.value})}/></label>
-     <label>{t('salesInvoice.quantity')}<input required inputMode="decimal" value={line.quantity} onChange={e=>setLine(index,{quantity:e.target.value})}/></label>
+     {line.vat_treatment!=='import'&&<><label>{t('salesInvoice.quantity')}<input required inputMode="decimal" value={line.quantity} onChange={e=>setLine(index,{quantity:e.target.value})}/></label>
      <label>{t('salesInvoice.unitPrice')}<input required inputMode="decimal" value={line.unit_price} onChange={e=>setLine(index,{unit_price:e.target.value})}/></label>
-     <label>{t('salesInvoice.discount')}<input inputMode="decimal" value={line.discount_amount} onChange={e=>setLine(index,{discount_amount:e.target.value})}/></label>
-     <label>{t('salesInvoice.vatTreatment')}<select value={line.vat_treatment} onChange={e=>setLine(index,{vat_treatment:e.target.value,...(e.target.value!=='standard'?{vat_recoverability:'',vat_recoverable_percent:''}:{}),...(e.target.value==='standard'?(isPurchase?{vat_rate:line.vat_treatment==='standard'?line.vat_rate:rate?.status==='ok'?rate.value??'':'',rate_source:line.vat_treatment==='standard'?line.rate_source:'auto' as const}:{vat_rate:rate?.status==='ok'?rate.value??'':'',rate_source:'auto' as const}):e.target.value?{vat_rate:'0'}:{})})}><option value="">{t('salesInvoice.chooseTreatment')}</option>{TREATMENTS.map(x=><option key={x} value={x}>{t(`salesInvoice.treatments.${x}`)}</option>)}</select></label>
-     {isPurchase&&line.vat_treatment==='standard'?<>
+     <label>{t('salesInvoice.discount')}<input inputMode="decimal" value={line.discount_amount} onChange={e=>setLine(index,{discount_amount:e.target.value})}/></label></>}
+     <label>{t('salesInvoice.vatTreatment')}<select value={line.vat_treatment} onChange={e=>setLine(index,{vat_treatment:e.target.value,...(!carriesVat(e.target.value)?{vat_recoverability:'',vat_recoverable_percent:''}:{}),...(carriesVat(e.target.value)?(isPurchase?{vat_rate:carriesVat(line.vat_treatment)?line.vat_rate:rate?.status==='ok'?rate.value??'':'',rate_source:carriesVat(line.vat_treatment)?line.rate_source:'auto' as const}:{vat_rate:rate?.status==='ok'?rate.value??'':'',rate_source:'auto' as const}):e.target.value?{vat_rate:'0'}:{})})}><option value="">{t('salesInvoice.chooseTreatment')}</option>{treatmentsFor(isPurchase).map(x=><option key={x} value={x}>{t(`salesInvoice.treatments.${x}`)}</option>)}</select></label>
+     {isPurchase&&<PurchaseAccountField options={purchaseOptions.options} failed={purchaseOptions.failed} accountId={line.account_id} categoryId={line.asset_category_id} onChange={value=>setLine(index,value)}/>}
+     {line.vat_treatment==='import'&&<label>{t('purchaseLine.importBase')}<input required inputMode="decimal" value={line.vat_base_amount} onChange={e=>setLine(index,{vat_base_amount:e.target.value})}/><span className="sales-invoices__hint">{t('purchaseLine.importHint')}</span></label>}
+     {line.vat_treatment==='reverse_charge'&&<p className="sales-invoices__hint sales-invoices__line-wide">{t('purchaseLine.reverseHint')}</p>}
+     {isPurchase&&carriesVat(line.vat_treatment)?<>
       <label>{t('salesInvoice.vatRate')}<input required inputMode="decimal" dir="ltr" value={line.vat_rate} onChange={e=>setLine(index,{vat_rate:e.target.value,rate_source:'saved'})}/></label>{(()=>{const state=lineRateState(line);return <>
-       {state==='mismatch'&&<span role="status" className="sales-invoices__hint sales-invoices__rate-note">{t('purchaseInvoice.rateDiffers',{entered:line.vat_rate,rate:rate?.value})} <button type="button" onClick={()=>setLine(index,{vat_rate:rate?.value??'',rate_source:'auto'})}>{t('salesInvoice.applyRate',{rate:rate?.value})}</button></span>}
-       {state==='missing'&&<span role="status" className="sales-invoices__hint sales-invoices__rate-note">{t('purchaseInvoice.rateNotConfigured')}</span>}
-       {state==='error'&&<span role="status" className="sales-invoices__hint sales-invoices__rate-note">{t('purchaseInvoice.rateLoadError')}</span>}</>})()}
+       {state==='mismatch'&&<span role="alert" className="sales-invoices__error sales-invoices__rate-note">{t('purchaseLine.rateBlocked',{entered:line.vat_rate,rate:rate?.value})} <button type="button" onClick={()=>setLine(index,{vat_rate:rate?.value??'',rate_source:'auto'})}>{t('salesInvoice.applyRate',{rate:rate?.value})}</button></span>}
+       {(state==='missing'||state==='error')&&<span role="alert" className="sales-invoices__error sales-invoices__rate-note">{t('purchaseLine.rateUnknown')}</span>}</>})()}
       <label>{t('purchaseInvoice.recoverability')}<select required value={line.vat_recoverability} onChange={e=>setLine(index,{vat_recoverability:e.target.value,...(e.target.value!=='partially_recoverable'?{vat_recoverable_percent:''}:{})})}><option value="">{t('purchaseInvoice.chooseRecoverability')}</option>{['fully_recoverable','partially_recoverable','non_recoverable'].map(x=><option key={x} value={x}>{t(`purchaseInvoice.recoverabilities.${x}`)}</option>)}</select><span className="sales-invoices__hint">{t('purchaseInvoice.recoverabilityHint')}</span></label>
       {line.vat_recoverability==='partially_recoverable'&&<label>{t('purchaseInvoice.recoverablePercent')}<input required inputMode="decimal" dir="ltr" value={line.vat_recoverable_percent} onChange={e=>setLine(index,{vat_recoverable_percent:e.target.value})}/></label>}</>
      :(()=>{const state=lineRateState(line);const shown=line.vat_treatment==='standard'?(line.vat_rate?formatPercentage(line.vat_rate):'—'):line.vat_treatment?formatPercentage('0'):'—';

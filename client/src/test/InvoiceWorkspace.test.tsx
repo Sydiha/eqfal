@@ -16,6 +16,7 @@ const caps={canView:true,canCreate:true,canEdit:true,canSubmit:true};
 const full={...caps,canApprove:true,canPostJournal:true,canViewAccounting:true,canViewObligations:true,canViewVat:true,canViewDocuments:true,currentUserId:'approver'};
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status});
 
+const RENT='77777777-7777-4777-8777-777777777777',CATEGORY='88888888-8888-4888-8888-888888888888';
 type Handler=(url:string,init?:RequestInit)=>Response|undefined;
 function mockApi(invoice:Record<string,unknown>=base,extra:Handler=()=>undefined,listBody?:Record<string,unknown>){
  const fetchMock=vi.fn((url:string,init?:RequestInit)=>{
@@ -26,6 +27,8 @@ function mockApi(invoice:Record<string,unknown>=base,extra:Handler=()=>undefined
   if(method==='GET'&&path==='/api/invoices')return Promise.resolve(json(listBody??{invoices:[invoice],total:1,limit:25,offset:0}));
   if(method==='GET'&&path===`/api/invoices/${ID}`)return Promise.resolve(json({invoice}));
   if(path==='/api/invoices/customers')return Promise.resolve(json(url.includes('direction=purchase')?{suppliers:[{id:PARTY,name:'Gulf Supplies',type:'supplier'}]}:{customers:[{id:PARTY,name:'Gulf Supplies',type:'customer'}]}));
+  if(path==='/api/invoices/standard-rate')return Promise.resolve(json({rate:'15.00'}));
+  if(path==='/api/invoices/purchase-accounts')return Promise.resolve(json({accounts:[{id:RENT,code:'5100',name:'Rent',name_ar:'إيجار',name_en:'Rent',account_type:'expense'}],asset_categories:[{id:CATEGORY,name_ar:'أجهزة',name_en:'Computers'}]}));
   if(path==='/api/documents')return Promise.resolve(json({documents:[{id:DOC,original_filename:'bill.pdf',reference_number:'BILL-1',document_type:'purchase',status:'approved',document_date:'2026-09-30'},{id:'sale-doc',original_filename:'sale.pdf',reference_number:'SALE-1',document_type:'sale',status:'approved',document_date:null},{id:'rejected-doc',original_filename:'bad.pdf',reference_number:'BAD-1',document_type:'purchase',status:'rejected',document_date:null}]}));
   return Promise.resolve(json({},404));
  });
@@ -69,6 +72,7 @@ describe('Purchase direction',()=>{
   fireEvent.change(within(dialog).getByLabelText('VAT treatment'),{target:{value:'standard'}});
   fireEvent.change(within(dialog).getByLabelText('VAT rate %'),{target:{value:'15.00'}});
   fireEvent.change(within(dialog).getByLabelText(/^Input VAT recovery/),{target:{value:'fully_recoverable'}});
+  await waitFor(()=>expect(within(dialog).getByRole('button',{name:'Save draft'})).toBeEnabled());
   fireEvent.click(within(dialog).getByRole('button',{name:'Save draft'}));
   await waitFor(()=>expect(calls(fetchMock,'POST /api/invoices').length).toBe(1));
   const body=JSON.parse((calls(fetchMock,'POST /api/invoices')[0]![1] as RequestInit).body as string);
@@ -102,6 +106,7 @@ describe('Purchase direction',()=>{
   fireEvent.click(await screen.findByText('REF-9'));
   fireEvent.click(await screen.findByRole('button',{name:'Edit'}));
   const dialog=await screen.findByRole('dialog');
+  await waitFor(()=>expect(within(dialog).getByRole('button',{name:'Save draft'})).toBeEnabled());
   fireEvent.click(within(dialog).getByRole('button',{name:'Save draft'}));
   await waitFor(()=>expect(calls(fetchMock,'PUT ').length).toBe(1));
   const body=JSON.parse((calls(fetchMock,'PUT ')[0]![1] as RequestInit).body as string);
@@ -127,6 +132,7 @@ describe('Purchase VAT recovery treatments',()=>{
   fireEvent.click(await screen.findByRole('button',{name:'Add purchase invoice +'}));
   const dialog=await screen.findByRole('dialog');
   await fill(dialog);choose(dialog);
+  await waitFor(()=>expect(within(dialog).getByRole('button',{name:'Save draft'})).toBeEnabled());
   fireEvent.click(within(dialog).getByRole('button',{name:'Save draft'}));
   await waitFor(()=>expect(calls(fetchMock,'POST /api/invoices').length).toBe(1));
   return JSON.parse((calls(fetchMock,'POST /api/invoices')[0]![1] as RequestInit).body as string).lines[0];
@@ -695,13 +701,13 @@ describe('Purchase VAT rate suggestion',()=>{
   await waitFor(()=>expect(rateInput(d).value).toBe('5.00'));
   // Only an empty field is filled: a later date change keeps the value and offers the new suggestion instead.
   fireEvent.change(within(d).getByLabelText('Tax point date'),{target:{value:'2020-07-01'}});
-  const note=await within(d).findByRole('status');
+  const note=await within(d).findByRole('alert');
   expect(rateInput(d).value).toBe('5.00');
   fireEvent.click(within(note).getByRole('button',{name:'Use 15.00%'}));
   expect(rateInput(d).value).toBe('15.00');
  });
 
- it('keeps a manually entered rate, warns without blocking, and lets the user apply the suggestion',async()=>{
+ it('refuses a manually entered rate that is not in force, and lets the user apply the right one',async()=>{
   const fetchMock=rateApi();
   const d=await openForm();
   fireEvent.change(within(d).getByLabelText('Tax point date'),{target:{value:'2026-10-01'}});
@@ -711,9 +717,9 @@ describe('Purchase VAT rate suggestion',()=>{
   fireEvent.change(within(d).getByLabelText('Tax point date'),{target:{value:'2026-10-02'}});
   await waitFor(()=>expect(calls(fetchMock,'date=2026-10-02').length).toBe(1));
   expect(rateInput(d).value).toBe('5');
-  const note=await within(d).findByRole('status');
-  expect(note).toHaveTextContent('supplier invoice states 5%');
-  expect(within(d).queryByRole('alert')).toBeNull();
+  const note=await within(d).findByRole('alert');
+  expect(note).toHaveTextContent('The rate 5% is not the 15.00% in force');
+  expect(within(d).getByRole('button',{name:'Save draft'})).toBeDisabled();
   fireEvent.click(within(note).getByRole('button',{name:'Use 15.00%'}));
   expect(rateInput(d).value).toBe('15.00');
  });
@@ -727,7 +733,7 @@ describe('Purchase VAT rate suggestion',()=>{
   const d=await screen.findByRole('dialog');
   await waitFor(()=>expect(calls(fetchMock,'/api/invoices/standard-rate').length).toBeGreaterThan(0));
   expect(rateInput(d).value).toBe('5.00');
-  expect(await within(d).findByRole('status')).toHaveTextContent('5.00%');
+  expect(await within(d).findByRole('alert')).toHaveTextContent('5.00%');
  });
 
  it('keeps the four treatments distinct: non-standard lines carry no rate input, and switching back to standard re-suggests instead of keeping 0',async()=>{
@@ -745,14 +751,65 @@ describe('Purchase VAT rate suggestion',()=>{
   await waitFor(()=>expect(rateInput(d).value).toBe('15.00'));
  });
 
- it('shows a non-blocking note and leaves the field editable when no rate is configured',async()=>{
+ it('blocks a line with VAT when no rate is configured, as the server does; other lines can still be saved',async()=>{
   rateApi(true);
   const d=await openForm();
   fireEvent.change(within(d).getByLabelText('Tax point date'),{target:{value:'2010-01-01'}});
   fireEvent.change(within(d).getByLabelText('VAT treatment'),{target:{value:'standard'}});
-  expect(await within(d).findByRole('status')).toHaveTextContent('No standard VAT rate is configured');
+  expect(await within(d).findByRole('alert')).toHaveTextContent('The VAT rate of the tax point date is not available');
   fireEvent.change(rateInput(d),{target:{value:'7'}});
-  expect(rateInput(d).value).toBe('7');
-  expect(within(d).queryByRole('alert')).toBeNull();
+  expect(within(d).getByRole('button',{name:'Save draft'})).toBeDisabled();
+  fireEvent.change(within(d).getByLabelText('VAT treatment'),{target:{value:'exempt'}});
+  expect(within(d).queryByRole('alert')).toBeNull();expect(within(d).getByRole('button',{name:'Save draft'})).toBeEnabled();
+ });
+});
+
+describe('Purchase line accounts, fixed assets, reverse charge and import VAT',()=>{
+ const start=async()=>{
+  const fetchMock=mockApi(base,(key)=>key==='POST /api/invoices'?json({invoice:base},201):undefined);
+  render(<InvoiceWorkspace {...caps} direction="purchase" onUnauthorized={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Add purchase invoice +'}));
+  const d=await screen.findByRole('dialog');
+  await waitFor(()=>expect(within(d).getByRole('option',{name:'5100 — Rent'})).toBeInTheDocument());
+  await waitFor(()=>expect(within(d).getByRole('option',{name:'Gulf Supplies'})).toBeInTheDocument());
+  const set=(label:string|RegExp,value:string)=>fireEvent.change(within(d).getByLabelText(label),{target:{value}});
+  set('Supplier',PARTY);set('Issue date','2026-10-01');set('Tax point date','2026-10-01');set('Description','Item');
+  const send=async()=>{fireEvent.click(within(d).getByRole('button',{name:'Save draft'}));await waitFor(()=>expect(calls(fetchMock,'POST /api/invoices').length).toBe(1));return JSON.parse((calls(fetchMock,'POST /api/invoices')[0]![1] as RequestInit).body as string).lines[0]};
+  return{d,set,send};
+ };
+ it('sends the account of the line, or the asset category instead, never both',async()=>{
+  const{d,set,send}=await start();
+  set('Unit price','100.00');set('VAT treatment','standard');await waitFor(()=>expect(within(d).getByLabelText('VAT rate %')).toHaveValue('15.00'));set(/^Input VAT recovery/,'fully_recoverable');
+  set(/^Posts to/,`account:${RENT}`);set(/^Posts to/,`asset:${CATEGORY}`);
+  expect(within(d).getByText(/Approving the invoice creates the draft asset/)).toBeInTheDocument();
+  const line=await send();expect(line.asset_category_id).toBe(CATEGORY);expect(line).not.toHaveProperty('account_id');
+ });
+ it('reverse charge sends the standard rate and the recovery',async()=>{
+  const{d,set,send}=await start();
+  set('Unit price','100.00');set('VAT treatment','reverse_charge');await waitFor(()=>expect(within(d).getByLabelText('VAT rate %')).toHaveValue('15.00'));set(/^Input VAT recovery/,'non_recoverable');set(/^Posts to/,`account:${RENT}`);
+  expect(within(d).getByText(/The supplier charges no VAT/)).toBeInTheDocument();
+  expect(await send()).toEqual({description:'Item',quantity:'1',unit_price:'100.00',account_id:RENT,vat_rate:'15.00',vat_treatment:'reverse_charge',vat_recoverability:'non_recoverable'});
+ });
+ it('import VAT asks for its base only and sends no price',async()=>{
+  const{d,set,send}=await start();
+  set('VAT treatment','import');await waitFor(()=>expect(within(d).getByLabelText('VAT rate %')).toHaveValue('15.00'));set(/^Input VAT recovery/,'fully_recoverable');
+  expect(within(d).queryByLabelText('Unit price')).toBeNull();expect(within(d).queryByLabelText('Discount')).toBeNull();
+  set(/^Value the import VAT/,'2,500.00');
+  expect(await send()).toEqual({description:'Item',quantity:'1',unit_price:'0',vat_base_amount:'2500.00',vat_rate:'15.00',vat_treatment:'import',vat_recoverability:'fully_recoverable'});
+ });
+ it('sales invoices offer none of these',async()=>{
+  mockApi();render(<InvoiceWorkspace {...caps} direction="sales" onUnauthorized={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Add sales invoice +'}));const d=await screen.findByRole('dialog');
+  expect(within(d).queryByLabelText(/^Posts to/)).toBeNull();expect(within(d).queryByRole('option',{name:'Reverse charge'})).toBeNull();expect(within(d).queryByRole('option',{name:'Import VAT'})).toBeNull();
+ });
+ it('shows the stored account, reverse-charge VAT and asset, and registers a cancelled asset again',async()=>{
+  const LINE='99999999-9999-4999-8999-999999999999',line={...base.lines[0],id:LINE,asset_category_id:CATEGORY,vat_treatment:'reverse_charge',vat_rate:'0.00',self_vat_rate:'15.00',self_vat_amount:'15.00',account:{id:RENT,code:'1500',name:'Computers',name_ar:null,name_en:'Computers'},asset:null};
+  const fetchMock=mockApi({...approved,lines:[line]},(key)=>key==='POST /api/assets/from-invoice-line'?json({id:'a'},201):undefined);
+  render(<InvoiceWorkspace {...full} direction="purchase" onUnauthorized={vi.fn()}/>);
+  fireEvent.click(await screen.findByText('PINV-0001'));const d=await screen.findByRole('dialog');
+  expect(await within(d).findByText(/Reverse-charge VAT .*15\.00.* at 15%/)).toBeInTheDocument();expect(within(d).getByText('1500 — Computers')).toBeInTheDocument();
+  fireEvent.click(within(d).getByRole('button',{name:'Register the asset again'}));
+  await waitFor(()=>expect(calls(fetchMock,'POST /api/assets/from-invoice-line').length).toBe(1));
+  expect(JSON.parse((calls(fetchMock,'POST /api/assets/from-invoice-line')[0]![1] as RequestInit).body as string)).toEqual({invoice_line_id:LINE});
  });
 });

@@ -55,7 +55,7 @@ describeDatabase('asset disposal and cost corrections migration 151 (PostgreSQL)
     await post(closed, '2025-06-30', 'asset_disposal', posted, '1200', charge, cost); // the two-line entry the earlier version accepted
     await db.query("UPDATE fiscal_years SET status='closed' WHERE id=$1", [closed]);
 
-    const NEW = ['accounting_date', 'source_obligation_id', 'proceeds_cash_account_id', 'prior_period_materiality', 'prior_period_basis', 'retained_earnings_account_id'];
+    const NEW = ['accounting_date', 'source_obligation_id', 'proceeds_cash_account_id', 'prior_period_materiality', 'prior_period_basis', 'retained_earnings_account_id', 'source_invoice_line_id'];
     const tables = ['fixed_assets', 'asset_depreciation_entries', 'asset_disposals', 'journal_entries', 'journal_lines', 'fiscal_years', 'accounts', 'audit_log'];
     const snapshot = async () => { const out: Record<string, unknown[]> = {}; for (const t of tables) out[t] = (await db.query('SELECT to_jsonb(x) - $1::text[] r FROM ' + t + ' x ORDER BY to_jsonb(x)::text', [NEW])).rows; return out; };
     const schema = async () => (await db.query(`SELECT 'column' kind,table_name||'.'||column_name name,data_type detail FROM information_schema.columns WHERE table_schema='public'
@@ -66,7 +66,7 @@ describeDatabase('asset disposal and cost corrections migration 151 (PostgreSQL)
     const rows = await snapshot(), structure = await schema();
     const upgraded = async () => {
       expect(await snapshot()).toEqual(rows);
-      expect((await db.query(`SELECT 1 FROM asset_disposals WHERE ${NEW.map((c) => `${c} IS NOT NULL`).join(' OR ')}`)).rowCount).toBe(0);
+      expect((await db.query(`SELECT 1 FROM asset_disposals WHERE ${NEW.filter((c) => c !== 'source_invoice_line_id').map((c) => `${c} IS NOT NULL`).join(' OR ')}`)).rowCount).toBe(0);
       expect((await db.query('SELECT fiscal_year_id FROM cash_flow_presentation_exemptions')).rows).toEqual([{ fiscal_year_id: closed }]);
       for (const t of ['asset_cost_corrections', 'asset_depreciation_adjustments', 'asset_depreciation_adjustment_lines', 'asset_restatement_links']) expect((await db.query(`SELECT 1 FROM ${t}`)).rowCount).toBe(0);
       expect((await db.query('SELECT asset_effective_depreciation($1,$2,NULL)::text v', [co, kept])).rows[0].v).toBe('20.00');

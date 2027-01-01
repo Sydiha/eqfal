@@ -47,6 +47,17 @@ export async function seedClosing(h: Harness, year: number): Promise<string> {
   const cancelled = await co.payrollDraft(y('10-01'), employee); ok(await co.payrollLifecycle(cancelled, 'cancel'), 200);
   ok(await co.payrollApprove(await co.payrollDraft(y('11-01'), employee)), 200);
   await co.sale(300, y('11-10')); await co.journal(y('11-15'), [[a.ar, '1250.00', '0'], [a.revenue, '0', '1250.00']]);
+
+  // Batch C: a purchase draft with a fixed asset, reverse charge and import VAT.
+  const c = await h.db.connect();
+  try {
+    await c.query('BEGIN'); await c.query("SET LOCAL eqfal.asset_policy_sync='on'"); await c.query("UPDATE asset_categories SET asset_account_id=$2 WHERE company_id=$1 AND code='computers_it'", [co.id, a.equipment]); await c.query('COMMIT');
+  } finally { c.release(); }
+  const category = (await h.q<{ id: string }>("SELECT id FROM asset_categories WHERE company_id=$1 AND code='computers_it'", [co.id]))[0]!.id;
+  ok(await co.req('POST', '/invoices', { direction: 'purchase', counterparty_id: co.supplier, issue_date: y('12-05'), tax_point_date: y('12-05'), external_reference: 'INV-7781', lines: [
+    { description: 'خادم بيانات - Server', quantity: '1', unit_price: '18500.00', vat_rate: '15', vat_treatment: 'standard', vat_recoverability: 'fully_recoverable', asset_category_id: category },
+    { description: 'خدمة سحابية من مورد أجنبي - Cloud service', quantity: '12', unit_price: '750.00', vat_rate: '15', vat_treatment: 'reverse_charge', vat_recoverability: 'partially_recoverable', vat_recoverable_percent: '60', account_id: a.expense },
+    { description: 'ضريبة استيراد - Import VAT', quantity: '1', unit_price: '0', vat_rate: '15', vat_treatment: 'import', vat_base_amount: '10500.00', vat_recoverability: 'fully_recoverable' }] }));
   return user.client.cookie!;
 }
 

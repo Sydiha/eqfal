@@ -121,14 +121,17 @@ const ITEMS_SQL = `WITH raw AS (
   FROM documents d LEFT JOIN document_vat_reviews r ON r.document_id=d.id AND r.company_id=d.company_id LEFT JOIN adjusted x ON x.review_id=r.id
   WHERE d.company_id=$1 AND (r.review_status='reviewed' OR EXISTS (SELECT 1 FROM posted p WHERE p.subject_type='document' AND p.subject_id=d.id))
   UNION ALL
-  SELECT 'invoice',i.id,i.internal_number::text,r.tax_date,FALSE,TRUE,CASE WHEN r.direction='sales' THEN r.vat_amount ELSE 0 END,CASE WHEN r.direction='purchase' THEN COALESCE(r.recoverable_vat_amount,0) ELSE 0 END,
-    CASE WHEN r.direction='purchase' THEN r.vat_amount ELSE 0 END,0,0,0,0,0,FALSE
+  SELECT 'invoice',i.id,i.internal_number::text,r.tax_date,FALSE,TRUE,CASE WHEN r.direction='sales' THEN r.vat_amount ELSE r.self_vat_amount END,CASE WHEN r.direction='purchase' THEN COALESCE(r.recoverable_vat_amount,0)+r.self_recoverable_vat_amount ELSE 0 END,
+    CASE WHEN r.direction='purchase' THEN r.vat_amount+r.self_vat_amount ELSE 0 END,0,0,0,0,0,FALSE
   FROM invoice_vat_reviews r JOIN invoices i ON i.id=r.invoice_id AND i.company_id=r.company_id WHERE r.company_id=$1
   UNION ALL
-  SELECT 'invoice_adjustment',a.id,a.external_number,a.adjustment_date,FALSE,TRUE,CASE WHEN a.direction='sales' THEN s.sign*a.vat_amount ELSE 0 END,
-    CASE WHEN a.direction='purchase' THEN s.sign*COALESCE((SELECT SUM(line_recoverable(a.direction,l.vat_treatment,l.vat_amount,l.vat_recoverability,l.vat_recoverable_percent)) FROM invoice_adjustment_lines l WHERE l.adjustment_id=a.id AND l.company_id=a.company_id),0) ELSE 0 END,
-    CASE WHEN a.direction='purchase' THEN s.sign*a.vat_amount ELSE 0 END,0,0,0,0,0,FALSE
-  FROM invoice_adjustments a CROSS JOIN LATERAL (SELECT CASE WHEN a.adjustment_type='credit' THEN -1 ELSE 1 END sign) s WHERE a.company_id=$1 AND a.status='approved'
+  SELECT 'invoice_adjustment',a.id,a.external_number,a.adjustment_date,FALSE,TRUE,CASE WHEN a.direction='sales' THEN s.sign*a.vat_amount ELSE s.sign*x.self END,
+    CASE WHEN a.direction='purchase' THEN s.sign*x.rec ELSE 0 END,
+    CASE WHEN a.direction='purchase' THEN s.sign*(a.vat_amount+x.self) ELSE 0 END,0,0,0,0,0,FALSE
+  FROM invoice_adjustments a CROSS JOIN LATERAL (SELECT CASE WHEN a.adjustment_type='credit' THEN -1 ELSE 1 END sign) s
+    CROSS JOIN LATERAL (SELECT COALESCE(SUM(l.self_vat_amount),0) self,COALESCE(SUM(COALESCE(line_recoverable(a.direction,CASE WHEN l.self_vat_amount IS NULL THEN l.vat_treatment ELSE 'standard' END,COALESCE(l.self_vat_amount,l.vat_amount),l.vat_recoverability,l.vat_recoverable_percent),0)),0) rec
+      FROM invoice_adjustment_lines l WHERE l.adjustment_id=a.id AND l.company_id=a.company_id) x
+    WHERE a.company_id=$1 AND a.status='approved'
 ), joined AS (
   SELECT COALESCE(t.subject_type,p.subject_type) subject_type,COALESCE(t.subject_id,p.subject_id) subject_id,t.label,t.tax_date,COALESCE(t.reviewable,FALSE) reviewable,COALESCE(t.reviewed,FALSE) reviewed,
     CASE WHEN t.reviewed AND (t.reviewable OR t.subject_type<>'document') THEN COALESCE(t.bo,0)+COALESCE(t.ao,0) ELSE 0 END eo,CASE WHEN t.reviewed AND (t.reviewable OR t.subject_type<>'document') THEN COALESCE(t.bi,0)+COALESCE(t.ai,0) ELSE 0 END ei,

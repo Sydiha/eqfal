@@ -1,8 +1,10 @@
 import { Pool, PoolClient } from 'pg';
 import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import { AccountingFiscalYearClosedError, AccountingPeriodClosedError, assertAccountingDateWritable } from '../monthly-close/accounting-period.guard';
+import { CARRIES_VAT } from '../vat/vat-invoice';
 import { resolveStandardRate, sameRate } from './vat-standard-rate';
-import { computeLine, computeTotals, formatMoney, InvoiceMathError, LineAmounts, parseRecoverablePercent } from './invoice-math';
+import { assertSelfAssessment, purchaseLineCost, resolveLineAccounts } from './purchase-lines';
+import { computeLine, computeTotals, formatMoney, importVat, reverseCharge, InvoiceMathError, LineAmounts, parseRecoverablePercent } from './invoice-math';
 
 /**
  * Sales and purchase invoice DRAFTS (PR-2B). Drafts have no accounting, VAT or obligation effect.
@@ -15,6 +17,7 @@ export type InvoiceErrorCode =
   | 'INVOICE_ALREADY_APPROVED' | 'INVOICE_FORBIDDEN' | 'INVOICE_MAPPING_MISSING' | 'INVOICE_VAT_PREREQUISITE' | 'INVOICE_FISCAL_YEAR_UNRESOLVED' | 'INVOICE_FISCAL_YEAR_CLOSED' | 'INVOICE_PERIOD_CLOSED'
   | 'VAT_ACCOUNT_SHARED' | 'INVOICE_VAT_INCOMPLETE' | 'INVOICE_VAT_PERIOD_CLOSED' | 'INVOICE_DOCUMENT_ALREADY_RECOGNIZED' | 'INVOICE_DIRECTION_UNSUPPORTED'
   | 'INVOICE_DUPLICATE_REFERENCE' | 'INVOICE_SOURCE_ALREADY_LINKED' | 'INVOICE_COUNTERPARTY_INVALID' | 'INVOICE_DOCUMENT_INVALID'
+  | 'INVOICE_LINE_ACCOUNT_INVALID' | 'INVOICE_LINE_ASSET_CATEGORY_INVALID' | 'INVOICE_VAT_REGISTRATION_REQUIRED' | 'INVOICE_ADJUSTMENT_LINE_REQUIRED' | 'INVOICE_ADJUSTMENT_ASSET_RETURN' | 'INVOICE_ADJUSTMENT_RECOVERABILITY_MISMATCH' | 'INVOICE_ASSET_ALREADY_REGISTERED'
   | 'INVOICE_VAT_RATE_MISMATCH' | 'VAT_RATE_NOT_CONFIGURED'
   | 'INVOICE_ALREADY_CANCELLED' | 'INVOICE_CANCEL_NOT_ALLOWED' | 'INVOICE_DELETE_NOT_ALLOWED'
   | 'INVOICE_ADJUSTMENT_NOT_FOUND' | 'INVOICE_ADJUSTMENT_NOT_DRAFT' | 'INVOICE_ADJUSTMENT_ORIGINAL_UNSUPPORTED' | 'INVOICE_ADJUSTMENT_GROUP_UNSUPPORTED'
@@ -42,10 +45,10 @@ const MAX_LINES = 200;
 const DIRECTIONS = ['sales', 'purchase'] as const;
 const STATUSES = ['draft', 'submitted', 'approved', 'cancelled'] as const;
 type Direction = (typeof DIRECTIONS)[number];
-const TREATMENTS = ['standard', 'zero_rated', 'exempt', 'out_of_scope'] as const;
+const TREATMENTS = ['standard', 'zero_rated', 'exempt', 'out_of_scope', 'reverse_charge', 'import'] as const;
 export type VatTreatment = (typeof TREATMENTS)[number];
 // V2.1 purchases (owner policy 2026-10-12): the creator states the input VAT recovery explicitly; it is never inferred.
-// Partial recovery also states an explicit percent (strictly between 0 and 100). Expense purchases only; asset purchases are unsupported.
+// Partial recovery also states an explicit percent (strictly between 0 and 100).
 const RECOVERABILITIES = ['fully_recoverable', 'non_recoverable', 'partially_recoverable'] as const;
 export type VatRecoverability = (typeof RECOVERABILITIES)[number];
 
@@ -75,7 +78,7 @@ const text = (x: unknown, field: string, max: number, required = false): string 
 export type DraftInput = {
   counterparty_id: string; issue_date: string; due_date: string | null; supply_date: string | null; tax_point_date: string | null;
   external_reference: string | null; notes: string | null; source_document_id: string | null;
-  lines: Array<LineAmounts & { description: string; vat_treatment: VatTreatment | null; treatment_note: string | null; vat_recoverability: VatRecoverability | null; vat_recoverable_percent: string | null }>;
+  lines: Array<LineAmounts & { description: string; vat_treatment: VatTreatment | null; treatment_note: string | null; vat_recoverability: VatRecoverability | null; vat_recoverable_percent: string | null; account_id: string | null; asset_category_id: string | null }>;
   totals: { subtotal_amount: string; vat_amount: string; total_amount: string };
 };
 
@@ -83,21 +86,24 @@ const DRAFT_FIELDS = ['counterparty_id', 'issue_date', 'due_date', 'supply_date'
 
 /** Sales VAT is output VAT and has no recoverability; only purchase lines may carry one. */
 /**
- * Sales only (ordinary standard-rated supplies). Every standard line must carry the effective standard rate for the
- * tax point date. No configured rate fails closed; a stored rate is never rewritten. Other treatments are untouched.
+ * Every line that carries VAT must use the standard rate in force on the tax point date: sales, purchases, reverse charge and import VAT.
+ * No configured rate fails closed; a stored rate is never rewritten. Other treatments are untouched.
  */
-async function assertStandardRates(client: PoolClient, direction: Direction, taxPointDate: string | null, lines: ReadonlyArray<{ vat_treatment: string | null; vat_rate: string }>) {
-  if (direction !== 'sales' || !taxPointDate) return;
-  const standard = lines.filter((l) => l.vat_treatment === 'standard');
+async function assertStandardRates(client: PoolClient, taxPointDate: string | null, lines: ReadonlyArray<{ vat_treatment: string | null; vat_rate: string; self_vat_rate?: string | null }>) {
+  if (!taxPointDate) return;
+  const standard = lines.filter((l) => CARRIES_VAT.includes(l.vat_treatment ?? ''));
   if (standard.length === 0) return;
   const resolved = await resolveStandardRate(client, taxPointDate);
   if (!resolved) throw new InvoiceError(409, 'VAT_RATE_NOT_CONFIGURED', `No standard VAT rate is configured for ${taxPointDate}; standard-rated lines cannot be saved or submitted`);
-  if (standard.some((l) => !sameRate(l.vat_rate, resolved.rate))) {
+  if (standard.some((l) => !sameRate(l.self_vat_rate ?? l.vat_rate, resolved.rate))) {
     throw new InvoiceError(409, 'INVOICE_VAT_RATE_MISMATCH', `Standard-rated lines must use the VAT rate ${resolved.rate}% effective on ${taxPointDate}`);
   }
 }
 
 function assertRecoverabilityDirection(direction: Direction, input: DraftInput) {
+  if (direction === 'sales' && input.lines.some((l) => l.account_id || l.asset_category_id || l.vat_treatment === 'reverse_charge' || l.vat_treatment === 'import')) {
+    throw new InvoiceError(400, 'INVOICE_VALIDATION', 'line accounts, asset categories, reverse charge and import VAT apply only to purchase invoice lines');
+  }
   if (direction === 'sales' && input.lines.some((l) => l.vat_recoverability !== null || l.vat_recoverable_percent !== null)) {
     throw new InvoiceError(400, 'INVOICE_VALIDATION', 'vat_recoverability and vat_recoverable_percent apply only to purchase invoice lines');
   }
@@ -113,20 +119,22 @@ export function parseDraft(body: unknown, extraKeys: string[] = []): DraftInput 
   if (!Array.isArray(body.lines) || body.lines.length < 1 || body.lines.length > MAX_LINES) throw invalid(`lines must contain 1 to ${MAX_LINES} items`);
   const lines = body.lines.map((raw, i) => {
     if (!isObject(raw)) throw invalid(`lines[${i}] must be an object`);
-    onlyKeys(raw, ['description', 'quantity', 'unit_price', 'discount_amount', 'vat_rate', 'vat_treatment', 'treatment_note', 'vat_recoverability', 'vat_recoverable_percent'], `lines[${i}]`);
+    onlyKeys(raw, ['description', 'quantity', 'unit_price', 'discount_amount', 'vat_rate', 'vat_treatment', 'treatment_note', 'vat_recoverability', 'vat_recoverable_percent', 'vat_base_amount', 'account_id', 'asset_category_id'], `lines[${i}]`);
     try {
-      const amounts = computeLine(raw as never);
+      let amounts = computeLine(raw as never);
       // The treatment is chosen explicitly by the creator and is never derived from the rate. Only coherence is checked here.
       const treatment = raw.vat_treatment == null ? null : raw.vat_treatment;
       if (treatment !== null && !TREATMENTS.includes(treatment as VatTreatment)) throw invalid(`lines[${i}].vat_treatment is not valid`);
       if (treatment === 'standard' && !(Number(amounts.vat_rate) > 0)) throw invalid(`lines[${i}]: a standard line needs a VAT rate above zero`);
-      if (treatment !== null && treatment !== 'standard' && Number(amounts.vat_rate) !== 0) throw invalid(`lines[${i}]: this treatment carries no VAT, so vat_rate must be 0`);
+      if (treatment === 'reverse_charge') amounts = reverseCharge(amounts);
+      if (treatment === 'import') amounts = importVat(amounts, raw.vat_base_amount); else if (raw.vat_base_amount != null) throw invalid(`lines[${i}].vat_base_amount applies only to import VAT`);
+      if (treatment !== null && treatment !== 'standard' && treatment !== 'import' && Number(amounts.vat_rate) !== 0) throw invalid(`lines[${i}]: this treatment carries no VAT, so vat_rate must be 0`);
       // Input VAT recovery is stated explicitly (purchases only; checked against the direction by the service), never inferred.
       const recoverability = raw.vat_recoverability == null ? null : raw.vat_recoverability;
       let percent: string | null = null;
       if (recoverability !== null) {
         if (!RECOVERABILITIES.includes(recoverability as VatRecoverability)) throw invalid(`lines[${i}].vat_recoverability is not valid`);
-        if (treatment !== 'standard') throw invalid(`lines[${i}]: vat_recoverability applies only to a standard line`);
+        if (!CARRIES_VAT.includes(treatment as string)) throw invalid(`lines[${i}]: vat_recoverability applies only to a line with VAT`);
       }
       if (recoverability === 'partially_recoverable') {
         // The percent is explicit input: missing, malformed, <= 0 or >= 100 is rejected, never defaulted. Stored with 2 decimals.
@@ -135,10 +143,11 @@ export function parseDraft(body: unknown, extraKeys: string[] = []): DraftInput 
       } else if (raw.vat_recoverable_percent != null) {
         throw invalid(`lines[${i}].vat_recoverable_percent applies only to partially_recoverable`);
       }
+      const accountId = optionalUuid(raw.account_id, `lines[${i}].account_id`), assetCategoryId = optionalUuid(raw.asset_category_id, `lines[${i}].asset_category_id`);
       return {
         description: text(raw.description, `lines[${i}].description`, 500, true)!, ...amounts,
         vat_treatment: treatment as VatTreatment | null, treatment_note: text(raw.treatment_note, `lines[${i}].treatment_note`, 500),
-        vat_recoverability: recoverability as VatRecoverability | null, vat_recoverable_percent: percent,
+        vat_recoverability: recoverability as VatRecoverability | null, vat_recoverable_percent: percent, account_id: accountId, asset_category_id: assetCategoryId,
       };
     } catch (error) {
       if (error instanceof InvoiceMathError) throw invalid(`lines[${i}]: ${error.message}`);
@@ -296,12 +305,15 @@ export class InvoiceDraftService {
 
   private async writeChildren(client: PoolClient, companyId: string, invoiceId: string, actorUserId: string, input: DraftInput) {
     let n = 0;
+    const accounts = await resolveLineAccounts(client, companyId, input.lines);
     for (const line of input.lines) {
       n += 1;
       await client.query(
-        `INSERT INTO invoice_lines (company_id, invoice_id, line_number, description, quantity, unit_price, discount_amount, vat_rate, net_amount, vat_amount, total_amount, vat_treatment, treatment_note, vat_recoverability, vat_recoverable_percent)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-        [companyId, invoiceId, n, line.description, line.quantity, line.unit_price, line.discount_amount, line.vat_rate, line.net_amount, line.vat_amount, line.total_amount, line.vat_treatment, line.treatment_note, line.vat_recoverability, line.vat_recoverable_percent],
+        `INSERT INTO invoice_lines (company_id, invoice_id, line_number, description, quantity, unit_price, discount_amount, vat_rate, net_amount, vat_amount, total_amount, vat_treatment, treatment_note, vat_recoverability, vat_recoverable_percent,
+           account_id, asset_category_id, vat_base_amount, self_vat_rate, self_vat_amount)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+        [companyId, invoiceId, n, line.description, line.quantity, line.unit_price, line.discount_amount, line.vat_rate, line.net_amount, line.vat_amount, line.total_amount, line.vat_treatment, line.treatment_note, line.vat_recoverability, line.vat_recoverable_percent,
+          accounts[n - 1], line.asset_category_id, line.vat_base_amount, line.self_vat_rate, line.self_vat_amount],
       );
     }
     if (input.source_document_id) {
@@ -323,7 +335,8 @@ export class InvoiceDraftService {
   async createWithin(client: PoolClient, companyId: string, actorUserId: string, direction: Direction, input: DraftInput, recurrence: { templateId: string; occurrenceDate: string } | null) {
     {
       assertRecoverabilityDirection(direction, input);
-      await assertStandardRates(client, direction, input.tax_point_date, input.lines);
+      await assertStandardRates(client, input.tax_point_date, input.lines);
+      await assertSelfAssessment(client, companyId, input.tax_point_date, input.lines);
       await this.checkReferences(client, companyId, direction, input, null);
       const id = (await client.query<{ id: string }>(
         `INSERT INTO invoices (company_id, direction, status, counterparty_id, external_reference, issue_date, due_date, supply_date,
@@ -349,7 +362,8 @@ export class InvoiceDraftService {
       if (current.status !== 'draft') throw new InvoiceError(409, 'INVOICE_NOT_DRAFT', 'Only draft invoices can be edited');
       if (current.version !== expectedVersion) throw new InvoiceError(409, 'INVOICE_VERSION_CONFLICT', 'The invoice was changed by someone else; reload and try again');
       assertRecoverabilityDirection(current.direction, input);
-      await assertStandardRates(client, current.direction, input.tax_point_date, input.lines);
+      await assertStandardRates(client, input.tax_point_date, input.lines);
+      await assertSelfAssessment(client, companyId, input.tax_point_date, input.lines);
       await this.checkReferences(client, companyId, current.direction, input, invoiceId);
       const before = await this.read(client, companyId, invoiceId);
       await client.query('DELETE FROM invoice_lines WHERE invoice_id = $1 AND company_id = $2', [invoiceId, companyId]);
@@ -383,11 +397,13 @@ export class InvoiceDraftService {
       // V1 sales: the creator must state the tax point and a VAT treatment for every line before review. Nothing is inferred.
       // V2 purchases follow the same rule, and every standard-rated purchase line also needs an explicit input VAT recoverability.
       if (!before.tax_point_date) throw new InvoiceError(409, 'INVOICE_VAT_INCOMPLETE', `A ${current.direction} invoice needs a tax point date before it can be submitted`, { reason: 'tax_point_missing' });
-      await assertStandardRates(client, current.direction, before.tax_point_date, before.lines);
+      await assertStandardRates(client, before.tax_point_date, before.lines);
+      await assertSelfAssessment(client, companyId, before.tax_point_date, before.lines);
       if (before.lines.some((l: { vat_treatment: string | null }) => !l.vat_treatment)) throw new InvoiceError(409, 'INVOICE_VAT_INCOMPLETE', 'Every line needs an explicit VAT treatment before the invoice can be submitted', { reason: 'line_treatment_missing' });
-      if (current.direction === 'purchase' && before.lines.some((l: { vat_treatment: string | null; vat_recoverability: string | null }) => l.vat_treatment === 'standard' && !l.vat_recoverability)) {
+      if (current.direction === 'purchase' && before.lines.some((l: { vat_treatment: string | null; vat_recoverability: string | null }) => CARRIES_VAT.includes(l.vat_treatment ?? '') && !l.vat_recoverability)) {
         throw new InvoiceError(409, 'INVOICE_VAT_INCOMPLETE', 'Every standard-rated purchase line needs an explicit VAT recoverability before the invoice can be submitted', { reason: 'recoverability_missing' });
       }
+      if (before.lines.some((l: never) => (l as { asset_category_id: string | null }).asset_category_id && !((purchaseLineCost(l) ?? 0n) > 0n))) throw new InvoiceError(409, 'INVOICE_VAT_INCOMPLETE', 'A line that buys a fixed asset needs a cost', { reason: 'asset_cost_missing' });
       // A submitted invoice blocks its month, so it cannot enter a closed one: it could never be approved there. The month key serialises this with the close.
       await assertAccountingDateWritable(companyId, before.issue_date, client);
       await client.query(
@@ -498,8 +514,11 @@ export class InvoiceDraftService {
        WHERE i.id = $1 AND i.company_id = $2`, [invoiceId, companyId])).rows[0];
     if (!header) return null;
     const lines = (await client.query(
-      `SELECT line_number, description, quantity::text, unit_price::text, discount_amount::text, vat_rate::text,
-              net_amount::text, vat_amount::text, total_amount::text, vat_treatment, treatment_note, vat_recoverability, vat_recoverable_percent::text
+      `SELECT id, line_number, description, quantity::text, unit_price::text, discount_amount::text, vat_rate::text,
+              net_amount::text, vat_amount::text, total_amount::text, vat_treatment, treatment_note, vat_recoverability, vat_recoverable_percent::text,
+              account_id, asset_category_id, vat_base_amount::text, self_vat_rate::text, self_vat_amount::text,
+              (SELECT jsonb_build_object('id', a.id, 'code', a.code, 'name', a.name, 'name_ar', a.name_ar, 'name_en', a.name_en) FROM accounts a WHERE a.id = invoice_lines.account_id AND a.company_id = invoice_lines.company_id) AS account,
+              (SELECT jsonb_build_object('id', f.id, 'asset_number', f.asset_number, 'status', f.status) FROM fixed_assets f WHERE f.source_invoice_line_id = invoice_lines.id AND f.company_id = invoice_lines.company_id AND f.status <> 'cancelled') AS asset
        FROM invoice_lines WHERE invoice_id = $1 AND company_id = $2 ORDER BY line_number`, [invoiceId, companyId])).rows;
     // Read-only settlement history of the linked obligation (the one settlement mechanism). Absent obligation => no history.
     const settlements = header.obligation_id == null ? [] : (await client.query(

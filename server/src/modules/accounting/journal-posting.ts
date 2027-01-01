@@ -14,6 +14,7 @@ import { assertVatPosting, enforceVatRecognition } from './vat-recognition';
 import { vatCorrectionIsExact } from '../vat/vat-correction-posting';
 import { assertDocumentRecognitionControl, assertSettlementControl } from './settlement-control';
 import { invoiceVatRecognitionIsExact } from '../vat/vat-invoice';
+import { invoiceAssetLinesAreExact } from '../invoices/purchase-lines';
 import { invoiceAdjustmentJournalIsExact } from '../vat/vat-invoice-adjustment';
 import { JournalPostingValidationError, JournalPostingNotFoundError, JournalPostingConflictError, OpeningBalanceJournalBlockedError, LedgerSourceAuthorityBlockedError, OPENING_BALANCE_MANUAL_CODE, OPENING_BALANCE_CONTEXT_CODE, CARRYFORWARD_RECONCILIATION_CODE } from './journal-posting-errors';
 import { verifyCarryforwardReview } from '../fiscal-years/fiscal-year-carryforward';
@@ -283,6 +284,9 @@ export async function postJournalInTransaction(
       if (row?.direction === 'sales' || row?.reviewed) {
         if (!(await invoiceVatRecognitionIsExact(client, companyId, id, invoiceId))) {
           throw new JournalPostingConflictError('Invoice VAT recognition does not match the reviewed VAT snapshot; this journal cannot be posted');
+        }
+        if (!(await invoiceAssetLinesAreExact(client, companyId, id, invoiceId))) {
+          throw new JournalPostingConflictError('The entry must carry the cost of the asset lines of this invoice on their fixed asset accounts; this journal cannot be posted');
         }
       } else if (Number(operationalSource.context?.invoice_vat_amount ?? 0) > 0) {
         throw new JournalPostingConflictError('Purchase invoice VAT has no reviewed VAT snapshot; this journal cannot be posted');

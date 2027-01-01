@@ -76,6 +76,8 @@ export type LineAmounts = {
   net_amount: string;
   vat_amount: string;
   total_amount: string;
+  /** Reverse charge: the VAT the company accounts for itself. Import: the value the VAT is computed on. Null for every other treatment. */
+  self_vat_rate: string | null; self_vat_amount: string | null; vat_base_amount: string | null;
   net: bigint;
   vat: bigint;
   total: bigint;
@@ -108,8 +110,23 @@ export function computeLine(input: LineInput): LineAmounts {
   return {
     quantity, unit_price: unitPrice, discount_amount: formatMoney(discountE2), vat_rate: rate,
     net_amount: formatMoney(net), vat_amount: formatMoney(vat), total_amount: formatMoney(total),
+    self_vat_rate: null, self_vat_amount: null, vat_base_amount: null,
     net, vat, total,
   };
+}
+
+/** Supplier charges no VAT: the entered rate gives the VAT the company accounts for itself, and the amount owed to the supplier stays the net amount. */
+export function reverseCharge(line: LineAmounts): LineAmounts {
+  if (!(Number(line.vat_rate) > 0)) throw new InvoiceMathError('a reverse-charge line needs the standard VAT rate');
+  return { ...line, vat_rate: '0', vat_amount: '0.00', total_amount: line.net_amount, vat: 0n, total: line.net, self_vat_rate: line.vat_rate, self_vat_amount: line.vat_amount };
+}
+
+/** Import VAT: computed on the customs value; the line itself has no net amount, because the goods are on the supplier's own invoice. */
+export function importVat(line: LineAmounts, base: unknown): LineAmounts {
+  if (line.net !== 0n) throw new InvoiceMathError('an import VAT line has no net amount; enter the value the VAT is computed on in vat_base_amount');
+  const amounts = computeLine({ quantity: '1', unit_price: base, vat_rate: line.vat_rate });
+  if (amounts.net <= 0n || amounts.vat <= 0n) throw new InvoiceMathError('vat_base_amount and vat_rate must be greater than zero on an import VAT line');
+  return { ...line, vat_amount: amounts.vat_amount, total_amount: amounts.vat_amount, vat: amounts.vat, total: amounts.vat, vat_base_amount: amounts.net_amount };
 }
 
 export function computeTotals(lines: LineAmounts[]): { subtotal_amount: string; vat_amount: string; total_amount: string } {

@@ -6,6 +6,7 @@ import pool from '../../db/pool';
 import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import { getAuthenticatedContext, requireActiveCompany, requireAuth, requireCapability } from '../auth/auth.middleware';
 import { requireSameOrigin } from '../auth/origin.middleware';
+import { lineAssetCost } from '../invoices/purchase-lines';
 import { lockAccountingRange } from './accounting-period.guard';
 import { VatService } from '../vat/vat.router';
 import { DOCUMENT_CARRIED_BY_APPROVED_INVOICE } from '../vat/vat-invoice';
@@ -130,11 +131,12 @@ export class MonthlyCloseService {
         JOIN obligations ob ON ob.company_id=i.company_id AND ob.invoice_id=i.id AND ob.source_type='invoice' AND NOT ob.is_cancelled AND ob.verification_status='confirmed'
         JOIN journal_entries je ON je.company_id=ob.company_id AND je.source_type='obligation' AND je.source_id=ob.id AND je.status='posted'
         WHERE r.company_id=$1 AND i.issue_date BETWEEN $2 AND $3 AND NOT (
-          COALESCE((SELECT array_agg(COALESCE(g.recoverable_vat_amount,g.vat_amount) ORDER BY COALESCE(g.recoverable_vat_amount,g.vat_amount)) FROM invoice_vat_review_groups g WHERE g.review_id=r.id AND g.company_id=r.company_id AND g.vat_treatment='standard' AND COALESCE(g.recoverable_vat_amount,g.vat_amount)>0),ARRAY[]::numeric[])
+          COALESCE((SELECT array_agg(v ORDER BY v) FROM (SELECT CASE WHEN g.vat_treatment='reverse_charge' THEN g.self_recoverable_vat_amount ELSE COALESCE(g.recoverable_vat_amount,g.vat_amount) END v FROM invoice_vat_review_groups g WHERE g.review_id=r.id AND g.company_id=r.company_id AND g.vat_treatment IN ('standard','reverse_charge','import')) e WHERE v>0),ARRAY[]::numeric[])
           = COALESCE((SELECT array_agg(CASE WHEN r.direction='purchase' THEN l.debit ELSE l.credit END ORDER BY CASE WHEN r.direction='purchase' THEN l.debit ELSE l.credit END) FROM journal_lines l WHERE l.journal_entry_id=je.id AND l.company_id=je.company_id AND l.memo=CASE WHEN r.direction='purchase' THEN 'VAT_INPUT' ELSE 'VAT_OUTPUT' END),ARRAY[]::numeric[])
+          AND (r.direction<>'purchase' OR r.self_vat_amount=COALESCE((SELECT SUM(l.credit) FROM journal_lines l WHERE l.journal_entry_id=je.id AND l.company_id=je.company_id AND l.memo='VAT_OUTPUT'),0))
           AND NOT EXISTS (SELECT 1 FROM journal_lines l JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id WHERE l.journal_entry_id=je.id AND l.company_id=je.company_id
             AND l.memo IN ('VAT_INPUT','VAT_OUTPUT') AND NOT (CASE WHEN r.direction='purchase'
-              THEN l.memo='VAT_INPUT' AND a.account_type='asset' AND l.credit=0 AND l.debit>0
+              THEN (l.memo='VAT_INPUT' AND a.account_type='asset' AND l.credit=0 AND l.debit>0) OR (l.memo='VAT_OUTPUT' AND a.account_type='liability' AND l.debit=0 AND l.credit>0)
               ELSE l.memo='VAT_OUTPUT' AND a.account_type='liability' AND l.debit=0 AND l.credit>0 END))))::text invoice_vat_mismatches,
       -- Every approved profile version that touches the month counts: a registration that starts (or ends) inside the month applies to its registered days.
       COALESCE((SELECT BOOL_OR(CASE
@@ -182,10 +184,14 @@ export class MonthlyCloseService {
     const invoiceVatMismatches=vatApplicable&&!external&&!integrity?Number(row.invoice_vat_mismatches??0):0;
     const documents=pendingDocuments+completeness.submitted_invoices;
     const ledger=incompleteDocuments.size+unpostedSources+independentDrafts+invoiceVatMismatches;
-    const assetCounts=(await client.query<{pending:string;drafts:string}>(`SELECT
+    const assetCounts=(await client.query<{pending:string;drafts:string;unregistered?:string[]}>(`SELECT
       (SELECT COUNT(*) FROM asset_depreciation_entries WHERE company_id=$1 AND status='pending' AND period_end BETWEEN $2 AND $3)::text pending,
-      (SELECT COUNT(*) FROM fixed_assets WHERE company_id=$1 AND source_type='document' AND status='draft' AND acquisition_date BETWEEN $2 AND $3)::text drafts`,[companyId,start,end])).rows[0]!;
-    const assets=Number(assetCounts.pending)+Number(assetCounts.drafts);
+      (SELECT COUNT(*) FROM fixed_assets WHERE company_id=$1 AND source_type IN ('document','invoice_line') AND status='draft' AND acquisition_date BETWEEN $2 AND $3)::text drafts,
+      (SELECT COALESCE(array_agg(l.id::text),'{}') FROM invoice_lines l JOIN invoices i ON i.id=l.invoice_id AND i.company_id=l.company_id WHERE l.company_id=$1 AND l.asset_category_id IS NOT NULL AND i.status='approved' AND i.direction='purchase' AND i.issue_date BETWEEN $2 AND $3
+        AND NOT EXISTS(SELECT 1 FROM fixed_assets a WHERE a.company_id=l.company_id AND a.source_invoice_line_id=l.id AND a.status<>'cancelled')) unregistered`,[companyId,start,end])).rows[0]!;
+    // An asset line whose draft was cancelled still has its cost in the ledger: register it again, or credit the line. After the close it could only be registered by hand.
+    let unregistered=0;for(const line of assetCounts.unregistered??[])if(Number((await lineAssetCost(client,companyId,line))?.cost??0)>0)unregistered+=1;
+    const assets=Number(assetCounts.pending)+Number(assetCounts.drafts)+unregistered;
     if(external){
       // Externally maintained month: nothing dated here can be posted (the ledger refuses it), so open items are warnings. Stray DRAFT journals stay a blocker (they can be deleted).
       return{documents:0,obligations:0,bank_transactions:0,vat:0,ledger:independentDrafts,assets:0,opening_balances:0,periodic_adjustments:0,total:independentDrafts,external_period:true,

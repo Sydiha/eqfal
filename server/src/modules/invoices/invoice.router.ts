@@ -4,6 +4,7 @@ import { getAuthenticatedContext, requireActiveCompany, requireAuth, requireCapa
 import { requireSameOrigin } from '../auth/origin.middleware';
 import { resolveStandardRate } from './vat-standard-rate';
 import { InvoiceDraftService, InvoiceError, parseDraft, parseListQuery } from './invoice.service';
+import { purchaseLineOptions } from './purchase-lines';
 import { InvoiceApprovalService } from './invoice-approval.service';
 import { InvoiceAdjustmentService, parseAdjustment } from './invoice-adjustment.service';
 
@@ -61,6 +62,11 @@ invoiceRouter.get('/invoices/customers', ...read, requireAnyInvoiceCapability, r
   if (direction !== undefined && direction !== 'sales' && direction !== 'purchase') throw new InvoiceError(400, 'INVOICE_VALIDATION', 'direction must be sales or purchase');
   const { companyId } = companyAndActor(req);
   res.json(direction === 'purchase' ? await svc.listSuppliers(companyId) : await svc.listCustomers(companyId));
+})));
+
+// Accounts and asset categories a purchase line may use.
+invoiceRouter.get('/invoices/purchase-accounts', ...read, requireAnyInvoiceCapability, route((req, res) => handle(res, async () => {
+  res.json(await purchaseLineOptions(pool!, companyAndActor(req).companyId));
 })));
 
 // Read-only effective standard VAT rate for a tax point date. Any invoice capability suffices (vat.view is not needed).
