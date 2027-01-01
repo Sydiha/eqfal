@@ -111,11 +111,29 @@ const recoverability = (l: CostLine) => (l.vat_recoverability === null || l.vat_
 type OriginalLine = CostLine & { id: string; line_number: number; vat_rate: string; self_vat_rate: string | null; account_id: string | null; asset_category_id: string | null; vat_base_amount: string | null };
 
 /**
+ * The account of a note on an asset that was disposed of without gain or loss: a credit gives a gain, a debit gives a loss. Only accounts of that category are eligible; the single
+ * one is used directly, and with several the user names one of them.
+ */
+async function disposedNoteAccount(client: Runner, companyId: string, type: 'credit' | 'debit', chosen: string | null, line: number): Promise<string> {
+  const category = type === 'credit' ? 'other_income' : 'other_expense';
+  const accounts = (await client.query<{ id: string; code: string; name: string; name_ar: string | null }>(
+    `SELECT a.id,a.code,a.name,a.name_ar FROM accounts a WHERE a.company_id=$1 AND a.is_active AND a.statement_category=$2 AND a.account_type=$3
+        AND NOT EXISTS(SELECT 1 FROM accounts child WHERE child.company_id=a.company_id AND child.parent_account_id=a.id) ORDER BY a.code`, [companyId, category, type === 'credit' ? 'revenue' : 'expense'])).rows;
+  if (chosen) {
+    if (!accounts.some((a) => a.id === chosen)) throw new InvoiceError(409, 'INVOICE_ADJUSTMENT_DISPOSED_ACCOUNT_INVALID', `Only an active account of ${category === 'other_income' ? 'other income' : 'other expense'} takes a note on an asset that was disposed of`, { line_number: line, category, accounts });
+    return chosen;
+  }
+  if (accounts.length !== 1) throw new InvoiceError(409, 'INVOICE_ADJUSTMENT_DISPOSED_ACCOUNT_REQUIRED', `The asset left without gain or loss: choose the ${category === 'other_income' ? 'other income' : 'other expense'} account of this note`, { line_number: line, category, accounts });
+  return accounts[0]!.id;
+}
+
+/**
  * The invoice line each purchase note line corrects, and the account it posts to. A line has to be named only where it matters: when the lines of the same VAT group use
- * different accounts or buy assets. A credit on an asset line lowers the cost of that asset, unless the asset was disposed of (then it belongs to the disposal result).
+ * different accounts or buy assets. A credit on an asset line lowers the cost of that asset, unless the asset was disposed of: then it belongs to the
+ * result of the disposal (other income or other expense) in the period of the note, never to purchases.
  */
 export async function resolveNoteLines(client: PoolClient, companyId: string, invoiceId: string, type: 'credit' | 'debit', noteId: string | null,
-  lines: ReadonlyArray<CostLine & { vat_rate: string; self_vat_rate: string | null; vat_base_amount: string | null; invoice_line_id: string | null }>): Promise<Array<{ invoice_line_id: string | null; account_id: string | null }>> {
+  lines: ReadonlyArray<CostLine & { vat_rate: string; self_vat_rate: string | null; vat_base_amount: string | null; invoice_line_id: string | null; result_account_id: string | null }>): Promise<Array<{ invoice_line_id: string | null; account_id: string | null }>> {
   const originals = (await client.query<OriginalLine>(
     `SELECT id,line_number,vat_treatment,vat_rate::text,self_vat_rate::text,net_amount::text,vat_amount::text,vat_base_amount::text,self_vat_amount::text,vat_recoverability,vat_recoverable_percent::text,account_id,asset_category_id
        FROM invoice_lines WHERE invoice_id=$1 AND company_id=$2 ORDER BY line_number`, [invoiceId, companyId])).rows;
@@ -131,7 +149,7 @@ export async function resolveNoteLines(client: PoolClient, companyId: string, in
     let target = line.invoice_line_id ? same.find((o) => o.id === line.invoice_line_id) : same.length === 1 ? same[0] : undefined;
     if (!same.length || (line.invoice_line_id && !target)) throw new InvoiceError(409, 'INVOICE_ADJUSTMENT_GROUP_UNSUPPORTED', 'The original invoice has no line with this VAT treatment and rate');
     if (!target) {
-      if (new Set(same.map((o) => o.account_id)).size > 1 || new Set(same.map(recoverability)).size > 1 || same.some((o) => o.asset_category_id)) throw new InvoiceError(409, 'INVOICE_ADJUSTMENT_LINE_REQUIRED', 'Choose the invoice line this note corrects: the lines of the invoice use different accounts', { line_number: i + 1 });
+      if (new Set(same.map((o) => o.account_id)).size > 1 || new Set(same.map(recoverability)).size > 1 || line.result_account_id || same.some((o) => o.asset_category_id)) throw new InvoiceError(409, 'INVOICE_ADJUSTMENT_LINE_REQUIRED', 'Choose the invoice line this note corrects: the lines of the invoice use different accounts', { line_number: i + 1 });
       result.push({ invoice_line_id: null, account_id: same[0]!.account_id }); continue;
     }
     const amount = (l: { net_amount: string; vat_base_amount: string | null }) => toHalalas(l.vat_base_amount ?? l.net_amount);
@@ -143,13 +161,13 @@ export async function resolveNoteLines(client: PoolClient, companyId: string, in
       if (total > amount(target) + toHalalas(before)) throw new InvoiceError(409, 'INVOICE_ADJUSTMENT_EXCEEDS_ORIGINAL', 'The credit exceeds what remains of the invoice line', { line_number: i + 1 });
       credited.set(target.id, total);
     }
-    let account = target.account_id;
+    let account = target.account_id, disposed = false;
     if (target.asset_category_id) {
       const asset = (await client.query<{ status: string; disposed: boolean; result_account_id: string | null }>(
-        `SELECT a.status,j.id IS NOT NULL disposed,(SELECT l.account_id FROM journal_lines l JOIN accounts x ON x.id=l.account_id AND x.company_id=l.company_id WHERE l.journal_entry_id=j.id AND l.company_id=a.company_id AND x.account_type IN ('expense','revenue') ORDER BY l.sequence LIMIT 1) result_account_id
+        `SELECT a.status,j.id IS NOT NULL disposed,(SELECT l.account_id FROM journal_lines l JOIN accounts x ON x.id=l.account_id AND x.company_id=l.company_id WHERE l.journal_entry_id=j.id AND l.company_id=a.company_id AND x.statement_category IN ('other_income','other_expense') ORDER BY l.sequence DESC LIMIT 1) result_account_id
            FROM fixed_assets a LEFT JOIN asset_disposals d ON d.asset_id=a.id AND d.company_id=a.company_id LEFT JOIN journal_entries j ON j.company_id=a.company_id AND j.source_type='asset_disposal' AND j.source_id=d.id AND j.status='posted'
           WHERE a.company_id=$1 AND a.source_invoice_line_id=$2 AND a.status<>'cancelled' FOR SHARE OF a`, [companyId, target.id])).rows[0];
-      if (asset?.disposed) account = asset.result_account_id;
+      if (asset?.disposed) { disposed = true; account = asset.result_account_id ?? await disposedNoteAccount(client, companyId, type, line.result_account_id, i + 1); }
       else if (asset && type === 'credit') {
         // The register never keeps an asset without a cost: a returned asset leaves it first (cancel the draft, or dispose of the asset), then the credit is registered.
         const own = lines.filter((l, n) => n <= i && (l.invoice_line_id ?? (same.length === 1 ? target!.id : null)) === target!.id).reduce((sum, l) => sum + (purchaseLineCost(l) ?? 0n), 0n);
@@ -157,6 +175,8 @@ export async function resolveNoteLines(client: PoolClient, companyId: string, in
         if (cost - own <= 0n) throw new InvoiceError(409, 'INVOICE_ADJUSTMENT_ASSET_RETURN', 'The credit covers the whole cost of the asset: cancel its draft or record its disposal first, then register the note', { line_number: i + 1 });
       }
     }
+    // The account is a question only for an asset that left without gain or loss; elsewhere the record itself decides it.
+    if (line.result_account_id && (!disposed || account !== line.result_account_id)) throw new InvoiceError(409, 'INVOICE_ADJUSTMENT_DISPOSED_ACCOUNT_INVALID', 'The account of this line follows from the invoice and the disposal; it is not chosen', { line_number: i + 1 });
     result.push({ invoice_line_id: target.id, account_id: account });
   }
   return result;

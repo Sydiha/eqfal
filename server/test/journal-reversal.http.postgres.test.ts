@@ -135,8 +135,10 @@ describeDatabase('posted manual journal reversal (PostgreSQL)', () => {
     await expect(insert(id)).rejects.toThrow(/journal_entries_one_reversal_uidx|duplicate/);
     const system = await h.postedJournal(ids.A!, ids.fy!, '2026-03-21', u.ownerA!.id, [[ids.bank!, '1.00', '0'], [ids.rev!, '0', '1.00']], { source_type: 'obligation', source_id: randomUUID() });
     await expect(insert(system)).rejects.toThrow(/correction record/); // only the correction workflow of the source, which records it, may reverse it
-    const payroll = await h.postedJournal(ids.A!, ids.fy!, '2026-03-21', u.ownerA!.id, [[ids.bank!, '1.00', '0'], [ids.rev!, '0', '1.00']], { source_type: 'payroll', source_id: randomUUID() });
-    await expect(insert(payroll)).rejects.toThrow(/manual journal/);
+    for (const [source, refusal] of [['payroll', /correction record/], ['invoice', /manual journal/]] as const) { // an invoice is corrected by a credit or debit note
+      const entry = await h.postedJournal(ids.A!, ids.fy!, '2026-03-21', u.ownerA!.id, [[ids.bank!, '1.00', '0'], [ids.rev!, '0', '1.00']], { source_type: source, source_id: randomUUID() });
+      await expect(insert(entry)).rejects.toThrow(refusal);
+    }
     const other = await h.postedJournal(ids.B!, ids.fyB!, '2026-03-21', u.ownerB!.id, [[await h.account(ids.B!, `B-${randomUUID().slice(0, 4)}`, 'asset', 'current_asset'), '1.00', '0'], [await h.account(ids.B!, `B-${randomUUID().slice(0, 4)}`, 'revenue', 'revenue'), '0', '1.00']]);
     await expect(insert(other)).rejects.toThrow(); // cross-company link fails the composite FK
   });

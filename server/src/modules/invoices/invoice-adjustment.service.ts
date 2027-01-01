@@ -61,7 +61,7 @@ const textOf = (x: unknown, field: string, max: number, required: boolean): stri
 type NoteLine = {
   description: string; vat_treatment: InvoiceVatTreatment; treatment_note: string | null; vat_rate: string;
   net_amount: string; vat_amount: string; total_amount: string; vat_recoverability: string | null; vat_recoverable_percent: string | null;
-  invoice_line_id: string | null; vat_base_amount: string | null; self_vat_rate: string | null; self_vat_amount: string | null;
+  invoice_line_id: string | null; vat_base_amount: string | null; self_vat_rate: string | null; self_vat_amount: string | null; result_account_id: string | null;
 };
 export type AdjustmentInput = {
   adjustment_type?: NoteType; external_number: string; adjustment_date: string; reason: string; notes: string | null; source_document_id: string | null;
@@ -81,7 +81,7 @@ export function parseAdjustment(body: unknown, mode: 'create' | 'update'): Adjus
   let subtotal = 0n, vat = 0n;
   const lines = body.lines.map((raw, i): NoteLine => {
     if (!isObject(raw)) throw invalid(`lines[${i}] must be an object`);
-    onlyKeys(raw, ['description', 'vat_treatment', 'treatment_note', 'vat_rate', 'net_amount', 'vat_recoverability', 'vat_recoverable_percent', 'vat_base_amount', 'invoice_line_id'], `lines[${i}]`);
+    onlyKeys(raw, ['description', 'vat_treatment', 'treatment_note', 'vat_rate', 'net_amount', 'vat_recoverability', 'vat_recoverable_percent', 'vat_base_amount', 'invoice_line_id', 'result_account_id'], `lines[${i}]`);
     const treatment = raw.vat_treatment;
     if (typeof treatment !== 'string' || !(TREATMENTS as readonly string[]).includes(treatment)) throw invalid(`lines[${i}].vat_treatment is required and must be a valid treatment`);
     let amounts;
@@ -111,13 +111,15 @@ export function parseAdjustment(body: unknown, mode: 'create' | 'update'): Adjus
     } else if (raw.vat_recoverable_percent != null) throw invalid(`lines[${i}].vat_recoverable_percent applies only to partially_recoverable`);
     const invoiceLineId = raw.invoice_line_id == null ? null : raw.invoice_line_id;
     if (invoiceLineId !== null && (typeof invoiceLineId !== 'string' || !UUID.test(invoiceLineId))) throw invalid(`lines[${i}].invoice_line_id must be a UUID`);
+    const resultAccountId = raw.result_account_id == null ? null : raw.result_account_id;
+    if (resultAccountId !== null && (typeof resultAccountId !== 'string' || !UUID.test(resultAccountId) || !invoiceLineId)) throw invalid(`lines[${i}].result_account_id must be the UUID of an account, on a line that names its invoice line`);
     subtotal += amounts.net; vat += amounts.vat;
     return {
       description: textOf(raw.description, `lines[${i}].description`, 500, true)!, vat_treatment: treatment as InvoiceVatTreatment,
       treatment_note: textOf(raw.treatment_note, `lines[${i}].treatment_note`, 500, false), vat_rate: amounts.vat_rate,
       net_amount: amounts.net_amount, vat_amount: amounts.vat_amount, total_amount: amounts.total_amount,
       vat_recoverability: recoverability as string | null, vat_recoverable_percent: percent,
-      invoice_line_id: invoiceLineId as string | null, vat_base_amount: amounts.vat_base_amount, self_vat_rate: amounts.self_vat_rate, self_vat_amount: amounts.self_vat_amount,
+      invoice_line_id: invoiceLineId as string | null, vat_base_amount: amounts.vat_base_amount, self_vat_rate: amounts.self_vat_rate, self_vat_amount: amounts.self_vat_amount, result_account_id: resultAccountId as string | null,
     };
   });
   const documentId = body.source_document_id == null ? null : body.source_document_id;
@@ -212,7 +214,7 @@ export class InvoiceAdjustmentService {
     if (!header) return null;
     const lines = (await client.query(
       `SELECT line_number, description, vat_treatment, treatment_note, vat_rate::text, net_amount::text, vat_amount::text, total_amount::text, vat_recoverability, vat_recoverable_percent::text,
-              invoice_line_id, vat_base_amount::text, self_vat_rate::text, self_vat_amount::text
+              invoice_line_id, vat_base_amount::text, self_vat_rate::text, self_vat_amount::text, result_account_id
        FROM invoice_adjustment_lines WHERE adjustment_id = $1 AND company_id = $2 ORDER BY line_number`, [id, companyId])).rows;
     const { journal_id, journal_status, ...rest } = header;
     return { ...rest, journal: journal_id ? { id: journal_id, status: journal_status } : null, lines } as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -264,7 +266,7 @@ export class InvoiceAdjustmentService {
     // Per-group caps against what EXISTS on the original VAT snapshot. No group on the original = unsupported (no new rate or treatment is invented).
     const { originalGroups, remaining } = await this.remainingByGroup(client, companyId, invoiceId, excludeId);
     const buckets = noteBuckets(original.direction, input.lines);
-    if (original.direction === 'sales' && input.lines.some((l) => l.invoice_line_id || l.vat_treatment === 'reverse_charge' || l.vat_treatment === 'import')) throw invalid('invoice_line_id, reverse charge and import VAT apply only to purchase notes');
+    if (original.direction === 'sales' && input.lines.some((l) => l.invoice_line_id || l.result_account_id || l.vat_treatment === 'reverse_charge' || l.vat_treatment === 'import')) throw invalid('invoice_line_id, reverse charge and import VAT apply only to purchase notes');
     for (const [k, b] of buckets) {
       const left = remaining.get(k);
       if (!originalGroups.has(k) || !left) throw conflict('INVOICE_ADJUSTMENT_GROUP_UNSUPPORTED', `The original invoice has no VAT group ${k.replace('|', ' at ')}%; a note cannot introduce a new treatment or rate`);
@@ -335,10 +337,10 @@ export class InvoiceAdjustmentService {
       n += 1;
       await client.query(
         `INSERT INTO invoice_adjustment_lines (company_id, adjustment_id, line_number, description, vat_treatment, treatment_note, vat_rate, net_amount, vat_amount, total_amount, vat_recoverability, vat_recoverable_percent,
-           invoice_line_id, vat_base_amount, self_vat_rate, self_vat_amount)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+           invoice_line_id, vat_base_amount, self_vat_rate, self_vat_amount, result_account_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
         [companyId, id, n, line.description, line.vat_treatment, line.treatment_note, line.vat_rate, line.net_amount, line.vat_amount, line.total_amount, line.vat_recoverability, line.vat_recoverable_percent,
-          targets[n - 1]?.invoice_line_id ?? null, line.vat_base_amount, line.self_vat_rate, line.self_vat_amount]);
+          targets[n - 1]?.invoice_line_id ?? null, line.vat_base_amount, line.self_vat_rate, line.self_vat_amount, line.result_account_id]);
     }
     if (input.source_document_id) {
       await client.query('INSERT INTO invoice_adjustment_source_links (company_id, adjustment_id, document_id, created_by_user_id) VALUES ($1,$2,$3,$4)', [companyId, id, input.source_document_id, actorUserId]);
@@ -510,7 +512,7 @@ export class InvoiceAdjustmentService {
       if (!invoice) throw new InvoiceError(404, 'INVOICE_NOT_FOUND', 'Invoice not found');
       const lines = (await client.query<NoteLine>(
         `SELECT description, vat_treatment, treatment_note, vat_rate::text, net_amount::text, vat_amount::text, total_amount::text, vat_recoverability, vat_recoverable_percent::text,
-                invoice_line_id, vat_base_amount::text, self_vat_rate::text, self_vat_amount::text
+                invoice_line_id, vat_base_amount::text, self_vat_rate::text, self_vat_amount::text, result_account_id
          FROM invoice_adjustment_lines WHERE adjustment_id = $1 AND company_id = $2 ORDER BY line_number`, [id, companyId])).rows;
       const input: AdjustmentInput = { external_number: note.external_number, adjustment_date: note.adjustment_date, reason: note.reason, notes: note.notes, source_document_id: null, lines,
         totals: { subtotal_amount: note.subtotal_amount, vat_amount: note.vat_amount, total_amount: note.total_amount } };

@@ -28,7 +28,7 @@ export class AdvanceRecoveryPolicyError extends Error {
 }
 
 type Queryable = Pick<PoolClient, 'query'>;
-export type PayrollLine = { salary: string; allowances: string; bonus: string; overtime: string; deductions: string };
+export type PayrollLine = { salary: string; allowances: string; bonus: string; overtime: string; deductions: string; /** Signed differences of earlier runs: part of the net pay, never of the wage base. */ prior_period_earnings?: string };
 export type DeductionPolicy = { id: string; wage_base: 'basic' | 'basic_plus_fixed_allowances' | 'gross_earnings'; advance_recovery_max_pct: string; total_deductions_max_pct: string | null };
 export type LimitedBy = 'none' | 'policy' | 'net' | 'balance';
 
@@ -52,7 +52,7 @@ export function wageBase(line: PayrollLine, base: DeductionPolicy['wage_base']) 
 
 /** Employee-level limits for all advance recoveries of one payroll line. `cap` is null when no policy applies. */
 export function employeeLimits(line: PayrollLine, policy: DeductionPolicy | null) {
-  const gross = cents(line.salary) + cents(line.allowances) + cents(line.bonus) + cents(line.overtime);
+  const gross = cents(line.salary) + cents(line.allowances) + cents(line.bonus) + cents(line.overtime) + cents(line.prior_period_earnings ?? '0');
   const net = gross - cents(line.deductions);
   if (!policy) return { base: null as bigint | null, net, cap: null as bigint | null };
   const base = wageBase(line, policy.wage_base);
@@ -74,7 +74,7 @@ export async function policyInForce(c: Queryable, company: string, month: string
     WHERE company_id=$1 AND status='approved' AND effective_from<=$2 ORDER BY effective_from DESC LIMIT 1`, [company, month])).rows[0] ?? null;
 }
 
-const lineSql = 'SELECT salary::text,allowances::text,bonus::text,overtime::text,deductions::text FROM payroll_draft_employees WHERE company_id=$1 AND draft_id=$2 AND employee_id=$3';
+const lineSql = 'SELECT salary::text,allowances::text,bonus::text,overtime::text,deductions::text,prior_period_earnings::text FROM payroll_draft_employees WHERE company_id=$1 AND draft_id=$2 AND employee_id=$3';
 
 /**
  * Advance balance still available to this draft: principal - posted + posted corrections

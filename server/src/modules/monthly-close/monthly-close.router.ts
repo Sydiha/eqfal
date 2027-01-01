@@ -97,7 +97,7 @@ export class MonthlyCloseService {
       UNION ALL
       SELECT a.document_id,j.id FROM custody_document_allocations a JOIN journal_entries j ON j.company_id=a.company_id AND j.source_type='custody_allocation' AND j.source_id=a.id AND j.status='posted' WHERE a.company_id=$1
       UNION ALL
-      SELECT p.document_id,j.id FROM personal_payments p JOIN journal_entries j ON j.company_id=p.company_id AND j.source_type='personal_payment' AND j.source_id=p.id AND j.status='posted' WHERE p.company_id=$1 AND p.document_id IS NOT NULL
+      SELECT p.document_id,j.id FROM personal_payments p JOIN journal_entries j ON j.company_id=p.company_id AND j.source_type='personal_payment' AND j.source_id=p.id AND j.status='posted' WHERE p.company_id=$1 AND p.document_id IS NOT NULL AND p.status='approved'
     ), vat_lines AS (
       SELECT r.id document_id,
        COALESCE(SUM(CASE WHEN r.document_type='sale' AND l.memo='VAT_OUTPUT' AND a.account_type='liability' AND l.debit=0 THEN l.credit WHEN r.document_type<>'sale' AND l.memo='VAT_INPUT' AND a.account_type='asset' AND l.credit=0 THEN l.debit ELSE 0 END),0) vat_covered,

@@ -61,6 +61,7 @@ const vatLedger = {
   done: ['The correction entry is posted.', 'رُحّل قيد التصحيح.'],
   correctionsTitle: ['Corrections posted in this period', 'التصحيحات المرحّلة في هذه الفترة'],
   correctedBy: ['By {{name}}', 'بواسطة {{name}}'],
+  correctionReversed: ['Reversed on {{date}}', 'عُكس بتاريخ {{date}}'],
   notMaterial: ['Not material', 'غير جوهري'],
   material: ['Material', 'جوهري'],
   coverageTitle: ['Tax periods of the fiscal year', 'الفترات الضريبية للسنة المالية'],

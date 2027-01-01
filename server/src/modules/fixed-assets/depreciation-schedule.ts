@@ -90,6 +90,26 @@ export async function insertPendingRows(client: QueryRunner, companyId: string, 
        VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [companyId, assetId, row.periodStart, row.periodEnd, row.openingNbv, row.amount, row.accumulated, row.closingNbv]);
   }
 }
+/** Rows for months that can no longer be posted on their own date: nothing is charged on them directly, the amount comes with one linked adjustment entry. */
+export async function insertZeroPostedRows(client: QueryRunner, companyId: string, assetId: string, rows: ScheduleRow[]): Promise<string[]> {
+  const ids: string[] = [];
+  for (const row of rows) {
+    const opening = cents(row.accumulated)! - cents(row.amount)!;
+    ids.push((await client.query<{ id: string }>(
+      `INSERT INTO asset_depreciation_entries(company_id,asset_id,period_start,period_end,opening_nbv,depreciation_amount,accumulated_depreciation,closing_nbv,status)
+       VALUES($1,$2,$3,$4,$5,0,$6,$5,'posted') RETURNING id`, [companyId, assetId, row.periodStart, row.periodEnd, row.openingNbv, money(opening)])).rows[0]!.id);
+  }
+  return ids;
+}
+export type RestorableAsset = { id: string; acquisition_cost: string; residual_value: string; opening_accumulated_depreciation: string; useful_life_months: number | null; depreciation_start_date: string | null };
+/** The periods an asset still has after the last one it holds; null when what it holds is not what the schedule gives. */
+export async function restoredSchedule(client: QueryRunner, companyId: string, asset: RestorableAsset): Promise<ScheduleRow[] | null> {
+  if (!asset.useful_life_months || !asset.depreciation_start_date) return [];
+  const existing = await loadEntries(client, companyId, asset.id), last = existing[existing.length - 1]?.period_end ?? '';
+  const schedule = replaySchedule({ cost: asset.acquisition_cost, residual: asset.residual_value, opening: asset.opening_accumulated_depreciation, life: asset.useful_life_months, start: asset.depreciation_start_date }, await loadApprovedChanges(client, companyId, asset.id));
+  const charged = existing.reduce((sum, x) => sum + effective(x), 0n), expected = schedule?.filter((x) => x.periodEnd <= last).reduce((sum, x) => sum + cents(x.amount)!, 0n);
+  return schedule && charged === expected ? schedule.filter((x) => x.periodEnd > last) : null;
+}
 /** Re-states the running balances of future rows from what the ledger actually holds, keeping their amounts. */
 export function runBalances(cost: bigint, accumulated: bigint, rows: Array<{ periodStart: string; periodEnd: string; amount: bigint }>): ScheduleRow[] {
   let acc = accumulated;

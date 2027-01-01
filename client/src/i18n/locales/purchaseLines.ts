@@ -18,6 +18,8 @@ const text = {
   registerAsset: ['Register the asset again', 'تسجيل الأصل من جديد'],
   noteLine: ['Invoice line', 'بند الفاتورة'],
   noteLineAny: ['Not specified', 'غير محدد'],
+  noteResultAccount: ['Other income or expense account', 'حساب الإيرادات أو المصروفات الأخرى'],
+  noteResultHint: ['The asset left without gain or loss, so the note is recorded in the period of the note on one of these accounts.', 'خرج الأصل دون ربح أو خسارة، لذلك يُسجَّل الإشعار في فترته على أحد هذه الحسابات.'],
   noteLineHint: ['Needed when the lines of the invoice use different accounts or buy assets.', 'مطلوب عندما تستخدم بنود الفاتورة حسابات مختلفة أو تتضمن شراء أصول.'],
   rateBlocked: ['The rate {{entered}}% is not the {{rate}}% in force on the tax point date, so the VAT cannot be recorded. Ask the supplier for a corrected invoice.', 'النسبة {{entered}}% ليست النسبة السارية {{rate}}% في تاريخ الاستحقاق الضريبي، لذلك لا يمكن تسجيل الضريبة. اطلب من المورد فاتورة مصححة.'],
   rateUnknown: ['The VAT rate of the tax point date is not available, so lines with VAT cannot be saved.', 'نسبة الضريبة في تاريخ الاستحقاق الضريبي غير متاحة، لذلك لا يمكن حفظ البنود الخاضعة للضريبة.'],
@@ -29,6 +31,9 @@ const errors = {
   INVOICE_ASSET_ALREADY_REGISTERED: ['An asset is already registered from the linked document. Cancel that asset, or remove the asset category from the line.', 'يوجد أصل مسجل من المستند المرتبط. ألغِ ذلك الأصل، أو أزل فئة الأصل من البند.'],
   INVOICE_ADJUSTMENT_LINE_REQUIRED: ['Choose the invoice line this note corrects: the lines use different accounts or buy assets.', 'اختر بند الفاتورة الذي يصححه الإشعار: البنود تستخدم حسابات مختلفة أو تتضمن شراء أصول.'],
   INVOICE_ADJUSTMENT_RECOVERABILITY_MISMATCH: ['The VAT recoverability of the note must be the same as on the invoice line it corrects.', 'يجب أن تكون قابلية استرداد الضريبة في الإشعار كما هي في بند الفاتورة الذي يصححه.'],
+  INVOICE_ADJUSTMENT_DISPOSED_ACCOUNT_REQUIRED: ['This asset was disposed of without gain or loss. Choose the other income or other expense account on the line, then save again.', 'استُبعد هذا الأصل دون ربح أو خسارة. اختر في البند حساب الإيرادات أو المصروفات الأخرى ثم احفظ من جديد.'],
+  INVOICE_ADJUSTMENT_DISPOSED_ACCOUNT_MISSING: ['This asset was disposed of without gain or loss, and the company has no active other income or other expense account for the note. Add or classify one in Accounting, then save again.', 'استُبعد هذا الأصل دون ربح أو خسارة، وليس في الشركة حساب نشط للإيرادات أو المصروفات الأخرى. أضف حساباً أو صنّفه من المحاسبة ثم احفظ من جديد.'],
+  INVOICE_ADJUSTMENT_DISPOSED_ACCOUNT_INVALID: ['This account does not fit the note: only other income or other expense, and only when the disposal had no result.', 'هذا الحساب لا يناسب الإشعار: تُقبل حسابات الإيرادات أو المصروفات الأخرى فقط، وعندما لا يكون للاستبعاد ربح أو خسارة.'],
   INVOICE_ADJUSTMENT_ASSET_RETURN: ['The credit covers the whole cost of the asset. Cancel its draft or record its disposal first, then register the note.', 'يغطي الإشعار كامل تكلفة الأصل. ألغِ مسودته أو سجّل استبعاده أولاً، ثم سجّل الإشعار.'],
 } as const satisfies Record<string, Pair>;
 const pick = (source: Record<string, Pair>, i: 0 | 1) => Object.fromEntries(Object.entries(source).map(([key, value]) => [key, value[i]]));

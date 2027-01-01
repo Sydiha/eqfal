@@ -90,7 +90,7 @@ describeDatabase('payment corrections and advances migration 154 (PostgreSQL)', 
       const unique = async () => (await pool.query<{ indexname: string; indexdef: string }>("SELECT indexname,indexdef FROM pg_indexes WHERE tablename='obligations' AND indexdef LIKE 'CREATE UNIQUE%(document_id)%'")).rows;
       return { pool, recognise, applied, unique };
     }
-    const all = ['151', '152', '153', '154', '155', '156'];
+    const all = ['151', '152', '153', '154', '155', '156', '157'];
     afterAll(async () => { for (const name of names) await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`); });
 
     it.each([

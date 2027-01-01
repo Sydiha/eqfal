@@ -57,6 +57,25 @@ describe('InvoiceNotes',()=>{
   const call=f.mock.calls.find(c=>(c[1] as RequestInit|undefined)?.method==='POST')!;
   expect(JSON.parse(String((call[1] as RequestInit).body))).toEqual({adjustment_type:'credit',external_number:'CN-9',adjustment_date:'2026-03-20',reason:'Discount',lines:[{description:'Line',vat_treatment:'standard',vat_rate:'15',net_amount:'1000.50'}]});
  });
+ it('offers only the eligible accounts of the server for a note on an asset that left without gain or loss',async()=>{
+  const LINE='66666666-6666-4666-8666-666666666666',bodies:Array<Record<string,any>>=[];
+  mock([],(_url,body)=>{bodies.push(body);return bodies.length===1?json({error:'x',code:'INVOICE_ADJUSTMENT_DISPOSED_ACCOUNT_REQUIRED',details:{line_number:1,category:'other_income',accounts:[{id:'a1',code:'4901',name:'Gains',name_ar:'أرباح'},{id:'a2',code:'4902',name:'Other',name_ar:null}]}},409):json({adjustment:{}},201)});
+  render(<InvoiceNotes {...props} purchase lines={[{id:LINE,line_number:1,description:'Printer',vat_treatment:'zero_rated',vat_rate:'0'}]}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Register a note'}));
+  fireEvent.change(screen.getByLabelText('External note number'),{target:{value:'CN-9'}});
+  fireEvent.change(screen.getByLabelText('Note date'),{target:{value:'2026-03-20'}});
+  fireEvent.change(screen.getByLabelText('Reason'),{target:{value:'Late rebate'}});
+  fireEvent.change(screen.getByLabelText(/^Invoice line/),{target:{value:LINE}});
+  fireEvent.change(screen.getByLabelText('Net amount'),{target:{value:'50'}});
+  expect(screen.queryByLabelText(/Other income or expense account/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Save draft'}));
+  const choice=await screen.findByLabelText(/Other income or expense account/);expect(choice).toBeRequired();
+  expect([...(choice as HTMLSelectElement).options].map(o=>o.value)).toEqual(['','a1','a2']);
+  expect(screen.getByRole('alert')).toHaveTextContent('disposed of without gain or loss');
+  fireEvent.change(choice,{target:{value:'a2'}});fireEvent.click(screen.getByRole('button',{name:'Save draft'}));
+  await waitFor(()=>expect(bodies).toHaveLength(2));
+  expect(bodies[1]!.lines).toEqual([{description:'Printer',vat_treatment:'zero_rated',vat_rate:'0',net_amount:'50.00',invoice_line_id:LINE,result_account_id:'a2'}]);
+ });
  it('purchase notes require an explicit recoverability choice per standard line',async()=>{
   mock([]);
   render(<InvoiceNotes {...props} purchase/>);

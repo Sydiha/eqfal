@@ -11,6 +11,7 @@ Two PRs for one Owner merge decision: technical (G-20, G-23, G-26), then account
 - G-20: the second factor is optional in private testing and mandatory for privileged accounts once the app is publicly exposed.
 - G-23: documents, bank transactions, obligations, journals and waiting sources are filtered, counted and paged by the server.
 - G-26: jsdom 31, i18next 26, react-i18next 17; `npm audit` reports nothing.
+- G-08, G-22 (migration 157): linked corrections of the remaining posted sources; policies and limits in `docs/PAYMENT_CORRECTIONS.md`.
 
 ## Current Decisions
 - The Owner approved six accounting policies for G-08 and G-22 with safeguards (IAS 8 and materiality for payroll; estimate changes apart from prior-period errors; eligible accounts only for a note after a disposal).

@@ -4,22 +4,26 @@ import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import { loadVatSegments } from '../vat/vat-ledger-integrity';
 import { firstOpenDate } from './correction-dates';
 import { reverseJournalInTransaction, ReversibleSource } from './journal-reversal';
+import { isRemainingSource, prepareRemainingCorrection, REMAINING_SOURCES, RemainingSource } from './remaining-source-corrections';
+import { SourceCorrectionError } from './source-correction-error';
+
+export { SourceCorrectionError };
 
 /**
  * G-08: correction of a posted settlement, custody entry or recognition. Nothing posted is edited: the entry is reversed by a linked entry in an open period, the operational row is
  * removed (settlement, custody) or cancelled (recognition), and `posted_source_corrections` keeps what it was and until when it counted. The user then enters the right one again.
- * Payments of a recognition are corrected before the recognition itself. Posted invoices are corrected by credit or debit notes; payroll, personal payments, depreciation and
- * disposal have their own workflows and are refused here.
+ * Payments of a recognition are corrected before the recognition itself. Payroll, personal payments, disposals and VAT corrections follow in `remaining-source-corrections.ts`. Posted
+ * invoices are corrected by credit or debit notes, and depreciation by the correction of the asset (cost, useful life, residual value or start date); both are refused here.
  */
-export const CORRECTABLE_SOURCES = ['obligation', 'obligation_settlement', 'document_settlement', 'custody_allocation', 'custody_funding'] as const;
+export const CORRECTABLE_SOURCES = ['obligation', 'obligation_settlement', 'document_settlement', 'custody_allocation', 'custody_funding', ...REMAINING_SOURCES] as const;
 export type CorrectableSource = (typeof CORRECTABLE_SOURCES)[number];
+type RowSource = Exclude<CorrectableSource, 'obligation' | RemainingSource>;
 /** On top of the reversal permission: the permission that removes or cancels the same record before it is posted. */
 export const CORRECTION_CAPABILITY: Record<CorrectableSource, string> = {
   obligation: 'obligation.cancel', obligation_settlement: 'obligation.settlement.remove', document_settlement: 'payment.settle', custody_allocation: 'custody.manage', custody_funding: 'custody.manage',
+  personal_payment: 'personal_payment.review', personal_payment_reimbursement: 'personal_payment.reimburse', payroll: 'payroll.accounting.post', payroll_settlement: 'payroll.settlement.create', asset_disposal: 'asset.dispose',
+  vat_correction: 'vat.review',
 };
-export class SourceCorrectionError extends Error {
-  constructor(readonly status: 400 | 403 | 404 | 409, readonly code: string, message: string, readonly details?: Record<string, unknown>) { super(message); }
-}
 const refuse = (code: string, message: string, details?: Record<string, unknown>) => new SourceCorrectionError(409, code, message, details);
 
 type Journal = { id: string; source_type: string | null; source_id: string; status: string; accounting_date: string };
@@ -46,27 +50,31 @@ export class SourceCorrectionService {
     return { corrections: rows };
   }
 
-  /** `replace` (recognitions only): register the same document or obligation again, unposted, so that it can be entered correctly. */
+  /** `replace` (recognitions and payroll runs): register the same document, obligation or month again, unposted, so that it can be entered correctly. */
   async correct(companyId: string, actor: string, capabilities: readonly string[], journalId: string, reason: string, replace: boolean) {
     return this.tx(async (client) => {
       const found = (await client.query<Journal>('SELECT id,source_type,source_id,status,accounting_date::text FROM journal_entries WHERE id=$1 AND company_id=$2', [journalId, companyId])).rows[0];
       if (!found) throw new SourceCorrectionError(404, 'CORRECTION_JOURNAL_NOT_FOUND', 'Journal not found');
       const kind = found.source_type as CorrectableSource;
-      if (!CORRECTABLE_SOURCES.includes(kind)) throw refuse('CORRECTION_SOURCE_UNSUPPORTED', 'This entry is corrected by the workflow that created it');
+      if (!CORRECTABLE_SOURCES.includes(kind)) throw found.source_type === 'asset_depreciation' ? refuse('CORRECTION_USE_ASSET_CORRECTION', 'Depreciation is computed from the asset: correct its cost, useful life, residual value or start date in the fixed assets screen')
+        : refuse('CORRECTION_SOURCE_UNSUPPORTED', 'This entry is corrected by the workflow that created it');
       const missing = ['accounting.journal.reverse', CORRECTION_CAPABILITY[kind]].filter((c) => !capabilities.includes(c));
       if (missing.length) throw new SourceCorrectionError(403, 'FORBIDDEN', `This correction requires: ${missing.join(', ')}`, { missing });
       if (found.status !== 'posted') throw refuse('CORRECTION_NOT_POSTED', 'Only a posted entry is corrected; delete the draft instead');
 
       // Same lock order as the settlement paths: bank row, then document or obligation, then the settlement; the journal and the period come last (as in posting).
-      const source = kind === 'obligation' ? await this.obligationSource(client, companyId, found.source_id) : await this.rowSource(client, companyId, kind, found.source_id);
+      const remaining = isRemainingSource(kind) ? await prepareRemainingCorrection(client, kind, { companyId, actor, sourceId: found.source_id, journalId, originalDate: found.accounting_date, reason, replace }) : null;
+      const source = remaining ?? (kind === 'obligation' ? await this.obligationSource(client, companyId, found.source_id) : await this.rowSource(client, companyId, kind as RowSource, found.source_id));
       const vat = (await client.query("SELECT 1 FROM journal_lines l WHERE l.company_id=$1 AND l.journal_entry_id=$2 AND (l.memo IN ('VAT_INPUT','VAT_OUTPUT') OR EXISTS(SELECT 1 FROM vat_accounts v WHERE v.company_id=l.company_id AND v.account_id=l.account_id)) LIMIT 1", [companyId, journalId])).rowCount! > 0;
       const from = source.notBefore && source.notBefore > found.accounting_date ? source.notBefore : found.accounting_date;
       const reversalDate = await firstOpenDate(client, companyId, from, vat && (await loadVatSegments(client, companyId)).length > 0);
+      if (remaining?.latest && (!reversalDate || reversalDate > remaining.latest.date)) throw refuse(remaining.latest.code, remaining.latest.message);
       if (!reversalDate) throw refuse('CORRECTION_NO_OPEN_DATE', 'No open period up to today can take the reversal; create the next fiscal year or open its month first');
       const reversal = await reverseJournalInTransaction(client, companyId, actor, journalId, { accountingDate: reversalDate, reason }, kind as ReversibleSource);
 
-      let replacement: ObligationRow | null = null;
-      if (source.obligation) {
+      let replacement: ObligationRow | null = null, outcome: Record<string, unknown> = {};
+      if ('apply' in source) outcome = (await source.apply({ id: reversal.reversal.id, date: reversalDate })) ?? {};
+      else if (source.obligation) {
         const o = source.obligation;
         await client.query('UPDATE obligations SET is_cancelled=TRUE,corrected_on=$3,version=version+1,updated_at=NOW() WHERE company_id=$1 AND (id=$2 OR advance_of_obligation_id=$2)', [companyId, o.id, reversalDate]);
         if (replace && (o.source_type === 'document' || o.source_type === 'manual')) {
@@ -93,9 +101,10 @@ export class SourceCorrectionService {
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
         [companyId, kind, found.source_id, journalId, reversal.reversal.id, source.obligationId, source.documentId, source.bankTransactionId, replacement?.id ?? null, source.amount, found.accounting_date, reversalDate, reason,
           JSON.stringify(source.snapshot), source.createdAt, actor])).rows[0]!;
+      if ('after' in source && source.after) outcome = { ...outcome, ...((await source.after(correction.id, reversalDate)) ?? {}) };
       await this.audit.logEvent({ company_id: companyId, actor_user_id: actor, action: 'posted_source.correct', entity_type: kind, entity_id: found.source_id, before_data: source.snapshot as never,
-        after_data: { correction_id: correction.id, original_journal_id: journalId, reversal_journal_id: reversal.reversal.id, reversal_date: reversalDate, replacement_obligation_id: replacement?.id ?? null }, reason }, client);
-      return { correction_id: correction.id, source_type: kind, reversal_journal_id: reversal.reversal.id, reversal_date: reversalDate, original_date: found.accounting_date, replacement_obligation: replacement };
+        after_data: { correction_id: correction.id, original_journal_id: journalId, reversal_journal_id: reversal.reversal.id, reversal_date: reversalDate, replacement_obligation_id: replacement?.id ?? null, ...outcome }, reason }, client);
+      return { correction_id: correction.id, source_type: kind, reversal_journal_id: reversal.reversal.id, reversal_date: reversalDate, original_date: found.accounting_date, replacement_obligation: replacement, ...outcome };
     });
   }
 
@@ -109,13 +118,13 @@ export class SourceCorrectionService {
       `SELECT ((SELECT COUNT(*) FROM obligation_settlements WHERE company_id=$1 AND obligation_id=ANY($2::uuid[]))
              +(SELECT COUNT(*) FROM document_settlements WHERE company_id=$1 AND document_id=$3::uuid)
              +(SELECT COUNT(*) FROM custody_obligation_payments WHERE company_id=$1 AND obligation_id=ANY($2::uuid[]) AND reversed_at IS NULL)
-             +(SELECT COUNT(*) FROM personal_payments WHERE company_id=$1 AND obligation_id=ANY($2::uuid[]) AND status<>'rejected')
+             +(SELECT COUNT(*) FROM personal_payments WHERE company_id=$1 AND obligation_id=ANY($2::uuid[]) AND status NOT IN ('rejected','corrected'))
              +(SELECT COUNT(*) FROM obligation_offsets WHERE company_id=$1 AND reversed_at IS NULL AND (payable_obligation_id=ANY($2::uuid[]) OR receivable_obligation_id=ANY($2::uuid[]))))::text n`,
       [companyId, [id, ...pair], o.document_id])).rows[0]!.n;
     if (Number(open) > 0) throw refuse('CORRECTION_HAS_PAYMENTS', 'Correct or remove the payments of this entry first', { payments: Number(open) });
-    // A posted disposal relies on the receivable of its sale; it has its own (unsupported here) reversal.
+    // A posted disposal relies on the receivable of its sale and is corrected first.
     if ((await client.query("SELECT 1 FROM asset_disposals d JOIN journal_entries j ON j.company_id=d.company_id AND j.source_type='asset_disposal' AND j.source_id=d.id AND j.status='posted' WHERE d.company_id=$1 AND (d.source_obligation_id=$2 OR d.source_sale_document_id=$3::uuid)", [companyId, id, o.document_id])).rowCount) {
-      throw refuse('CORRECTION_HAS_DEPENDENTS', 'A posted asset disposal relies on this entry');
+      throw refuse('CORRECTION_HAS_DEPENDENTS', 'A posted asset disposal relies on this entry; correct the disposal first');
     }
     const notBefore = (await client.query<{ d: string | null }>(
       `SELECT GREATEST((SELECT MAX(reversal_date) FROM posted_source_corrections WHERE company_id=$1 AND obligation_id=ANY($2::uuid[])),(SELECT MAX(reversal_date) FROM custody_obligation_payments WHERE company_id=$1 AND obligation_id=ANY($2::uuid[])),
@@ -123,7 +132,7 @@ export class SourceCorrectionService {
     return { obligation: o, table: null, custodyId: null, notBefore, amount: o.original_amount, obligationId: id, documentId: o.document_id, bankTransactionId: null as string | null, bankStatus: null as string | null, snapshot: o as Record<string, unknown>, createdAt: o.created_at };
   }
 
-  private async rowSource(client: PoolClient, companyId: string, kind: Exclude<CorrectableSource, 'obligation'>, id: string) {
+  private async rowSource(client: PoolClient, companyId: string, kind: RowSource, id: string) {
     const table = { obligation_settlement: 'obligation_settlements', document_settlement: 'document_settlements', custody_allocation: 'custody_document_allocations', custody_funding: 'bank_transaction_matches' }[kind];
     const peek = (await client.query<Record<string, string | null>>(`SELECT * FROM ${table} WHERE id=$1 AND company_id=$2`, [id, companyId])).rows[0];
     if (!peek) throw refuse('CORRECTION_ALREADY_DONE', 'This entry was already corrected');

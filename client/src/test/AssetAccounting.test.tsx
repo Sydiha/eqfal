@@ -86,7 +86,7 @@ describe('asset disposal accounting', () => {
       required_restatements: [{ fiscal_year_id: 'y', name: 'FY25', balances: [{ account: ref('acc'), debit: '150.00', credit: '0.00' }] }] };
     const calls = api(asset(), { 'POST /api/assets/a1/cost-corrections/preview': [200, preview], 'POST /api/assets/a1/cost-corrections': [201, {}], 'GET /api/restatements': [200, [{ id: 'r1', title: 'Restate FY25', status: 'approved', fiscal_year_id: 'y' }, { id: 'r2', title: 'Draft', status: 'draft', fiscal_year_id: 'y' }]] });
     render(<FixedAssets {...props} />); await open();
-    fireEvent.click(screen.getByRole('button', { name: 'Correct cost' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Correct an error' }));
     fireEvent.change(await screen.findByLabelText('Correct cost, without recoverable VAT'), { target: { value: '1,000' } });
     expect(screen.queryByRole('button', { name: 'Post the correction' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Check the effect' }));
@@ -99,6 +99,26 @@ describe('asset disposal accounting', () => {
     fireEvent.change(restatement, { target: { value: 'r1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Post the correction' }));
     await waitFor(() => expect(calls.find((x) => x.key === 'POST /api/assets/a1/cost-corrections')?.body).toEqual({ new_cost: '1000.00', reason: 'VAT was capitalised', accounting_date: '2026-03-01', restatement_ids: ['r1'], prior_period_materiality: 'material', prior_period_basis: 'Above 5%', retained_earnings_account_id: 're' }));
+  });
+
+  it('corrects a life and start date entered wrong only with evidence, sends only what was entered, and lists the correction', async () => {
+    const estimates = { life_before: 12, life_after: 24, residual_before: '0.00', residual_after: '0.00', start_before: '2026-01-01', start_after: '2026-02-01' };
+    const calls = api(asset(), { 'POST /api/assets/a1/cost-corrections/preview': [200, { cost_before: '1150.00', cost_after: '1150.00', accumulated_before: '100.00', accumulated_after: '50.00', prior_period_amount: '0.00', depreciation: [], required_restatements: [], estimates }], 'POST /api/assets/a1/cost-corrections': [201, {}],
+      'GET /api/assets/a1/cost-corrections': [200, { corrections: [{ id: 'k', cost_before: '1150.00', cost_after: '1150.00', accounting_date: '2026-03-01', reason: 'Typing error', ...estimates, estimate_error_evidence: 'Supplier file says 24 months' }] }] });
+    render(<FixedAssets {...props} />); await open();
+    expect(await screen.findByText(/Useful life \(months\): from 12 to 24\. Depreciation start date: from 2026-01-01 to 2026-02-01\. Supplier file/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Correct an error' }));
+    const check = () => fireEvent.click(screen.getByRole('button', { name: 'Check the effect' }));
+    check(); expect(await screen.findByText('Enter at least one figure to correct.')).toBeInTheDocument();
+    const life = screen.getByLabelText('Correct useful life, in months');
+    fireEvent.change(life, { target: { value: '2.5' } }); check(); expect(await screen.findByText(/whole number of months/)).toBeInTheDocument();
+    fireEvent.change(life, { target: { value: '24' } }); fireEvent.change(screen.getByLabelText('Correct depreciation start date'), { target: { value: '2026-02-01' } }); check();
+    fireEvent.change(await screen.findByLabelText(/Evidence that the right figure/), { target: { value: 'Supplier file says 24 months' } });
+    fireEvent.change(screen.getByLabelText('Entry date'), { target: { value: '2026-03-01' } }); fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Typing error' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Post the correction' }));
+    const figures = { new_useful_life_months: 24, new_depreciation_start_date: '2026-02-01' };
+    await waitFor(() => expect(calls.find((x) => x.key === 'POST /api/assets/a1/cost-corrections')?.body).toEqual({ ...figures, estimate_error_evidence: 'Supplier file says 24 months', reason: 'Typing error', accounting_date: '2026-03-01', restatement_ids: [] }));
+    expect(calls.filter((x) => x.key.endsWith('/preview')).map((x) => x.body)).toEqual([figures]);
   });
 
   it('creates an asset from a document at its cost without recoverable VAT, and shows the split first', async () => {

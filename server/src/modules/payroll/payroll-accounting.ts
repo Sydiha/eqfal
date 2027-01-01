@@ -5,6 +5,7 @@ import { assertAccountingDateWritable, AccountingPeriodClosedError } from '../mo
 import { postJournalInTransaction, FiscalYearClosedError, LedgerSourceAuthorityBlockedError, JournalPostingConflictError, JournalPostingValidationError } from '../accounting/journal-posting';
 import { assertLedgerSourceAuthority } from '../accounting/ledger-source-authority';
 import { lockPayrollEccMonths, PAYROLL_ECC_CATEGORIES } from './payroll-ecc-lock';
+import { cents, decimal as money } from './advance-recovery-proposal';
 import { hasPrivilegedFinancialAuthority } from '../memberships/privileged-financial-authority';
 
 export const PAYROLL_ACCOUNT_MAPPINGS = [
@@ -16,8 +17,6 @@ export const PAYROLL_ACCOUNT_MAPPINGS = [
 ] as const;
 export type PayrollMappingKey = typeof PAYROLL_ACCOUNT_MAPPINGS[number]['key'];
 const mappingByKey = new Map(PAYROLL_ACCOUNT_MAPPINGS.map(x => [x.key, x]));
-const cents = (v: string) => { const [whole, fraction = ''] = v.split('.'); return BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, '0')); };
-const money = (v: bigint) => `${v / 100n}.${String(v % 100n).padStart(2, '0')}`;
 
 export class PayrollAccountingError extends Error {
   constructor(public readonly code: string, public readonly status = 400, public readonly details?: unknown) { super(code); }
@@ -95,6 +94,7 @@ export class PayrollAccountingService {
       const privileged = await hasPrivilegedFinancialAuthority(client, companyId, actor);
       const contributor = (await client.query<{yes:boolean}>('SELECT EXISTS(SELECT 1 FROM payroll_draft_contributors WHERE company_id=$1 AND draft_id=$2 AND user_id=$3) yes', [companyId,draftId,actor])).rows[0]!.yes;
       if ((contributor || draft.approved_by === actor) && !privileged) throw new PayrollAccountingError('PAYROLL_POST_SEPARATION_OF_DUTIES', 403);
+      if (draft.status === 'reversed') throw new PayrollAccountingError('PAYROLL_NOT_APPROVED', 409);
       const existing = (await client.query<{id:string; reference:string; status:string}>("SELECT id,reference,status FROM journal_entries WHERE company_id=$1 AND source_type='payroll' AND source_id=$2", [companyId,draftId])).rows[0];
       if (existing) {
         if (existing.status !== 'posted') throw new PayrollAccountingError('PAYROLL_JOURNAL_INVALID',409);
@@ -136,7 +136,7 @@ export class PayrollAccountingService {
       await client.query('SELECT m.id FROM payroll_account_mappings m JOIN accounts a ON a.id=m.account_id AND a.company_id=m.company_id WHERE m.company_id=$1 FOR SHARE OF m,a', [companyId]);
       await client.query('SELECT m.company_id FROM employee_salary_advance_account_mappings m JOIN accounts a ON a.id=m.account_id AND a.company_id=m.company_id WHERE m.company_id=$1 FOR SHARE OF m,a',[companyId]);
       const invalid = (await client.query<{n:string}>(`SELECT COUNT(*)::text n FROM payroll_draft_employees WHERE company_id=$1 AND draft_id=$2 AND
-        (salary+allowances+bonus+overtime<deductions OR (legacy_allowances IS NOT NULL AND allowances<>legacy_allowances+housing_allowance+transportation_allowance+other_allowance)
+        (salary+allowances+bonus+overtime+prior_period_earnings<deductions OR employer_contributions+prior_period_employer<0 OR (legacy_allowances IS NOT NULL AND allowances<>legacy_allowances+housing_allowance+transportation_allowance+other_allowance)
          OR (legacy_allowances IS NULL AND (housing_allowance<>0 OR transportation_allowance<>0 OR other_allowance<>0)))`, [companyId,draftId])).rows[0]!.n;
       if (invalid !== '0') throw new PayrollAccountingError('PAYROLL_INVALID', 409);
       const bonusLines = [];
@@ -209,14 +209,14 @@ export class PayrollAccountingService {
     const blockers: Array<{ code: string; count?: number; details?: unknown[] }> = [];
     if (draft.status !== 'approved') blockers.push({ code: 'payroll_not_approved' });
 
-    const lines = (await db.query<{ employee_id: string; salary: string; allowances: string; bonus: string; overtime: string; deductions: string; employer_contributions: string }>(
-      `SELECT employee_id,salary::text,allowances::text,bonus::text,overtime::text,deductions::text,employer_contributions::text
+    const lines = (await db.query<{ employee_id: string; salary: string; allowances: string; bonus: string; overtime: string; deductions: string; employer_contributions: string; prior_period_earnings?: string; prior_period_employer?: string }>(
+      `SELECT employee_id,salary::text,allowances::text,bonus::text,overtime::text,deductions::text,employer_contributions::text,prior_period_earnings::text,prior_period_employer::text
        FROM payroll_draft_employees WHERE company_id=$1 AND draft_id=$2 ORDER BY employee_id`, [companyId, draftId])).rows;
     let earnings = 0n, deductions = 0n, employer = 0n;
     for (const line of lines) {
-      earnings += cents(line.salary) + cents(line.allowances) + cents(line.bonus) + cents(line.overtime);
+      earnings += cents(line.salary) + cents(line.allowances) + cents(line.bonus) + cents(line.overtime) + cents(line.prior_period_earnings ?? '0');
       deductions += cents(line.deductions);
-      employer += cents(line.employer_contributions);
+      employer += cents(line.employer_contributions) + cents(line.prior_period_employer ?? '0');
     }
     const recoveryRows=(await db.query<{amount:string}>(`SELECT COALESCE(sum(amount),0)::text amount FROM payroll_employee_advance_recoveries
       WHERE company_id=$1 AND draft_id=$2 AND status IN('reserved','posted') AND (status='posted' OR expires_at>clock_timestamp())`,[companyId,draftId])).rows[0]!;
@@ -266,6 +266,8 @@ export class PayrollAccountingService {
     const recoveryAccount=(await db.query<{account_id:string;is_active:boolean;account_type:string}>(`SELECT a.id account_id,a.is_active,a.account_type FROM employee_salary_advance_account_mappings m JOIN accounts a ON a.id=m.account_id AND a.company_id=m.company_id WHERE m.company_id=$1`,[companyId])).rows[0];
     if(recoveries>0n&&(!recoveryAccount?.is_active||recoveryAccount.account_type!=='asset'))blockers.push({code:'advance_mapping_invalid'});
     const priorExpense = bonusLines.reduce((total,line)=>total+cents(line.amount),0n);
+    // A prior-period difference never turns the expense of the run into a credit beside its recognised bonuses.
+    if (earnings < priorExpense && !blockers.some(x => x.code === 'payroll_amount_out_of_range')) blockers.push({ code: 'payroll_amount_out_of_range' });
     const proposedLines = complete ? [
       { mapping_key: 'earnings_expense', account_id: byKey.get('earnings_expense')!.account_id, debit: money(earnings - priorExpense), credit: '0.00' },
       ...bonusLines.map(line=>({mapping_key:'recognized_bonus_liability', account_id:line.account_id, debit:line.amount, credit:'0.00'})),

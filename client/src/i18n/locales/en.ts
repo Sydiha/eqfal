@@ -7,6 +7,7 @@ import { groupConsolidationEn } from './groupConsolidation';
 import { groupAcquisitionEn } from './groupAcquisition';
 import { correctionsEn } from './corrections';
 import { paymentCorrectionErrorsEn, paymentCorrectionsEn } from './paymentCorrections';
+import { payrollDifferenceErrorsEn, payrollDifferencesEn } from './payrollDifferences';
 import { bonusReversalEn } from './bonusReversal';
 import { accessSecurityEn, accessSecurityErrorsEn } from './accessSecurity';
 import { assetAccountingEn } from './assetAccounting';
@@ -385,7 +386,7 @@ const en = {
     disableCompany: 'Disable company', enableCompany: 'Enable company', error: 'The operation could not be completed. Try again.',
   },
   errors: {
-    ...accessSecurityErrorsEn, ...closingErrorsEn, ...purchaseLineErrorsEn, ...paymentCorrectionErrorsEn,
+    ...accessSecurityErrorsEn, ...closingErrorsEn, ...purchaseLineErrorsEn, ...paymentCorrectionErrorsEn, ...payrollDifferenceErrorsEn,
     VALIDATION_FAILED: 'Some of the data you entered is not valid. Check the highlighted fields and try again.',
     DATE_RANGE_INVALID: 'The end date must not precede the start date.',
     INVALID_DATE: 'Enter a valid date, for example 2026-03-31.',
@@ -710,6 +711,7 @@ const en = {
   ...accessSecurityEn,
   ...closingControlsEn,
   ...paymentCorrectionsEn,
+  ...payrollDifferencesEn,
   ...wave01En,
 } as const;
 

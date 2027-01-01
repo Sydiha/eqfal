@@ -3,11 +3,13 @@ import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import { postJournalInTransaction } from '../accounting/journal-posting';
 import { assertAccountingDateWritable } from '../monthly-close/accounting-period.guard';
 import { resolveBankLedgerAccount, resolvePayerAccount } from '../accounting/personal-payment-posting';
+import { correctedPostingDate, firstOpenDate } from '../accounting/correction-dates';
 import { retryOnDeadlock } from '../../shared/deadlock-retry';
 
 /**
  * Personal expense payments (a manager, employee or partner paid for the company out of personal funds) and their reimbursement. T3 / migration 089.
  * Workflow: draft -> submitted -> approved (posted atomically) | rejected -> (reopen) draft. Reimbursements are bank-backed, partial or final.
+ * A posted payment or reimbursement is corrected by `SourceCorrectionService` (linked reversal); the payment then stays as `corrected` and is registered again.
  * Presentation-free: every rule (payer identity, mappings, duplicates, periods, amounts) is enforced here and backstopped by database triggers.
  */
 
@@ -20,7 +22,7 @@ const conflict = (code: string, message: string) => new PersonalPaymentError(409
 const notFound = (what = 'Not found') => new PersonalPaymentError(404, 'PERSONAL_PAYMENT_NOT_FOUND', what);
 
 export type Treatment = 'new_expense' | 'existing_obligation';
-export type Status = 'draft' | 'submitted' | 'approved' | 'rejected';
+export type Status = 'draft' | 'submitted' | 'approved' | 'rejected' | 'corrected';
 export type PaymentInput = {
   payerId: string; treatment: Treatment; paymentDate: string; amount: string; purpose: string; counterpartyId: string | null;
   documentId: string | null; obligationId: string | null; expenseAccountId: string | null;
@@ -172,7 +174,7 @@ export class PersonalPaymentService {
           AND NOT EXISTS (SELECT 1 FROM custody_document_allocations a WHERE a.document_id=d.id AND a.company_id=d.company_id)
           AND NOT EXISTS (SELECT 1 FROM document_settlements s WHERE s.document_id=d.id AND s.company_id=d.company_id)
           AND NOT EXISTS (SELECT 1 FROM invoice_source_links l WHERE l.document_id=d.id AND l.company_id=d.company_id)
-          AND NOT EXISTS (SELECT 1 FROM personal_payments p WHERE p.document_id=d.id AND p.company_id=d.company_id AND p.status<>'rejected')
+          AND NOT EXISTS (SELECT 1 FROM personal_payments p WHERE p.document_id=d.id AND p.company_id=d.company_id AND p.status NOT IN ('rejected','corrected'))
           AND NOT EXISTS (SELECT 1 FROM document_vat_reviews r WHERE r.document_id=d.id AND r.company_id=d.company_id AND (r.review_status<>'reviewed' OR COALESCE(r.vat_amount,0)>0))
         ORDER BY d.document_date DESC, d.created_at DESC LIMIT 300`, [companyId])).rows;
     const obligations = (await this.db.query(
@@ -243,7 +245,7 @@ export class PersonalPaymentService {
     let debitId = payment.debit_account_id;
     let creditId = payment.credit_account_id;
     let source: 'posted' | 'projected' = 'posted';
-    if (payment.status !== 'approved') {
+    if (payment.status !== 'approved' && payment.status !== 'corrected') {
       source = 'projected';
       try {
         const payer = await resolvePayerAccount(this.db, companyId, payment.payer_id, false);
@@ -339,7 +341,7 @@ export class PersonalPaymentService {
                      OR EXISTS (SELECT 1 FROM custody_document_allocations a WHERE a.document_id=$1 AND a.company_id=$2)
                      OR EXISTS (SELECT 1 FROM document_settlements s WHERE s.document_id=$1 AND s.company_id=$2)
                      OR EXISTS (SELECT 1 FROM invoice_source_links l WHERE l.document_id=$1 AND l.company_id=$2)
-                     OR EXISTS (SELECT 1 FROM personal_payments p WHERE p.document_id=$1 AND p.company_id=$2 AND p.status<>'rejected' AND ($3::uuid IS NULL OR p.id<>$3))`,
+                     OR EXISTS (SELECT 1 FROM personal_payments p WHERE p.document_id=$1 AND p.company_id=$2 AND p.status NOT IN ('rejected','corrected') AND ($3::uuid IS NULL OR p.id<>$3))`,
         [input.documentId, companyId, selfId]);
       if (claimed.rowCount) throw conflict('PERSONAL_PAYMENT_DOCUMENT_ALREADY_RECOGNIZED', 'The document is already recognized by another workflow');
       const account = (await c.query<{ is_active: boolean; account_type: string }>('SELECT is_active, account_type FROM accounts WHERE id=$1 AND company_id=$2 FOR SHARE', [input.expenseAccountId, companyId])).rows[0];
@@ -361,6 +363,12 @@ export class PersonalPaymentService {
     }
     if (counterpartyId && !(await c.query('SELECT 1 FROM counterparties WHERE id=$1 AND company_id=$2', [counterpartyId, companyId])).rowCount) throw notFound('Counterparty not found');
 
+    // Entered again after a correction: the corrected entry counted until its reversal date, so the new one follows it, in the first open month.
+    const until = (await c.query<{ d: string | null }>(
+      `SELECT MAX(reversal_date)::text d FROM posted_source_corrections
+        WHERE company_id=$1 AND source_type='personal_payment' AND (document_id=$2::uuid OR obligation_id=$3::uuid) AND reversal_date>original_date AND reversal_date>$4::date`,
+      [companyId, input.documentId, input.obligationId, accountingDate])).rows[0]!.d;
+    if (until) accountingDate = (await firstOpenDate(c, companyId, until)) ?? accountingDate;
     await this.fiscalYear(c, companyId, accountingDate, true);
     await assertAccountingDateWritable(companyId, accountingDate, c);
     return { accountingDate, counterpartyId, currency: await this.functionalCurrency(c, companyId, accountingDate) };
@@ -524,21 +532,22 @@ export class PersonalPaymentService {
 
   /** Company outflows not yet explained by any workflow that could reimburse this payment (amount at most the outstanding amount). */
   async reimbursableBankTransactions(companyId: string, paymentId: string) {
-    const p = (await this.db.query<{ status: string; outstanding: string; accounting_date: string }>(
-      `SELECT p.status, (p.amount-COALESCE((SELECT SUM(r.amount) FROM personal_payment_reimbursements r WHERE r.payment_id=p.id AND r.company_id=p.company_id),0))::text outstanding, GREATEST(p.accounting_date,p.payment_date)::text accounting_date
+    const p = (await this.db.query<{ status: string; outstanding: string; accounting_date: string; payment_date: string }>(
+      `SELECT p.status, (p.amount-COALESCE((SELECT SUM(r.amount) FROM personal_payment_reimbursements r WHERE r.payment_id=p.id AND r.company_id=p.company_id),0))::text outstanding, p.accounting_date::text, p.payment_date::text
          FROM personal_payments p WHERE p.id=$1 AND p.company_id=$2`, [paymentId, companyId])).rows[0];
     if (!p) throw notFound();
     if (p.status !== 'approved') return { transactions: [] };
     const rows = (await this.db.query(
       `SELECT t.id, t.bank_account_id, b.display_name bank_account_name, t.transaction_date::text, (-t.amount)::text amount, t.description, t.bank_reference
          FROM bank_transactions t JOIN bank_accounts b ON b.id=t.bank_account_id AND b.company_id=t.company_id
-        WHERE t.company_id=$1 AND t.amount<0 AND (-t.amount)<=$2::numeric AND t.transaction_date>=$3::date AND b.is_active
+        WHERE t.company_id=$1 AND t.amount<0 AND (-t.amount)<=$2::numeric AND t.transaction_date>=$4::date AND b.is_active
+          AND (t.transaction_date>=$3::date OR EXISTS (SELECT 1 FROM posted_source_corrections k WHERE k.company_id=t.company_id AND k.bank_transaction_id=t.id))
           AND NOT EXISTS (SELECT 1 FROM bank_transaction_matches m WHERE m.bank_transaction_id=t.id)
           AND NOT EXISTS (SELECT 1 FROM document_settlements s WHERE s.bank_transaction_id=t.id)
           AND NOT EXISTS (SELECT 1 FROM obligation_settlements s WHERE s.bank_transaction_id=t.id)
           AND NOT EXISTS (SELECT 1 FROM partner_transactions x WHERE x.bank_transaction_id=t.id AND x.status IN ('draft','posted'))
           AND NOT EXISTS (SELECT 1 FROM personal_payment_reimbursements r WHERE r.bank_transaction_id=t.id)
-        ORDER BY t.transaction_date DESC, t.id LIMIT 200`, [companyId, p.outstanding, p.accounting_date])).rows;
+        ORDER BY t.transaction_date DESC, t.id LIMIT 200`, [companyId, p.outstanding, p.accounting_date, p.payment_date])).rows;
     return { transactions: rows };
   }
 
@@ -561,11 +570,13 @@ export class PersonalPaymentService {
       const amount = fromHalalas(toHalalas(bt.amount.slice(1)));
       const reimbursed = toHalalas((await c.query<{ s: string }>('SELECT COALESCE(SUM(amount),0)::text s FROM personal_payment_reimbursements WHERE payment_id=$1 AND company_id=$2', [paymentId, companyId])).rows[0]!.s);
       if (toHalalas(amount) > toHalalas(payment.amount) - reimbursed) throw conflict('PERSONAL_PAYMENT_OVER_REIMBURSEMENT', 'The bank transaction exceeds the outstanding amount');
-      if (bt.transaction_date < payment.accounting_date || bt.transaction_date < payment.payment_date) throw conflict('PERSONAL_REIMBURSEMENT_DATE_INVALID', 'The reimbursement cannot precede the payer\'s payment or its accounting date');
+      // A row whose earlier entry was corrected in a closed month is posted in the first open one.
+      const postingDate = (await correctedPostingDate(c, companyId, input.bankTransactionId, bt.transaction_date)) ?? bt.transaction_date;
+      if (postingDate < payment.accounting_date || bt.transaction_date < payment.payment_date) throw conflict('PERSONAL_REIMBURSEMENT_DATE_INVALID', 'The reimbursement cannot precede the payer\'s payment or its accounting date');
 
       const bank = (await c.query<{ is_active: boolean; currency_code: string }>('SELECT is_active, currency_code FROM bank_accounts WHERE id=$1 AND company_id=$2 FOR SHARE', [bt.bank_account_id, companyId])).rows[0];
       if (!bank || !bank.is_active) throw conflict('PERSONAL_REIMBURSEMENT_BANK_INACTIVE', 'The bank account is inactive');
-      if ((await this.functionalCurrency(c, companyId, bt.transaction_date)) !== bank.currency_code.trim() || bt.currency_code.trim() !== bank.currency_code.trim()) {
+      if ((await this.functionalCurrency(c, companyId, postingDate)) !== bank.currency_code.trim() || bt.currency_code.trim() !== bank.currency_code.trim()) {
         throw conflict('PERSONAL_PAYMENT_CURRENCY_MISMATCH', 'Foreign-currency reimbursements are not supported');
       }
       if ((await c.query(
@@ -573,9 +584,9 @@ export class PersonalPaymentService {
                      OR EXISTS (SELECT 1 FROM obligation_settlements WHERE bank_transaction_id=$1) OR EXISTS (SELECT 1 FROM partner_transactions WHERE bank_transaction_id=$1 AND status IN ('draft','posted'))`,
         [input.bankTransactionId])).rowCount) throw conflict('PERSONAL_BANK_TRANSACTION_ALREADY_EXPLAINED', 'The bank transaction is already explained by another record');
 
-      const fiscalYearId = await this.fiscalYear(c, companyId, bt.transaction_date, true);
-      await assertAccountingDateWritable(companyId, bt.transaction_date, c);
-      const bankLedger = await resolveBankLedgerAccount(c, companyId, bt.bank_account_id, bt.transaction_date, true);
+      const fiscalYearId = await this.fiscalYear(c, companyId, postingDate, true);
+      await assertAccountingDateWritable(companyId, postingDate, c);
+      const bankLedger = await resolveBankLedgerAccount(c, companyId, bt.bank_account_id, postingDate, true);
       if (!bankLedger) throw conflict('PERSONAL_PAYMENT_BANK_LEDGER_UNMAPPED', 'The bank account has no active ledger link on the reimbursement date');
       const payerAccount = (await c.query<{ is_active: boolean }>('SELECT is_active FROM accounts WHERE id=$1 AND company_id=$2 FOR SHARE', [payment.credit_account_id, companyId])).rows[0];
       if (!payerAccount?.is_active) throw conflict('PERSONAL_PAYMENT_MAPPING_MISSING', 'The payer account of the payment is inactive');
@@ -583,11 +594,11 @@ export class PersonalPaymentService {
       const reimbursementId = (await c.query<{ id: string }>(
         `INSERT INTO personal_payment_reimbursements(company_id,payment_id,bank_transaction_id,amount,reimbursement_date,debit_account_id,credit_account_id,note,created_by)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-        [companyId, paymentId, input.bankTransactionId, amount, bt.transaction_date, payment.credit_account_id, bankLedger, input.note, actor])).rows[0]!.id;
+        [companyId, paymentId, input.bankTransactionId, amount, postingDate, payment.credit_account_id, bankLedger, input.note, actor])).rows[0]!.id;
       const journal = (await c.query<{ id: string }>(
         `INSERT INTO journal_entries(company_id,fiscal_year_id,accounting_date,description,reference,source_type,source_id,entry_type,status,created_by)
          VALUES($1,$2,$3,$4,$5,'personal_payment_reimbursement',$6,'standard','draft',$7) RETURNING id`,
-        [companyId, fiscalYearId, bt.transaction_date, `Personal payment reimbursement: ${payment.purpose}`.slice(0, 500), `PPR ${reimbursementId.slice(0, 8)}`, reimbursementId, actor])).rows[0]!;
+        [companyId, fiscalYearId, postingDate, `Personal payment reimbursement: ${payment.purpose}`.slice(0, 500), `PPR ${reimbursementId.slice(0, 8)}`, reimbursementId, actor])).rows[0]!;
       await c.query('INSERT INTO journal_lines(company_id,journal_entry_id,account_id,debit,credit,memo,sequence) VALUES($1,$2,$3,$4,0,$5,1),($1,$2,$6,0,$4,$5,2)',
         [companyId, journal.id, payment.credit_account_id, amount, 'personal_payment_reimbursement', bankLedger]);
       await postJournalInTransaction(c, companyId, actor, journal.id);
@@ -613,6 +624,15 @@ export class PersonalPaymentService {
               COUNT(p.id) FILTER (WHERE p.amount > (SELECT COALESCE(SUM(r.amount),0) FROM personal_payment_reimbursements r WHERE r.payment_id=p.id AND r.company_id=p.company_id AND r.reimbursement_date<=$2::date))::text open_count
          FROM personal_payers py LEFT JOIN personal_payments p ON p.payer_id=py.id AND p.company_id=py.company_id AND p.status='approved' AND p.accounting_date<=$2::date
         WHERE py.company_id=$1 GROUP BY py.id, py.display_name, py.partner_id ORDER BY py.display_name`, [companyId, asOf]);
+    // Corrected entries still counted on a date before their reversal, exactly as in the ledger.
+    const corrected = (await this.db.query<{ payer_id: string; approved: string; reimbursed: string }>(
+      `SELECT p.payer_id,COALESCE(SUM(k.amount) FILTER (WHERE k.source_type='personal_payment'),0)::text approved,COALESCE(SUM(k.amount) FILTER (WHERE k.source_type<>'personal_payment'),0)::text reimbursed
+         FROM posted_source_corrections k JOIN personal_payments p ON p.company_id=k.company_id AND p.id=CASE k.source_type WHEN 'personal_payment' THEN k.source_id ELSE (k.snapshot->>'payment_id')::uuid END
+        WHERE k.company_id=$1 AND k.source_type IN ('personal_payment','personal_payment_reimbursement') AND k.original_date<=$2::date AND k.reversal_date>$2::date GROUP BY p.payer_id`, [companyId, asOf])).rows;
+    for (const k of corrected) {
+      const row = rows.find((r) => r.payer_id === k.payer_id)!;
+      row.approved = fromHalalas(toHalalas(row.approved) + toHalalas(k.approved)); row.reimbursed = fromHalalas(toHalalas(row.reimbursed) + toHalalas(k.reimbursed));
+    }
     const payers = rows.filter((r) => toHalalas(r.approved) > 0n).map((r) => ({
       payer_id: r.payer_id, payer_name: r.payer_name, payer_kind: r.payer_kind, partner_id: r.partner_id, approved_amount: fromHalalas(toHalalas(r.approved)), reimbursed_amount: fromHalalas(toHalalas(r.reimbursed)),
       outstanding_amount: fromHalalas(toHalalas(r.approved) - toHalalas(r.reimbursed)), open_payments: Number(r.open_count),

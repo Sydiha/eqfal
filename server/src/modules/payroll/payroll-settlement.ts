@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { AuditLogRepository } from '../audit-log/audit-log.repository';
 import { assertAccountingDateWritable, AccountingPeriodClosedError } from '../monthly-close/accounting-period.guard';
 import { postJournalInTransaction, FiscalYearClosedError, JournalPostingValidationError, JournalPostingConflictError, LedgerSourceAuthorityBlockedError } from '../accounting/journal-posting';
+import { correctedPostingDate } from '../accounting/correction-dates';
 import { resolveBankLedgerAccount } from '../accounting/personal-payment-posting';
 import { PAYROLL_SETTLEMENT_EXCEPTION_APPROVER_CAPABILITY } from '../memberships/authorization-policy';
 import { hasPrivilegedFinancialAuthority } from '../memberships/privileged-financial-authority';
@@ -200,9 +201,11 @@ export class PayrollSettlementService {
       const bankDate=(await c.query<{transaction_date:string}>(
         'SELECT transaction_date::text FROM bank_transactions WHERE company_id=$1 AND id=$2',[company,input.bankTransactionId])).rows[0]?.transaction_date;
       if(!bankDate) throw new PayrollSettlementError('PAYROLL_SETTLEMENT_NOT_FOUND',404);
-      const year=(await c.query<{id:string}>("SELECT id FROM fiscal_years WHERE company_id=$1 AND $2::date BETWEEN start_date AND end_date AND status='open' FOR SHARE",[company,bankDate])).rows;
+      // A row whose earlier entry was corrected in a closed month is posted in the first open one.
+      const postingDate=await correctedPostingDate(c,company,input.bankTransactionId,bankDate);
+      const year=(await c.query<{id:string}>("SELECT id FROM fiscal_years WHERE company_id=$1 AND $2::date BETWEEN start_date AND end_date AND status='open' FOR SHARE",[company,postingDate??bankDate])).rows;
       if(year.length!==1) throw conflict('PAYROLL_SETTLEMENT_PERIOD_INELIGIBLE');
-      await assertAccountingDateWritable(company,bankDate,c);
+      await assertAccountingDateWritable(company,postingDate??bankDate,c);
       const bank=(await c.query<{id:string;bank_account_id:string;amount:string;transaction_date:string;currency_code:string;reconciliation_status:string;source_kind:string;manual_category:string|null;manual_journal_binding_protected:boolean}>(
         'SELECT id,bank_account_id,amount::text,transaction_date::text,currency_code,reconciliation_status,source_kind,manual_category,manual_journal_binding_protected FROM bank_transactions WHERE company_id=$1 AND id=$2 FOR UPDATE',[company,input.bankTransactionId])).rows[0];
       if(!bank) throw new PayrollSettlementError('PAYROLL_SETTLEMENT_NOT_FOUND',404);
@@ -268,11 +271,11 @@ export class PayrollSettlementService {
       if(claimed) throw conflict('PAYROLL_SETTLEMENT_BANK_CLAIMED');
       const id=randomUUID(), journal=randomUUID();
       await c.query(`INSERT INTO journal_entries(id,company_id,fiscal_year_id,accounting_date,description,source_type,source_id,created_by)
-        VALUES($1,$2,$3,$4,'Payroll liability settlement','payroll_settlement',$5,$6)`,[journal,company,year[0]!.id,bank.transaction_date,id,actor]);
+        VALUES($1,$2,$3,$4,'Payroll liability settlement','payroll_settlement',$5,$6)`,[journal,company,year[0]!.id,postingDate??bank.transaction_date,id,actor]);
       await c.query(`INSERT INTO journal_lines(company_id,journal_entry_id,account_id,debit,credit,sequence)
         VALUES($1,$2,$3,$5,0,1),($1,$2,$4,0,$5,2)`,[company,journal,liability.account_id,account,input.amount]);
-      const allocation=(await c.query(`INSERT INTO payroll_settlement_allocations(id,company_id,bank_transaction_id,liability_line_id,journal_entry_id,amount,idempotency_key,created_by,sod_exception_id)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,bank_transaction_id,liability_line_id,journal_entry_id,amount::text,sod_exception_id`,[id,company,bank.id,input.liabilityLineId,journal,input.amount,input.idempotencyKey,actor,sodException?.id??null])).rows[0];
+      const allocation=(await c.query(`INSERT INTO payroll_settlement_allocations(id,company_id,bank_transaction_id,liability_line_id,journal_entry_id,amount,idempotency_key,created_by,sod_exception_id,posting_date)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id,bank_transaction_id,liability_line_id,journal_entry_id,amount::text,sod_exception_id`,[id,company,bank.id,input.liabilityLineId,journal,input.amount,input.idempotencyKey,actor,sodException?.id??null,postingDate])).rows[0];
       if(sodException){
         const consumed=await c.query("UPDATE payroll_settlement_sod_exceptions SET status='consumed',consumed_at=clock_timestamp(),settlement_id=$3 WHERE id=$1 AND company_id=$2 AND status='approved' AND approval_expires_at>clock_timestamp()",[sodException.id,company,id]);
         if(consumed.rowCount!==1)throw conflict('PAYROLL_SETTLEMENT_SOD_EXCEPTION_EXPIRED');

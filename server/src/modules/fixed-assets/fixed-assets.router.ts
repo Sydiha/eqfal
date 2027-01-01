@@ -95,12 +95,20 @@ function disposalInput(body:unknown):DisposalInput{
   if(!['sale','scrap_write_off','other'].includes(String(x.disposal_type))||!validDate(x.disposal_date)||proceeds===null||!reason||basis===undefined||saleDocumentId===undefined||obligationId===undefined||cashAccountId===undefined||retainedAccountId===undefined||accountingDate===undefined||materiality===undefined||(x.excess_depreciation_acknowledged!==undefined&&typeof x.excess_depreciation_acknowledged!=='boolean'))throw invalidRequest();
   return{type:x.disposal_type as DisposalInput['type'],date:x.disposal_date,proceeds:money(proceeds),reason,saleDocumentId,obligationId,cashAccountId,accountingDate,excessAcknowledged:x.excess_depreciation_acknowledged===true,materiality,basis,retainedAccountId};
 }
+const FIGURES=['new_cost','new_useful_life_months','new_residual_value','new_depreciation_start_date'];
+/** What is corrected on the asset record: its cost, or figures that were wrong when entered. Omitted ones stay. */
+function correctedFigures(x:Record<string,unknown>|null):Pick<CostCorrectionInput,'newCost'|'estimates'>{
+  if(!x||FIGURES.every(k=>x[k]==null))throw invalidRequest();
+  const cost=x.new_cost==null?null:cents(x.new_cost),residual=x.new_residual_value==null?null:cents(x.new_residual_value),life=x.new_useful_life_months??null,start=x.new_depreciation_start_date??null;
+  if((x.new_cost!=null&&cost===null)||(x.new_residual_value!=null&&residual===null)||(life!==null&&(!Number.isInteger(life)||Number(life)<1||Number(life)>1200))||(start!==null&&!validDate(start)))throw invalidRequest();
+  return{newCost:cost===null?null:money(cost),estimates:{life:life as number|null,residual:residual===null?null:money(residual),start:start as string|null}};
+}
 function correctionInput(body:unknown):CostCorrectionInput{
   const x=object(body);
-  if(!only(x,['new_cost','reason','accounting_date','prior_period_materiality','prior_period_basis','retained_earnings_account_id','restatement_ids']))throw invalidRequest();
-  const cost=cents(x.new_cost),reason=textValue(x.reason,1000,true),basis=textValue(x.prior_period_basis??null,2000),retainedAccountId=uuidOrNull(x.retained_earnings_account_id),materiality=materialityOrNull(x.prior_period_materiality),ids=restatementIds(x.restatement_ids);
-  if(cost===null||!reason||!validDate(x.accounting_date)||basis===undefined||retainedAccountId===undefined||materiality===undefined||!ids)throw invalidRequest();
-  return{newCost:money(cost),reason,accountingDate:x.accounting_date,materiality,basis,retainedAccountId,restatementIds:ids};
+  if(!only(x,[...FIGURES,'estimate_error_evidence','reason','accounting_date','prior_period_materiality','prior_period_basis','retained_earnings_account_id','restatement_ids']))throw invalidRequest();
+  const figures=correctedFigures(x),evidence=textValue(x.estimate_error_evidence??null,2000),reason=textValue(x.reason,1000,true),basis=textValue(x.prior_period_basis??null,2000),retainedAccountId=uuidOrNull(x.retained_earnings_account_id),materiality=materialityOrNull(x.prior_period_materiality),ids=restatementIds(x.restatement_ids);
+  if(evidence===undefined||(evidence!==null&&evidence.length<10)||!reason||!validDate(x.accounting_date)||basis===undefined||retainedAccountId===undefined||materiality===undefined||!ids)throw invalidRequest();
+  return{...figures,evidence,reason,accountingDate:x.accounting_date,materiality,basis,retainedAccountId,restatementIds:ids};
 }
 /** Asset routes with an id: validates it, needs the database, and maps every refusal through one handler. */
 const assetRoute=(status:number,run:(db:Pool,companyId:string,actor:string,id:string,req:Request)=>Promise<unknown>)=>route(async(req,res)=>{try{if(!UUID.test(req.params.id!))throw invalidRequest();if(!pool){res.status(503).json({error:'Database unavailable',code:'DB_UNAVAILABLE'});return}res.status(status).json(await run(pool,context(req).activeCompanyId,context(req).user.id,req.params.id!,req))}catch(e){handle(e,res)}});
@@ -117,8 +125,8 @@ fixedAssetsRouter.post('/assets/:id/disposal/cancel',...mutation,requireCapabili
 }));
 fixedAssetsRouter.get('/assets/:id/cost-corrections',...base,requireCapability('asset.view'),assetRoute(200,(db,co,_actor,id)=>new AssetCostCorrectionService(db).list(co,id)));
 fixedAssetsRouter.post('/assets/:id/cost-corrections/preview',...mutation,requireCapability('asset.approve'),assetRoute(200,(db,co,_actor,id,req)=>{
-  const x=object(req.body),cost=only(x,['new_cost'])?cents(x.new_cost):null;if(cost===null)throw invalidRequest();
-  return new AssetCostCorrectionService(db).preview(co,id,money(cost));
+  const figures=correctedFigures(only(object(req.body),FIGURES)?object(req.body):null);
+  return new AssetCostCorrectionService(db).preview(co,id,figures.newCost,figures.estimates);
 }));
 fixedAssetsRouter.post('/assets/:id/cost-corrections',...mutation,requireCapability('asset.approve'),requireCapability('accounting.journal.post'),assetRoute(201,(db,co,actor,id,req)=>new AssetCostCorrectionService(db).correct(co,actor,id,correctionInput(req.body))));
 fixedAssetsRouter.get('/asset-document-cost/:id',...base,requireCapability('asset.view'),assetRoute(200,(db,co,_actor,id)=>new FixedAssetsService(db).documentCost(co,id)));

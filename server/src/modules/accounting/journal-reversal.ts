@@ -5,7 +5,8 @@ import { postJournalInTransaction } from './journal-posting';
 import { loadVatSegments } from '../vat/vat-ledger-integrity';
 
 export const JOURNAL_REVERSAL_REASON_MAX = 500;
-export type ReversibleSource = 'custody_return' | 'custody_payment' | 'custody_allocation' | 'custody_funding' | 'obligation' | 'obligation_settlement' | 'document_settlement' | 'obligation_offset';
+export type ReversibleSource = 'custody_return' | 'custody_payment' | 'custody_allocation' | 'custody_funding' | 'obligation' | 'obligation_settlement' | 'document_settlement' | 'obligation_offset'
+  | 'personal_payment' | 'personal_payment_reimbursement' | 'payroll' | 'payroll_settlement' | 'asset_disposal' | 'asset_depreciation_adjustment' | 'vat_correction';
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 type Original = {
@@ -68,7 +69,8 @@ export async function reverseJournalInTransaction(
      UNION ALL SELECT 1 FROM opening_balance_reviews WHERE company_id=$1 AND journal_entry_id=$2
      UNION ALL SELECT 1 FROM periodic_adjustment_schedule WHERE company_id=$1 AND journal_entry_id=$2
      UNION ALL SELECT 1 FROM accounting_correction_postings WHERE company_id=$1 AND journal_entry_id=$2
-     UNION ALL SELECT 1 FROM vat_corrections WHERE company_id=$1 AND subject_journal_id=$2 LIMIT 1`, [companyId, journalId]);
+     UNION ALL SELECT 1 FROM vat_corrections v WHERE v.company_id=$1 AND v.subject_journal_id=$2
+       AND NOT EXISTS(SELECT 1 FROM posted_source_corrections k WHERE k.company_id=v.company_id AND k.source_type='vat_correction' AND k.source_id=v.id) LIMIT 1`, [companyId, journalId]);
   if (dependent.rowCount) throw new JournalReversalBlockedError('JOURNAL_REVERSAL_HAS_DEPENDENCY', 'Another record depends on this journal and it cannot be reversed here');
 
   const year = (await client.query<{ id: string }>(

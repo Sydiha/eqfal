@@ -42,7 +42,7 @@ Nothing here reopens a period, changes a posted journal, or touches a closed yea
 
 ## 7. Known limits
 - Reverse-charge VAT and import VAT are purchase invoice lines (PURCHASE_LINES_AND_SELF_ASSESSED_VAT.md). A manual entry for them on the VAT accounts is refused.
-- A posted disposal or VAT correction cannot be reversed. A posted settlement or recognition can (PAYMENT_CORRECTIONS.md). The amount of a VAT correction is always computed; a wrong choice between the accounts of the original entry is moved by a manual entry.
+- A posted settlement, recognition, disposal or VAT correction is corrected by a linked reversal (PAYMENT_CORRECTIONS.md). A VAT correction linked to a restatement of a closed year is not reversed. The amount of a VAT correction is always computed; a wrong choice between the accounts of the original entry is moved by a manual entry.
 - The part of a tax period before the first day of the books, or inside a cut-over range, is not checked by EQFAL.
 - An adjustment is entered while the first month of its tax period is open; otherwise that month is reopened first.
 - The month of disposal is not depreciated (unchanged from PR-2, awaiting the accountant).

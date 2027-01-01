@@ -250,6 +250,13 @@ class CashFlowEngine{
         direct.set(row.journal_id,{line:line(row),value:cents(row.proceeds)});
       }
     }
+    // A corrected cash disposal and its reversal stay investing, in opposite directions, so neither reaches the operating part of an interim statement.
+    for(const row of (await db.query<InvestingLine&{journal_id:string;proceeds:string}>(
+      `SELECT x.journal_id,x.proceeds::numeric(18,2)::text proceeds,a.id account_id,a.code,a.name,a.name_ar,a.name_en FROM posted_source_corrections k
+         CROSS JOIN LATERAL (VALUES (k.original_journal_id,(k.snapshot->>'disposal_proceeds')::numeric),(k.reversal_journal_id,-(k.snapshot->>'disposal_proceeds')::numeric)) x(journal_id,proceeds)
+         JOIN fixed_assets f ON f.id=(k.snapshot->>'asset_id')::uuid AND f.company_id=k.company_id JOIN asset_categories c ON c.id=f.asset_category_id AND c.company_id=f.company_id
+         LEFT JOIN asset_category_depreciation_policies p ON p.id=f.depreciation_policy_version_id AND p.company_id=f.company_id JOIN accounts a ON a.id=COALESCE(p.asset_account_id,c.asset_account_id) AND a.company_id=k.company_id
+        WHERE k.company_id=$1 AND k.source_type='asset_disposal' AND k.snapshot->>'proceeds_cash_account_id' IS NOT NULL AND x.journal_id=ANY($2::uuid[])`,[companyId,[...own,...settling]])).rows)direct.set(row.journal_id,{line:line(row),value:cents(row.proceeds)});
     if(settling.length){
       const obligationOf=(document:string)=>`(SELECT o.id FROM obligations o WHERE o.company_id=$1 AND o.direction='receivable' AND NOT o.is_cancelled AND (o.document_id=${document}
         OR o.invoice_id IN (SELECT il.invoice_id FROM invoice_source_links il JOIN invoices i ON i.id=il.invoice_id AND i.company_id=il.company_id AND i.status='approved' AND i.direction='sales' WHERE il.company_id=$1 AND il.document_id=${document})) ORDER BY o.id LIMIT 1)`;
@@ -321,8 +328,10 @@ class CashFlowEngine{
     };
     if(disposal){
       // Cash received by the disposal journal itself: up to the recorded proceeds it is investing. Entries posted before the exact-journal rule may also carry VAT; anything else stops.
-      const extra=cashNet-disposal.value,vat=counterparts.filter(line=>line.account_type==='liability'&&line.cash_flow_category==='operating'&&-amount(line)>0n);
-      if(extra>0n&&vat.reduce((sum,line)=>sum-amount(line),0n)!==extra||cashNet<0n){blockers.push(blocker('ambiguous'));return;}
+      // The reversal of a corrected disposal is the same journal with the signs turned.
+      const sign=disposal.value<0n?-1n:1n,net=cashNet*sign,proceeds=disposal.value*sign,output=(line:CashFlowLine)=>-amount(line)*sign;
+      const extra=net-proceeds,vat=counterparts.filter(line=>line.account_type==='liability'&&line.cash_flow_category==='operating'&&output(line)>0n);
+      if(extra>0n&&vat.reduce((sum,line)=>sum+output(line),0n)!==extra||net<0n){blockers.push(blocker('ambiguous'));return;}
       add('investing',disposal.line,extra>0n?disposal.value:cashNet);
       if(extra>0n)for(const line of vat)add('operating',line,-amount(line));
       return;

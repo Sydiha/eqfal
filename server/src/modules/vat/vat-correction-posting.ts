@@ -32,7 +32,7 @@ export async function planVatCorrection(client: Runner, companyId: string, type:
     vatLines = (await client.query<{ account_id: string; net: string }>(
       `SELECT l.account_id,SUM(l.debit-l.credit)::numeric(18,2)::text net FROM journal_entries j JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id
          JOIN vat_accounts v ON v.company_id=l.company_id AND v.account_id=l.account_id AND v.kind IN ('output','input')
-        WHERE j.company_id=$1 AND j.status='posted' AND (j.id=$2 OR j.reversal_of_journal_id=$2 OR (j.source_type='vat_correction' AND j.source_id IN (SELECT c.id FROM vat_corrections c WHERE c.company_id=$1 AND c.subject_journal_id=$2)))
+        WHERE j.company_id=$1 AND j.status='posted' AND (j.id=$2 OR j.reversal_of_journal_id=$2 OR EXISTS(SELECT 1 FROM vat_corrections c WHERE c.company_id=$1 AND c.subject_journal_id=$2 AND c.journal_entry_id IN (j.id,j.reversal_of_journal_id)))
         GROUP BY l.account_id HAVING SUM(l.debit-l.credit)<>0 ORDER BY l.account_id`, [companyId, id])).rows.map((x) => ({ account_id: x.account_id, amount: -toHalalas(x.net) }));
   } else {
     const accounts = await currentVatAccounts(client, companyId);

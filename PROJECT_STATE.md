@@ -39,7 +39,7 @@ Note: `TODO.md`/`docs/EXECUTION_ROADMAP.md` use a separate 1–15 numbering (las
 - **R3 historical years rebuild:** historical-records foundation exists (mig 096); completeness not assessed.
 - **Mode 3 external accounting (098), extended opening reconciliation, CoA import navigation:** Deferred.
 
-## Migration Inventory (repo: 001–097, 099–156; **098 intentionally absent**, reserved, NOT authorized)
+## Migration Inventory (repo: 001–097, 099–157; **098 intentionally absent**, reserved, NOT authorized)
 Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical report = a past report, not re-verified. Unknown = no evidence.
 | Mig | Feature | Status |
 |-----|---------|--------|
@@ -52,6 +52,7 @@ Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical repor
 | 148–149 | Custody payments + reversal (148, #670); custody balance rule on every date (149, #671) | Applied on Replit (Owner, 2026-12-28). |
 | 150–152 | Audit log append-only (150, #679); asset disposal, cost corrections, cash flow exemptions (151, #683); VAT accounts and corrections, month revalidation (152, PR-3) | 150: not recorded here. 151–152: merged on main (#683, #684), NOT applied on Replit (deferred by the Owner); apply together later. |
 | 153–156 | Batches A–D (#686–#689, 154 corrected by #691) | Merged on main. Replit: 154 failed before #691; completion not recorded here. |
+| 157 | Linked corrections of the remaining posted sources (G-08, G-22) | In the accounting PR of the final batch; not applied on Replit. |
 | 139–143 | Banking/partners/related parties (139–140), corrections (141), group reporting (142), eliminations/restatements (143) | Applied only on disposable local/CI databases; NOT applied on any shared environment. |
 Other environments (Production/Staging): Unknown for all. Server start applies pending migrations, so applying anywhere needs Owner approval. The historical 059/060 failure on an empty DB no longer occurs: all 146 files apply to an empty PostgreSQL 16 and re-run as a no-op (2026-12-25, `tools/verify/with-temp-postgres.js`).
 

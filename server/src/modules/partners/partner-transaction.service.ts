@@ -403,11 +403,20 @@ export class PartnerTransactionService {
          UNION ALL
          SELECT py.partner_id, 'personal_payment', p.accounting_date::text, 'current', p.amount::text, p.id, NULL::text, NULL::text, p.purpose, NULL::text, p.journal_entry_id, NULL::uuid, p.document_id, 1, p.created_at
            FROM personal_payments p JOIN personal_payers py ON py.id=p.payer_id AND py.company_id=p.company_id
-          WHERE p.company_id=$1 AND p.status='approved' AND py.partner_id IS NOT NULL AND ($2::uuid IS NULL OR py.partner_id=$2)
+          WHERE p.company_id=$1 AND p.status IN ('approved','corrected') AND py.partner_id IS NOT NULL AND ($2::uuid IS NULL OR py.partner_id=$2)
          UNION ALL
          SELECT py.partner_id, 'personal_reimbursement', r.reimbursement_date::text, 'current', (-r.amount)::text, p.id, NULL::text, NULL::text, p.purpose, NULL::text, r.journal_entry_id, r.bank_transaction_id, p.document_id, 1, r.created_at
            FROM personal_payment_reimbursements r JOIN personal_payments p ON p.id=r.payment_id AND p.company_id=r.company_id JOIN personal_payers py ON py.id=p.payer_id AND py.company_id=p.company_id
           WHERE r.company_id=$1 AND r.journal_entry_id IS NOT NULL AND py.partner_id IS NOT NULL AND ($2::uuid IS NULL OR py.partner_id=$2)
+         UNION ALL
+         SELECT py.partner_id, 'personal_reimbursement', k.original_date::text, 'current', (-k.amount)::text, p.id, NULL::text, NULL::text, p.purpose, NULL::text, k.original_journal_id, k.bank_transaction_id, p.document_id, 1, k.source_created_at
+           FROM posted_source_corrections k JOIN personal_payments p ON p.id=(k.snapshot->>'payment_id')::uuid AND p.company_id=k.company_id JOIN personal_payers py ON py.id=p.payer_id AND py.company_id=p.company_id
+          WHERE k.company_id=$1 AND k.source_type='personal_payment_reimbursement' AND py.partner_id IS NOT NULL AND ($2::uuid IS NULL OR py.partner_id=$2)
+         UNION ALL
+         SELECT py.partner_id, 'reversal', k.reversal_date::text, 'current', (CASE k.source_type WHEN 'personal_payment' THEN -k.amount ELSE k.amount END)::text, p.id, NULL::text, NULL::text, k.reason, NULL::text, k.reversal_journal_id, k.bank_transaction_id, p.document_id, 2, k.created_at
+           FROM posted_source_corrections k JOIN personal_payments p ON p.company_id=k.company_id AND p.id=CASE k.source_type WHEN 'personal_payment' THEN k.source_id WHEN 'personal_payment_reimbursement' THEN (k.snapshot->>'payment_id')::uuid END
+           JOIN personal_payers py ON py.id=p.payer_id AND py.company_id=p.company_id
+          WHERE k.company_id=$1 AND k.source_type IN ('personal_payment','personal_payment_reimbursement') AND py.partner_id IS NOT NULL AND ($2::uuid IS NULL OR py.partner_id=$2)
          UNION ALL
          SELECT t.partner_id, 'reversal', t.reversal_date::text,
                 (CASE t.transaction_type WHEN 'capital_contribution' THEN 'capital' WHEN 'capital_reduction' THEN 'capital' WHEN 'loan_received' THEN 'loan' WHEN 'loan_repayment' THEN 'loan' WHEN 'dividend_declaration' THEN 'dividend' WHEN 'dividend_payment' THEN 'dividend' ELSE 'current' END),

@@ -103,6 +103,15 @@ db('advance installment payroll integration (PostgreSQL)',()=>{
   // Posted history is immutable: the March snapshot and recovery cannot change.
   await expect(h.q("UPDATE employee_advance_installments SET proposed_amount=1 WHERE advance_id=$1 AND due_month='2026-03-01'",[advance])).rejects.toThrow(/frozen/);
   expect(await h.count("SELECT count(*)::text n FROM audit_log WHERE company_id=$1 AND action IN('payroll.advance_recovery.propose','payroll.advance_recovery.confirm')",[x.co])).toBe(2);
+  // G-08: the reversed run gives the recovery back to the advance; the run prepared again proposes the installment of the month once more.
+  const corrector=await h.user(`corrector-${randomUUID().slice(0,8)}`);await h.member(x.co,corrector.id,['payroll.view','payroll.accounting.post','accounting.view','accounting.journal.reverse']);await corrector.client.login();
+  const back=await corrector.client.req('POST',`/journals/${posted.json.journal.id}/correct-source`,{reason:'Salary of March was wrong',replace:true});
+  expect(back.status,JSON.stringify(back.json)).toBe(201);expect((await recs(march))[0]!.status).toBe('reversed');expect(await outstanding(x,advance)).toBe('700.00');
+  const again=back.json.replacement_payroll_draft_id as string;expect(await recs(again)).toEqual([]);
+  await saveLine(x,again);const [next]=await recs(again);expect(next).toMatchObject({amount:'300.00',status:'selected',reviewed_by:null});
+  expect((await confirm(x,again,[next!.id])).status).toBe(200);const ready=await approve(x,again);expect(ready.status,JSON.stringify(ready.json)).toBe(200);
+  const second=await x.poster.client.req('POST',`/payroll/drafts/${again}/accounting-post`,{});expect(second.status,JSON.stringify(second.json)).toBe(201);
+  expect(await outstanding(x,advance)).toBe('400.00');
  });
 
  it('applies the policy cap, the total deduction cap and advance priority by issue date',async()=>{
