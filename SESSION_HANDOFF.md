@@ -1,30 +1,29 @@
 # EQFAL Session Handoff
 
 **Date:** 2027-01-01
-**Session:** final remediation batch (G-08, G-20, G-22, G-23, G-26)
+**Session:** automated defect detection (tests and CI only)
 
 ## Current Objective
-Two PRs for one Owner merge decision: technical (G-20, G-23, G-26), then accounting (G-08, G-22, migration 157). Experimental operation only.
+One PR that makes the tests look for unknown defects. No product code, schema or data changes.
 
 ## Completed This Session
-- Merged on the Owner's approval: #686–#689 (batches A–D) and #691 (migration 154 on databases without the old index).
-- G-20: the second factor is optional in private testing and mandatory for privileged accounts once the app is publicly exposed.
-- G-23: documents, bank transactions, obligations, journals and waiting sources are filtered, counted and paged by the server.
-- G-26: jsdom 31, i18next 26, react-i18next 17; `npm audit` reports nothing.
-- G-08, G-22 (migration 157): linked corrections of the remaining posted sources; policies and limits in `docs/PAYMENT_CORRECTIONS.md`.
+- Merged earlier on the Owner's approval: #692 and #693 (final remediation batch, migration 157).
+- Random accounting sequences against independent books, attacks on two full scenarios, races, structure check before migrations, nightly workflow. Everything is described in `docs/DEFECT_DETECTION.md`.
+- Two confirmed defects, not fixed: D-01 and D-02 (500 instead of 409, data unaffected).
 
 ## Current Decisions
-- The Owner approved six accounting policies for G-08 and G-22 with safeguards (IAS 8 and materiality for payroll; estimate changes apart from prior-period errors; eligible accounts only for a note after a disposal).
+- Confirmed defects are reported and covered by `it.fails` tests; a fix is a separate task.
 - Qualified accountant confirmation is mandatory before real accounting operations.
 - G-11 (paid infrastructure, restore drill) stays deferred and is a production-readiness requirement.
 - Locked by the Owner: `AccountingApproved.css`, `AccountClassificationPanel.tsx`, `Accounting.tsx`.
 
 ## Open Items
+- Owner decision: fix D-01 and D-02.
 - Approved Zakat B9 decisions made before #688 need a new review.
 - Screens that pick from every record (settlement, balances of a party) still read the whole list when they are opened.
 
 ## Next Exact Step
-Read the state of the two PRs on GitHub, then wait for the Owner's merge decision.
+Read the state of the defect detection PR on GitHub, then wait for the Owner's merge decision.
 
 ## Do Not Repeat
-Gap audits, and the work of the merged PRs above.
+Gap audits, the final acceptance run, and the work of the merged PRs above.

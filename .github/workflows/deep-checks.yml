@@ -1,0 +1,71 @@
+name: Deep defect checks
+
+# The same detection tests as on every pull request (docs/DEFECT_DETECTION.md), with more inputs and a new seed every night. Standard runner only: free for a public repository.
+on:
+  schedule:
+    - cron: '17 1 * * *' # 04:17 in Riyadh
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Seed of an earlier run to repeat (empty = a new one)
+        default: ''
+      scale:
+        description: How many times more inputs than on a pull request (1 to 20)
+        default: '4'
+  # Only when the detection itself changes, and then with the fixed seed, so that the result does not depend on luck.
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/deep-checks.yml
+      - server/test/helpers/**
+      - server/test/property-*.test.ts
+      - server/test/adversarial.postgres.test.ts
+      - server/test/races.postgres.test.ts
+      - server/test/scenarios.postgres.test.ts
+
+concurrency:
+  group: deep-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    runs-on: ubuntu-24.04 # its image holds the PostgreSQL 16 programs that the temporary database needs
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: |
+          sed -i 's#http://package-firewall.replit.local/npm/#https://registry.npmjs.org/#g' package-lock.json
+          npm ci
+
+      - name: Choose seed and scale
+        env:
+          INPUT_SEED: ${{ inputs.seed }}
+          INPUT_SCALE: ${{ inputs.scale }}
+        run: |
+          seed="$INPUT_SEED"; scale="${INPUT_SCALE:-4}"
+          if [ -z "$seed" ]; then if [ "$GITHUB_EVENT_NAME" = pull_request ]; then seed=20270101; else seed=$(( GITHUB_RUN_ID % 2147483647 )); fi; fi
+          [[ "$seed" =~ ^[0-9]{1,10}$ ]] || { echo 'seed must be a whole number'; exit 1; }
+          [[ "$scale" =~ ^([1-9]|1[0-9]|20)$ ]] || { echo 'scale must be 1 to 20'; exit 1; }
+          echo "DETECT_SEED=$seed" >> "$GITHUB_ENV"; echo "DETECT_SCALE=$scale" >> "$GITHUB_ENV"
+          echo "Seed \`$seed\`, scale $scale" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Search for defects
+        shell: bash
+        run: |
+          set -o pipefail
+          node tools/verify/with-temp-postgres.js -- npm run test -w server -- property- adversarial races scenarios closing-concurrency 2>&1 | tee detect.log
+
+      - name: Evidence of what was found
+        if: failure()
+        run: |
+          { echo '### Evidence'; echo '```'; if [ -f detect.log ]; then sed 's/\x1b\[[0-9;]*m//g' detect.log | awk '/DEFECT EVIDENCE/{on=1} on{print substr($0,1,2000)} /^ *repeat:/{on=0}' | head -n 200; fi; echo '```'; echo 'No block above means that the run failed for another reason: see its log.'; } >> "$GITHUB_STEP_SUMMARY"

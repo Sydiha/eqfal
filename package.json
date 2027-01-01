@@ -17,7 +17,8 @@
     "authorization-policy:impact": "tsx tools/authorization/impact-projection.ts",
     "start": "npm run start -w server",
     "backup:test": "node --test tools/backup/test/*.test.js",
-    "verify:test": "node --test tools/verify/test/*.test.js"
+    "verify:test": "node --test tools/verify/test/*.test.js",
+    "db:drift": "node tools/verify/schema-drift.js"
   },
   "overrides": {
     "uuid": "^11.1.1"
