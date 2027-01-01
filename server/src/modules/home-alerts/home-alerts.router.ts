@@ -4,12 +4,13 @@ import pool from '../../db/pool';
 import { companyPolicyStatus } from '../companies/policy-activation.service';
 import { operationalDate } from '../../operational-date';
 import { getAuthenticatedContext, requireActiveCompany, requireAuth } from '../auth/auth.middleware';
+import { followUpAlerts, followUpItems } from './follow-up-alerts';
 
 export const homeAlertsRouter = Router();
 
 type AlertClass = 'needs_action_now' | 'upcoming_due' | 'needs_review_completion';
 type AlertOwnership = 'current_user' | 'waiting_for_accountant' | 'waiting_for_team' | 'upcoming';
-type Destination = 'obligations' | 'documents' | 'banks' | 'monthlyPayroll' | 'corrections' | 'monthlyClose';
+type Destination = 'obligations' | 'documents' | 'banks' | 'monthlyPayroll' | 'corrections' | 'monthlyClose' | 'sales' | 'purchases' | 'vat' | 'annualClosing';
 export type HomeAlert = {
   key: string;
   class: AlertClass;
@@ -115,6 +116,8 @@ export class HomeAlertsService {
       }
     }
 
+    alerts.push(...await followUpAlerts(this.db, companyId, capabilities, today));
+
     if (capabilities.includes('monthly_close.view')) {
       const periods = await this.endedOpenPeriods(companyId, capabilities, today);
       const blocked = periods.filter(period => !period.ready);
@@ -132,7 +135,7 @@ export class HomeAlertsService {
   async endedOpenPeriods(companyId: string, capabilities: readonly string[], today: string) {
     // Loaded on demand: the monthly-close router owns the readiness computation, and importing it eagerly would couple every alerts request to it.
     const { MonthlyCloseService } = await import('../monthly-close/monthly-close.router');
-    const { periods } = await new MonthlyCloseService(this.db).list(companyId, capabilities) as unknown as { periods: ClosePeriod[] };
+    const { periods } = await new MonthlyCloseService(this.db).list(companyId, capabilities, (period) => period.status === 'open' && period.period_end < today) as unknown as { periods: ClosePeriod[] };
     return periods.filter(period => period.status === 'open' && period.period_end < today && !period.external_period);
   }
 
@@ -141,6 +144,8 @@ export class HomeAlertsService {
     const today = operationalDate();
     const has = (capability: string) => capabilities.includes(capability);
     const limit = ITEM_LIMIT;
+    const followUp = await followUpItems(this.db, companyId, capabilities, key, today, limit);
+    if (followUp !== undefined) return followUp;
     if (['overdue_obligations', 'unconfirmed_obligations', 'upcoming_obligations'].includes(key)) {
       if (!has('obligation.view')) return null;
       const filter = key === 'overdue_obligations' ? 'remaining>0 AND due_on<$2' : key === 'unconfirmed_obligations' ? "remaining>0 AND verification_status='unconfirmed'" : 'remaining>0 AND due_on BETWEEN $2 AND $3';

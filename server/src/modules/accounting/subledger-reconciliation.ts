@@ -48,11 +48,18 @@ const REGISTER_SQL = `/* subledger-register */ WITH base AS (SELECT ${LEDGER_BAS
    WHERE j.company_id=$1 AND j.source_type='obligation' AND j.status='posted' AND a.account_type=CASE o.direction WHEN 'payable' THEN 'liability' ELSE 'asset' END
      AND NOT EXISTS (SELECT 1 FROM vat_accounts v WHERE v.company_id=l.company_id AND v.account_id=l.account_id)
    ORDER BY o.id,(CASE o.direction WHEN 'payable' THEN l.credit ELSE l.debit END) DESC,l.sequence
+), adjusted AS ( -- every obligation that obligation_adjustment_net can change (its six sources, on any date); for all others it is zero, and calling it once per open item is slow
+  SELECT o.id FROM invoice_adjustments a JOIN obligations o ON o.company_id=a.company_id AND o.invoice_id=a.original_invoice_id WHERE a.company_id=$1
+  UNION SELECT p.obligation_id FROM personal_payments p WHERE p.company_id=$1 AND p.obligation_id IS NOT NULL
+  UNION SELECT f.payable_obligation_id FROM obligation_offsets f WHERE f.company_id=$1 UNION SELECT f.receivable_obligation_id FROM obligation_offsets f WHERE f.company_id=$1
+  UNION SELECT c.obligation_id FROM posted_source_corrections c WHERE c.company_id=$1 AND c.obligation_id IS NOT NULL
+  UNION SELECT s.obligation_id FROM obligation_settlements s WHERE s.company_id=$1 AND s.posting_date IS NOT NULL
+  UNION SELECT o.id FROM document_settlements s JOIN obligations o ON o.company_id=s.company_id AND o.document_id=s.document_id WHERE s.company_id=$1 AND s.posting_date IS NOT NULL
 ), opened AS (
   SELECT DISTINCT ON (i.obligation_id) i.obligation_id,i.account_id FROM opening_balance_items i WHERE i.company_id=$1 AND i.obligation_id IS NOT NULL ORDER BY i.obligation_id,i.created_at
 )
 SELECT o.id,o.direction,o.recognized_on::text "date",c.name label,COALESCE(own.account_id,opened.account_id) account_id,
-  (CASE WHEN o.recognized_on<=$2::date THEN o.original_amount ELSE 0 END+obligation_adjustment_net(o.id,o.company_id,$2::date)-COALESCE(s.total,0))::numeric(18,2)::text outstanding,o.original_amount::numeric(18,2)::text original,COALESCE(s.unposted,0)::numeric(18,2)::text unposted_settlement,
+  (CASE WHEN o.recognized_on<=$2::date THEN o.original_amount ELSE 0 END+CASE WHEN o.id IN (SELECT id FROM adjusted) THEN obligation_adjustment_net(o.id,o.company_id,$2::date) ELSE 0 END-COALESCE(s.total,0))::numeric(18,2)::text outstanding,o.original_amount::numeric(18,2)::text original,COALESCE(s.unposted,0)::numeric(18,2)::text unposted_settlement,
   (o.recognized_on<=$2::date AND own.obligation_id IS NULL AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.company_id=$1 AND j.source_type='obligation' AND j.source_id=COALESCE(o.advance_of_obligation_id,o.id) AND j.status='posted') AND o.recognized_on>=(SELECT start FROM base) AND NOT ${OPENING_OBLIGATION_RECOGNISED}
     AND NOT EXISTS (SELECT 1 FROM ledger_source_authority e WHERE e.company_id=$1 AND e.status='active' AND o.recognized_on BETWEEN e.from_date AND e.to_date)) unposted
 FROM obligations o JOIN counterparties c ON c.id=o.counterparty_id AND c.company_id=o.company_id LEFT JOIN settled s ON s.obligation_id=o.id LEFT JOIN own ON own.obligation_id=o.id LEFT JOIN opened ON opened.obligation_id=o.id

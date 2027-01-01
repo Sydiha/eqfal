@@ -5,7 +5,7 @@ export type HomeAlert = {
   class: 'needs_action_now' | 'upcoming_due' | 'needs_review_completion';
   ownership: 'current_user' | 'waiting_for_accountant' | 'waiting_for_team' | 'upcoming';
   count: number;
-  destination: 'obligations' | 'documents' | 'banks' | 'monthlyPayroll' | 'corrections' | 'monthlyClose';
+  destination: 'obligations' | 'documents' | 'banks' | 'monthlyPayroll' | 'corrections' | 'monthlyClose' | 'sales' | 'purchases' | 'vat' | 'annualClosing';
   parameters: Record<string, string>;
 };
 
@@ -19,7 +19,7 @@ export type HomeAlertsState = {
 
 // The server only returns alert groups the caller can view; mirror that so no request is made without access.
 export const canViewHomeAlerts = (capabilities: readonly string[]) =>
-  ['obligation.view', 'document.view', 'bank.view', 'payroll.view', 'correction.view', 'monthly_close.view'].some(capability => capabilities.includes(capability));
+  ['obligation.view', 'document.view', 'bank.view', 'payroll.view', 'correction.view', 'monthly_close.view', 'invoice.view', 'vat.view', 'tax_workpaper.view', 'custody.view'].some(capability => capabilities.includes(capability));
 
 /** Alerts that need someone to act now; upcoming-due items are informational and never counted. */
 export const isActionable = (alert: HomeAlert) => alert.count > 0 && alert.class !== 'upcoming_due';
@@ -107,6 +107,13 @@ const ITEM_TEXT: Record<string, { ar: string; en: string }> = {
   bank_unmatched: { ar: 'لم تُربط الحركة بمستند أو التزام', en: 'Not linked to a document or obligation' },
   bank_matched: { ar: 'مطابَقة وتنتظر التسوية', en: 'Matched, awaiting reconciliation' },
   payroll_draft_pending: { ar: 'مسودة الرواتب لم تُعتمد', en: 'Payroll draft is not approved' },
+  invoice_submitted: { ar: 'الفاتورة مُرسلة وتنتظر الاعتماد', en: 'The invoice is submitted and awaits approval' },
+  payroll_not_posted: { ar: 'الرواتب معتمدة ولم يُرحَّل قيدها', en: 'Payroll is approved, but its journal is not posted' },
+  vat_period_missing: { ar: 'انتهت الفترة الضريبية ولم تُنشأ في النظام', en: 'The VAT period ended and was never created' },
+  vat_period_open: { ar: 'انتهت الفترة الضريبية وما زالت مفتوحة', en: 'The VAT period ended and is still open' },
+  vat_return_not_filed: { ar: 'الفترة مقفلة ولم يُسجَّل تقديم الإقرار', en: 'The period is closed, but no filed return is recorded' },
+  tax_workpaper_not_approved: { ar: 'انتهت السنة ولم تُعتمد ورقة عمل الزكاة أو الضريبة', en: 'The year ended, but its Zakat or tax working paper is not approved' },
+  custody_balance: { ar: 'عهدة مفتوحة وعليها رصيد لم يُسوَّ', en: 'Open custody with an unsettled balance' },
   correction_assessment: { ar: 'حالة تصحيح بانتظار التقييم', en: 'Correction case awaiting assessment' },
   correction_approval: { ar: 'حالة تصحيح بانتظار الاعتماد', en: 'Correction case awaiting approval' },
   correction_posting: { ar: 'حالة تصحيح معتمدة لم تُرحَّل', en: 'Approved correction not yet posted' },
@@ -125,6 +132,13 @@ const ACTION_TEXT: Record<string, { ar: string; en: string }> = {
   match_transaction: { ar: 'اربط الحركة بمستند أو التزام', en: 'Link the transaction to a document or obligation' },
   reconcile_transaction: { ar: 'أكمل تسوية الحركة', en: 'Complete the reconciliation' },
   approve_payroll: { ar: 'راجع المسودة ثم اعتمدها', en: 'Review the draft, then approve it' },
+  approve_invoice: { ar: 'راجع الفاتورة ثم اعتمدها أو أعدها', en: 'Review the invoice, then approve or return it' },
+  post_payroll: { ar: 'رحّل قيد الرواتب', en: 'Post the payroll journal' },
+  vat_period_missing: { ar: 'أنشئ الفترة الضريبية', en: 'Create the VAT period' },
+  vat_period_open: { ar: 'راجع الفترة ثم أقفلها', en: 'Review the period, then close it' },
+  vat_return_not_filed: { ar: 'جهّز الإقرار وسجّل تقديمه', en: 'Prepare the return and record its filing' },
+  complete_tax_workpaper: { ar: 'أكمل ورقة العمل واعتمدها', en: 'Complete and approve the working paper' },
+  settle_custody: { ar: 'سجّل المصروفات أو المبلغ المعاد', en: 'Record the expenses or the returned amount' },
   correction_assessment: { ar: 'قيّم أثر التصحيح', en: 'Assess the correction' },
   correction_approval: { ar: 'اعتمد التصحيح أو ارفضه', en: 'Approve or reject the correction' },
   correction_posting: { ar: 'رحّل قيد التصحيح', en: 'Post the correction entry' },

@@ -1,3 +1,4 @@
+import { PageNumbers } from './listPaging';
 import { ReactNode, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Group, Loader, Stack, Text, TextInput } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
@@ -301,7 +302,7 @@ export function BankTransactionsView({ canView, canMatch, canReconcile, canCreat
         <span>{s.showing(pagedTransactions.length, filteredTransactions.length)}</span>
         <div>
           <button type="button" disabled={currentPage <= 1} aria-label={s.prevPage} onClick={() => setPage(currentPage - 1)}>‹</button>
-          {Array.from({ length: pageCount }, (_, index) => index + 1).map(number => <button key={number} type="button" className={number === currentPage ? 'is-active' : ''} aria-current={number === currentPage ? 'page' : undefined} onClick={() => setPage(number)}>{number}</button>)}
+          <PageNumbers current={currentPage} count={pageCount} activeClass="is-active" onPage={setPage} />
           <button type="button" disabled={currentPage >= pageCount} aria-label={s.nextPage} onClick={() => setPage(currentPage + 1)}>›</button>
         </div>
       </nav>

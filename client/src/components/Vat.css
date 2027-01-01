@@ -61,8 +61,9 @@
 .vat-view .vat-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .vat-view .vat-search{flex:1 1 280px;min-width:0}
 .vat-view .vat-search input{box-sizing:border-box;width:100%;min-height:0;height:32px;margin:0;padding:0 12px;border:1px solid var(--vat-border);border-radius:6px;background:#fff;font-size:11px}
-.vat-view .vat-filter{display:flex;align-items:center;gap:4px;height:32px;padding:0 8px;border:1px solid var(--vat-border);border-radius:6px;background:#fff;font-size:11px;color:var(--vat-ink)}
-.vat-view .vat-filter select{min-height:0;height:28px;margin:0;padding:0 4px;border:0;background-color:transparent;font-size:11px;font-weight:500}
+.vat-view .vat-filter{box-sizing:border-box;max-width:100%;display:flex;align-items:center;gap:4px;height:32px;padding:0 8px;border:1px solid var(--vat-border);border-radius:6px;background:#fff;font-size:11px;color:var(--vat-ink)}
+.vat-view .vat-filter span{flex:none;white-space:nowrap}
+.vat-view .vat-filter select{min-width:0;min-height:0;height:28px;margin:0;padding:0 4px;border:0;background-color:transparent;font-size:11px;font-weight:500}
 /* Register + detail */
 .vat-view .vat-workspace{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
 .vat-view .vat-workspace.has-detail{grid-template-columns:minmax(0,1fr) 280px}
@@ -96,7 +97,6 @@
 /* VAT return and adjustments */
 .vat-view .vat-return{display:flex;flex-direction:column;gap:10px;padding:12px 16px}
 .vat-view .vat-return__head{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.vat-view .vat-return__head .vat-filter span{white-space:nowrap}
 @media (max-width:48em){.vat-view .vat-return__head{flex-wrap:wrap}}
 .vat-view .vat-return__head h3{margin:0;font-size:15px;font-weight:700}
 .vat-view .vat-return__help{margin:0;font-size:12px;line-height:1.7;color:var(--vat-muted)}

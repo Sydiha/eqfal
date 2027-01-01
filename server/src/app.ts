@@ -1,4 +1,5 @@
 import express, { Request, Response, NextFunction } from 'express';
+import { compressLargeJson } from './shared/compress-json';
 import { healthRouter } from './modules/health/health.router';
 import { authRouter } from './modules/auth/auth.router';
 import { fiscalYearRouter } from './modules/fiscal-years/fiscal-year.router';
@@ -78,6 +79,7 @@ app.use('/api/accounts/import', express.json({ limit: '2mb' }));
 app.use(express.json({ limit: '64kb' }));
 
 // Every 400 without a module-specific code gets a stable code + offending fields (AUD-03).
+app.use('/api', compressLargeJson);
 app.use('/api', validationErrorCodes);
 
 // Structured request logging. Never log bodies/cookies/auth tokens.
