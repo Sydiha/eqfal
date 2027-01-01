@@ -5,7 +5,7 @@
 **Branch:** main
 
 ## Current Baseline
-- **Reconciled against main:** `b3c8b72d5e7b97d44184c11ca5d5e201cb9d215f` (PR #693). Sections below that carry an older date are history from that date. Open old PRs #464 and #600 are untouched. GitHub `main` is the source of truth.
+- **Reconciled against main:** `291aab3de03f26daaba07f6730c2c44a1f510eb9` (PR #694). Sections below that carry an older date are history from that date. Open old PRs #464 and #600 are untouched. GitHub `main` is the source of truth.
 - **Wave 02 (B1–B6): DEVELOPMENT-COMPLETE, CONDITIONALLY ACCEPTED by the Owner.** Merged: #633 B1, #634 B2, #635 B3, #636 B4, #638 B5, #639 B6, #637 (CI flake fixes), #640 (acceptance fixes #3 cut-over messages, #4 reversed journal range). Client-only; no server, schema, accounting, or permission change. Not deployed.
 - **Owner manual UAT (stated by Owner, not repository evidence):** reversed journal date-range validation; monthly P&L scope; VAT missing-match; VAT manual selection; VAT quarterly matching; company switch in VAT UI.
 - **Wave 01 (#632):** localization integrity merged. **ADVANCE-PLAN-01:** #626 (PR-A, mig 138), #627, #628, #629 (installments UI) merged.
@@ -18,7 +18,7 @@
 - **PR-3 = #684, merged 2026-12-31 (migration 152) after independent review, experimental operation only; Package 1 is complete (PR-1 #682, PR-2 #683, PR-3 #684).** VAT against the ledger and correction entries (G-04), tax period coverage (G-05), payroll and completeness (G-06, G-15), settlement accounts and sub-ledger warning (G-07), self-review of privileged roles (G-17), revalidation after carry-forward. Policies and limits: `docs/VAT_AND_CLOSING_CONTROLS.md`.
 - **Replit:** the Owner's update stopped at migration 154 (fixed by #691); whether it was completed is not recorded here. After it, VAT-registered companies must map the three VAT accounts, and existing VAT differences block closing until corrected.
 - **Remaining 14 gaps (Owner GO 2026-12-31): batches A #686, B #687, C #688, D #689 merged 2027-01-01; #691 made migration 154 tolerate a missing index.** Migrations 153–156. Policies: `docs/VAT_AND_CLOSING_CONTROLS.md`, `docs/PURCHASE_LINES_AND_SELF_ASSESSED_VAT.md`, `docs/PAYMENT_CORRECTIONS.md`.
-- **Final remediation batch (Owner GO 2027-01-01), merged 2027-01-01:** #692 technical (G-20, G-23, G-26) and #693 accounting (G-08, G-22, migration 157). Experimental operation only. **Automated defect detection:** `docs/DEFECT_DETECTION.md` (random accounting sequences, attacks, races, structure check, nightly workflow). Two open confirmed defects, D-01 and D-02: a server error instead of a clear refusal, data unaffected.
+- **Final remediation batch (Owner GO 2027-01-01), merged 2027-01-01:** #692 technical (G-20, G-23, G-26) and #693 accounting (G-08, G-22, migration 157). Experimental operation only. **Automated defect detection (#694, merged):** `docs/DEFECT_DETECTION.md`. Its two confirmed defects, D-01 and D-02 (server error instead of a clear refusal), are fixed in the PR that follows it.
 - **Qualified accountant confirmation of every policy is mandatory before real accounting operations.** Still open: G-11 (Production/Staging and a restore drill, paid infrastructure deferred); depreciation of the disposal month; warnings only for VAT timing differences.
 
 ## Phase Status (A–F)
@@ -84,7 +84,7 @@ Merge to main; applying any migration in any environment (incl. 138); Zakat poli
 14. Zakat preview and approval (no calculation).
 
 ## Next Exact Step
-- Owner: merge decision on the defect detection PR, then whether to fix D-01 and D-02. Older Phase F note:
+- Owner: merge decision on the D-01/D-02 fix PR, and run the read-only structure check on Replit before the next migration there. Older Phase F note:
 - Owner decides whether to approve applying migrations 104–138 to Replit TEST. After that, run UAT on Replit TEST at one SHA (payroll and bonuses first), together with the PostgreSQL verification and the Wave 02 AR/EN desktop/mobile and Cutover checks. No new features.
 
 ## CI and PostgreSQL coverage (read from `.github/workflows/ci.yml`)

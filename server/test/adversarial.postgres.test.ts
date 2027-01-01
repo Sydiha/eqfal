@@ -13,7 +13,7 @@ const refused = (status: number) => status >= 400 && status < 500;
 /** Drafts with no source: the person may really want two equal ones, and each is still reviewed or posted by itself. */
 const mayRepeat = (route: string, body: any) => (route === 'POST /journals' && !body.source_id) || route === 'POST /opening-balances/:id/items' || route === 'POST /invoices';
 /** Confirmed defects, each with its own test in confirmed-defects.postgres.test.ts. Remove the line when the defect is fixed. */
-const KNOWN_SERVER_ERRORS = ['DELETE /api/documents/:documentId/settlements/:settlementId', 'DELETE /api/custodies/:id/documents/:allocationId'];
+const KNOWN_SERVER_ERRORS: string[] = [];
 /** Routes about one record. */
 const routesWithRecords = async () => collectRoutes((await import('../src/app')).default).filter((r) => r.path.includes(':') && /^(GET|POST|PUT|PATCH|DELETE)$/.test(r.method));
 /** Routes that could lock the user of the check out of their own company. */

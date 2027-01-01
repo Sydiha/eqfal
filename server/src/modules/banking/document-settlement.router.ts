@@ -1,5 +1,5 @@
 import { NextFunction, Request, RequestHandler, Response, Router } from 'express';
-import { bankingConflictBody } from './banking-error-codes';
+import { bankingConflictBody, isPostedSourceRefusal } from './banking-error-codes';
 import { Pool, PoolClient } from 'pg';
 import pool from '../../db/pool';
 import { AuditLogRepository } from '../audit-log/audit-log.repository';
@@ -341,7 +341,10 @@ export class DocumentSettlementService {
       if (!settlement) throw new DocumentSettlementNotFoundError('Settlement not found');
       await assertAccountingDateWritable(companyId, settlement.posting_date ?? transaction.transaction_date, client);
       const before = moneyToCents(await this.repo.settledTotal(documentId, companyId, client)) + moneyToCents(await this.repo.otherPaidTotal(documentId, companyId, client));
-      await this.repo.delete(settlementId, documentId, companyId, client);
+      await this.repo.delete(settlementId, documentId, companyId, client).catch((error) => {
+        if (isPostedSourceRefusal(error)) throw new DocumentSettlementConflictError('Settlement has a posted journal; correct that journal instead of deleting the settlement');
+        throw error;
+      });
       const settlementAmount = moneyToCents(settlement.amount);
       const after = before > settlementAmount ? before - settlementAmount : 0n;
       await this.audit.logEvent({
