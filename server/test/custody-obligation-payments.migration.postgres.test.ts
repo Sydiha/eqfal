@@ -52,7 +52,7 @@ describeDatabase('custody obligation payments migration 148 (PostgreSQL)', () =>
     await db.query('INSERT INTO document_settlements(company_id,document_id,bank_transaction_id,amount,created_by_user_id) VALUES($1,$2,$3,70,$4)', [co, settledDoc, paid, user]);
 
     const tables = ['custody_advances', 'custody_document_allocations', 'journal_entries', 'journal_lines', 'document_settlements', 'obligations', 'documents', 'bank_transactions', 'bank_transaction_matches'];
-    const snapshot = async () => Object.fromEntries(await Promise.all(tables.map(async (t) => [t, (await db.query(`SELECT to_jsonb(x) r FROM ${t} x ORDER BY to_jsonb(x)::text`)).rows])));
+    const snapshot = async () => Object.fromEntries(await Promise.all(tables.map(async (t) => [t, (await db.query(`SELECT to_jsonb(x)-ARRAY['posting_date','payment_reference','period_from','period_to','corrected_on','advance_of_obligation_id','invoice_adjustment_id'] r FROM ${t} x ORDER BY to_jsonb(x)::text`)).rows])));
     const before = await snapshot();
     expect(before['custody_document_allocations']).toHaveLength(1);
     await runMigrations(db);
@@ -64,6 +64,6 @@ describeDatabase('custody obligation payments migration 148 (PostgreSQL)', () =>
     await db.query('INSERT INTO custody_document_allocations(company_id,custody_id,document_id,amount,created_by_user_id) VALUES($1,$2,$3,30,$4)', [co, custody, await doc(3, '30.00'), user]);
     // a settled document cannot be over-settled any more, and a posted legacy journal still cannot be reversed as a generic journal
     await expect(db.query('INSERT INTO document_settlements(company_id,document_id,bank_transaction_id,amount,created_by_user_id) VALUES($1,$2,$3,1,$4)', [co, settledDoc, await tx(3, '-1'), user])).rejects.toThrow();
-    await expect(db.query("INSERT INTO journal_entries(company_id,fiscal_year_id,accounting_date,description,reversal_of_journal_id,reversal_reason,created_by) VALUES($1,$2,'2026-01-11','r',$3,'x',$4)", [co, fy, journal, user])).rejects.toThrow(/manual journal/);
+    await expect(db.query("INSERT INTO journal_entries(company_id,fiscal_year_id,accounting_date,description,reversal_of_journal_id,reversal_reason,created_by) VALUES($1,$2,'2026-01-11','r',$3,'x',$4)", [co, fy, journal, user])).rejects.toThrow(/manual journal|correction record/);
   });
 });

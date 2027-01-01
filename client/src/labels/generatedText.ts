@@ -48,6 +48,9 @@ const RULES: Rule[] = [
   { test: /^Custody return: (.+)$/s, ar: (m) => `مرتجع عهدة: ${fsi(m[1])}` },
   { test: /^Asset depreciation: (.+)$/s, ar: (m) => `إهلاك أصل: ${fsi(m[1])}` },
   { test: /^Asset disposal: (.+)$/s, ar: (m) => `استبعاد أصل: ${fsi(m[1])}` },
+  { test: /^Customer advance: (.+)$/s, ar: (m) => `دفعة مقدمة من عميل: ${fsi(m[1])}` },
+  { test: /^Supplier advance: (.+)$/s, ar: (m) => `دفعة مقدمة لمورد: ${fsi(m[1])}` },
+  { test: /^Offset of a counterparty balance$/, ar: () => 'مقاصة رصيد جهة' },
   { test: /^VAT correction: (.+)$/s, ar: (m) => `تصحيح ضريبة: ${fsi(m[1])}` },
   { test: /^Reversal of journal: (.+)$/s, ar: (m) => `عكس قيد: ${fsi(localizeJournalDescription(m[1]!, 'ar'))}` },
   { test: /^Personal payment reimbursement: (.+)$/s, ar: (m) => `استرداد دفعة شخصية: ${fsi(m[1])}` },
@@ -80,7 +83,7 @@ export function localizeJournalDescription(description: string, lang: TextLang):
 }
 
 const MEMO_AR: Record<string, string> = {
-  personal_payment: 'دفعة شخصية', personal_payment_reimbursement: 'استرداد دفعة شخصية', obligation: 'التزام', obligation_settlement: 'تسوية التزام',
+  personal_payment: 'دفعة شخصية', personal_payment_reimbursement: 'استرداد دفعة شخصية', obligation: 'التزام', obligation_settlement: 'تسوية التزام', obligation_offset: 'مقاصة رصيد',
   net_payroll_liability: 'صافي التزام الرواتب', earnings_expense: 'مصروف الاستحقاقات', employee_deduction_liability: 'التزام استقطاعات الموظفين',
   employer_contribution_expense: 'مصروف مساهمة صاحب العمل', employer_contribution_liability: 'التزام مساهمة صاحب العمل',
   employee_salary_advance_receivable: 'ذمة سلفة راتب موظف', recognized_bonus_liability: 'التزام مكافأة معترف بها',
@@ -103,7 +106,7 @@ export function localizeLineMemo(memo: string | null | undefined, lang: TextLang
 }
 
 const SOURCE_TYPE_AR: Record<string, string> = {
-  obligation: 'ذمة', obligation_settlement: 'تسوية ذمة', document_settlement: 'تسوية مستند', invoice_adjustment: 'إشعار دائن أو مدين',
+  obligation: 'ذمة', obligation_settlement: 'تسوية ذمة', obligation_offset: 'مقاصة رصيد', document_settlement: 'تسوية مستند', invoice_adjustment: 'إشعار دائن أو مدين',
   custody_allocation: 'مستند عهدة', custody_funding: 'صرف عهدة', custody_return: 'مرتجع عهدة', employee_advance_funding: 'صرف سلفة موظف',
   asset_depreciation: 'إهلاك أصل', asset_disposal: 'استبعاد أصل', asset_depreciation_adjustment: 'تصحيح إهلاك أصل', periodic_adjustment: 'استحقاق أو مقدم', personal_payment: 'دفعة شخصية', personal_payment_reimbursement: 'استرداد دفعة شخصية',
   vat_correction: 'تصحيح ضريبة', partner_transaction: 'معاملة شريك', partner_transaction_reversal: 'عكس معاملة شريك', related_party_transaction: 'معاملة طرف ذي علاقة', related_party_transaction_reversal: 'عكس معاملة طرف ذي علاقة',

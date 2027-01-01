@@ -24,7 +24,7 @@ export class SalesService {
       o.verification_status,o.is_cancelled
       FROM documents d
       LEFT JOIN counterparties c ON c.id=d.counterparty_id AND c.company_id=d.company_id
-      LEFT JOIN obligations o ON o.document_id=d.id AND o.company_id=d.company_id AND o.source_type='document' AND o.direction='receivable'
+      LEFT JOIN obligations o ON o.document_id=d.id AND o.company_id=d.company_id AND o.source_type='document' AND o.direction='receivable' AND o.corrected_on IS NULL
       WHERE d.company_id=$1 AND d.document_type='sale' ORDER BY d.document_date DESC NULLS LAST,d.created_at DESC`,[companyId]);
     const {rows:settlements}=await this.db.query(`SELECT s.id,s.document_id,s.bank_transaction_id,s.amount::text,s.note,
       t.transaction_date::text,t.description,t.bank_reference

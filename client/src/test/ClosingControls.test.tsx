@@ -28,7 +28,7 @@ it.each([['en', en], ['ar', ar]] as const)('%s has a text for every refusal, blo
   for (const code of CLOSING_ERROR_CODES) expect(errors[code], code).toBeTruthy();
   for (const code of CLOSING_BLOCKER_CODES) expect(errors.blockers[code], code).toBeTruthy();
   for (const code of CLOSING_WARNING_CODES) expect(errors.warnings[code], code).toBeTruthy();
-  for (const code of ['receivable_subledger_difference', 'payable_subledger_difference']) expect(errors.warnings[code]).toMatch(/not ready for real accounting|غير جاهزة للتشغيل المحاسبي الفعلي/);
+  for (const code of ['receivable_subledger_difference', 'payable_subledger_difference']) { expect(errors.blockers[code]).toBeTruthy(); expect(errors.warnings[code]).toBeUndefined(); }
 });
 
 describe('Monthly close', () => {

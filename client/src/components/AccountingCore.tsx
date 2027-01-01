@@ -6,6 +6,7 @@ import { ApiError, apiErrorMessage, parseApiError, toApiError } from "../api/api
 import { BankJournalUncertainties } from "./BankJournalUncertainties";
 import { DeleteRecordAction } from "./DeleteRecordAction";
 import { ReverseJournalAction } from "./ReverseJournalAction";
+import { CORRECTABLE_SOURCES, CorrectPostedSource } from "./CorrectPostedSource";
 import { JournalLineBankLink, useJournalBankRows } from "./JournalLineBankLink";
 import { FormEvent, Fragment, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -1777,7 +1778,7 @@ export function Accounting({
                     />
                   </div>
                 )}
-                {selected.status === "posted" && (selected.reversal_of_journal_id || selected.reversed_by_journal_id || selected.source_type) && (
+                {selected.status === "posted" && (selected.reversal_of_journal_id || selected.reversed_by_journal_id || (selected.source_type && !(canReverseJournal && CORRECTABLE_SOURCES.includes(selected.source_type)))) && (
                   <p className="ac-tab__hint" role="note">
                     {t(selected.reversal_of_journal_id ? "journalReversal.reversalOf" : selected.reversed_by_journal_id ? "journalReversal.reversedBy" : "journalReversal.systemGenerated")}
                   </p>
@@ -1789,6 +1790,17 @@ export function Accounting({
                       journalDate={selected.accounting_date}
                       onUnauthorized={onUnauthorized}
                       onReversed={async () => { setSelected(null); mutationSucceeded(); await load(true); }}
+                    />
+                  </div>
+                )}
+                {selected.status === "posted" && canReverseJournal && selected.entry_type === "standard" && CORRECTABLE_SOURCES.includes(selected.source_type ?? "") && !selected.reversal_of_journal_id && !selected.reversed_by_journal_id && (
+                  <div className="ac-tab__actions">
+                    <CorrectPostedSource
+                      key={selected.id}
+                      journalId={selected.id}
+                      sourceType={selected.source_type!}
+                      onUnauthorized={onUnauthorized}
+                      onCorrected={async () => { setSelected(null); mutationSucceeded(); await load(true); }}
                     />
                   </div>
                 )}

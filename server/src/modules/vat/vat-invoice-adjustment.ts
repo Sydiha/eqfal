@@ -3,9 +3,8 @@ import { expectedVatLines, fromHalalas, InvoiceReconciliationStatus, InvoiceVatD
 
 /**
  * VAT side of externally issued credit / debit notes (F4 completion). Approved notes are reported by their issue date (== tax date): a credit note
- * REDUCES output VAT (sales) or input / recoverable VAT (purchases), a debit note increases it. Notes are only ever registered when the note date
- * and the original tax point date share one existing OPEN VAT period (see InvoiceAdjustmentService), so a note never lands in a different
- * or an already closed period than the invoice it corrects. Exact integer (halalas) arithmetic; no tolerance.
+ * REDUCES output VAT (sales) or input / recoverable VAT (purchases), a debit note increases it. A note is registered only while the VAT
+ * period of its own date is open (see InvoiceAdjustmentService); the invoice may belong to an earlier, already filed period, which stays as filed. Exact integer (halalas) arithmetic; no tolerance.
  */
 type QueryRunner = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 export type AdjustmentType = 'credit' | 'debit';

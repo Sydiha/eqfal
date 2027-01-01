@@ -89,9 +89,11 @@ export class DocumentService {
     }
   }
 
-  private expectedCounterpartyType(documentType: DocumentRecord['document_type']): 'customer' | 'supplier' | null {
-    if (documentType === 'sale') return 'customer';
-    if (documentType === 'purchase' || documentType === 'expense') return 'supplier';
+  private expectedCounterpartyType(documentType: DocumentRecord['document_type']): Array<'customer' | 'supplier' | 'government'> | null {
+    if (documentType === 'sale') return ['customer'];
+    if (documentType === 'purchase') return ['supplier'];
+    // G-14: a government fee, tax or fine is an expense document of a government body.
+    if (documentType === 'expense') return ['supplier', 'government'];
     return null;
   }
 
@@ -100,11 +102,11 @@ export class DocumentService {
     counterpartyId: string | null,
     client: PoolClient,
     activeOnly = false,
-    expectedType: 'customer' | 'supplier' | null = null,
+    expectedType: string[] | null = null,
   ): Promise<boolean> {
     if (!counterpartyId) return false;
-    const params: string[] = [counterpartyId, companyId];
-    const typeClause = expectedType ? ` AND type = $${params.push(expectedType)}` : '';
+    const params: unknown[] = [counterpartyId, companyId];
+    const typeClause = expectedType ? ` AND type = ANY($${params.push(expectedType)}::text[])` : '';
     const result = await client.query(
       `SELECT 1 FROM counterparties WHERE id = $1 AND company_id = $2${activeOnly ? ' AND is_active = TRUE' : ''}${typeClause}`,
       params,
@@ -116,14 +118,14 @@ export class DocumentService {
     const expectedType = this.expectedCounterpartyType(document.document_type);
     if (!expectedType || !document.counterparty_id) return;
     if (!await this.hasCompanyCounterparty(companyId, document.counterparty_id, client, false, expectedType)) {
-      throw new DocumentReviewConflictError(`Document counterparty must be a ${expectedType}`, 'DOCUMENT_COUNTERPARTY_INVALID');
+      throw new DocumentReviewConflictError(`Document counterparty must be a ${expectedType.join(' or ')}`, 'DOCUMENT_COUNTERPARTY_INVALID');
     }
   }
 
   private async assertOperationalCounterparty(document: DocumentRecord, companyId: string, client: PoolClient): Promise<void> {
     const expectedType = this.expectedCounterpartyType(document.document_type);
     if (expectedType && !await this.hasCompanyCounterparty(companyId, document.counterparty_id, client, false, expectedType)) {
-      throw new DocumentReviewConflictError(`Operational document requires a valid company ${expectedType}`, 'DOCUMENT_COUNTERPARTY_INVALID');
+      throw new DocumentReviewConflictError(`Operational document requires a valid company ${expectedType.join(' or ')}`, 'DOCUMENT_COUNTERPARTY_INVALID');
     }
   }
 

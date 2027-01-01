@@ -28,7 +28,7 @@ export class PurchasesService {
       v.taxable_amount::text,v.vat_amount::text,a.id asset_id
       FROM documents d
       LEFT JOIN counterparties c ON c.id=d.counterparty_id AND c.company_id=d.company_id
-      LEFT JOIN obligations o ON o.document_id=d.id AND o.company_id=d.company_id AND o.source_type='document' AND o.direction='payable'
+      LEFT JOIN obligations o ON o.document_id=d.id AND o.company_id=d.company_id AND o.source_type='document' AND o.direction='payable' AND o.corrected_on IS NULL
       LEFT JOIN document_vat_reviews v ON v.document_id=d.id AND v.company_id=d.company_id
       LEFT JOIN fixed_assets a ON a.source_document_id=d.id AND a.company_id=d.company_id AND a.status<>'cancelled'
       WHERE d.company_id=$1 AND d.document_type IN ('purchase','expense') ORDER BY d.document_date DESC NULLS LAST,d.created_at DESC`,[companyId]);

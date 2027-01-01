@@ -109,11 +109,11 @@ describe('credit / debit note routes: authorization and input', () => {
 
   it('approve forwards the caller capabilities and returns the draft journal id', async () => {
     login(['invoice.adjust_approve', 'obligation.confirm', 'accounting.journal.create']);
-    const approve = vi.spyOn(InvoiceAdjustmentService.prototype, 'approve').mockResolvedValue({ adjustment: { id: ID }, journal_id: 'j1' } as never);
+    const approve = vi.spyOn(InvoiceAdjustmentService.prototype, 'approve').mockResolvedValue({ adjustment: { id: ID }, journal_id: 'j1', credit_journal_id: null } as never);
     const res = await call('post', `/api/invoice-adjustments/${ID}/approve`, { version: 3 });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ adjustment: { id: ID }, journal_id: 'j1' });
-    expect(approve).toHaveBeenCalledWith('company-a', 'user', expect.arrayContaining(['obligation.confirm', 'accounting.journal.create']), ID, 3);
+    expect(res.body).toEqual({ adjustment: { id: ID }, journal_id: 'j1', credit_journal_id: null });
+    expect(approve).toHaveBeenCalledWith('company-a', 'user', expect.arrayContaining(['obligation.confirm', 'accounting.journal.create']), ID, 3, null);
   });
   it('void needs invoice.adjust_void: invoice.adjust, invoice.adjust_approve and the invoice capabilities do not suffice', async () => {
     login(['invoice.adjust', 'invoice.adjust_approve', 'invoice.view', 'invoice.cancel', 'invoice.approve', 'obligation.confirm', 'accounting.journal.create']);

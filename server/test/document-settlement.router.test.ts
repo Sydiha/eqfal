@@ -147,7 +147,7 @@ describe('Document settlement rules',()=>{
     const client=makeClient((sql)=>{
       if(sql==='BEGIN'||sql==='COMMIT')return{rows:[]};
       if(sql.includes('FROM documents'))return{rows:[approved]};
-      if(sql.includes('SELECT * FROM document_settlements'))return{rows:[settlement]};
+      if(sql.includes('SELECT *,posting_date::text FROM document_settlements'))return{rows:[settlement]};
       if(sql.includes('FROM bank_transactions'))return{rows:[{id:TX,company_id:'co-a',transaction_date:'2026-08-01',amount:'-99999999999999999.99'}]};
       if(sql.includes('custody_obligation_payments'))return{rows:[{total:'0'}]};
       if(sql.includes('SUM(amount)'))return{rows:[{total:'40'}]};

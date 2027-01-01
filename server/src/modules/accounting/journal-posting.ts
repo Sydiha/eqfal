@@ -61,7 +61,7 @@ async function source(companyId: string, type: string, id: string, client: PoolC
  * In-process only (never derived from a request): the opening-balance review that is approving this journal. An
  * `opening_balance` journal is postable only when this review is verified inside the posting transaction.
  */
-export type InternalPostingContext = { openingBalanceReviewId?: string; cutoverAuthorityId?: string; payrollDraftId?: string; payrollSettlementId?: string; payrollRecoveryCorrectionId?: string; bonusRecognitionId?: string; bonusAdjustmentId?: string; depreciationAdjustmentId?: string; vatCorrectionId?: string };
+export type InternalPostingContext = { openingBalanceReviewId?: string; cutoverAuthorityId?: string; payrollDraftId?: string; payrollSettlementId?: string; payrollRecoveryCorrectionId?: string; bonusRecognitionId?: string; bonusAdjustmentId?: string; obligationOffsetId?: string; depreciationAdjustmentId?: string; vatCorrectionId?: string };
 
 async function assertOpeningBalanceReviewContext(
   client: PoolClient,
@@ -121,6 +121,14 @@ async function assertDocumentSettlementBankLine(client: PoolClient, companyId: s
   if (row?.ok !== true) {
     throw new JournalPostingValidationError('Settlement journal must debit (receipt) or credit (payment) the linked bank ledger account by the settlement amount');
   }
+}
+
+/** An offset moves one amount from the payable account of one balance to the receivable account of the other, on the date of the offset. */
+async function obligationOffsetIsExact(client: PoolClient, companyId: string, journalId: string, offsetId: string): Promise<boolean> {
+  return (await client.query<{ ok: boolean }>(
+    `SELECT COUNT(*)=2 AND BOOL_AND(j.accounting_date=f.offset_date) AND COUNT(*) FILTER (WHERE l.debit=f.amount AND l.credit=0 AND a.account_type='liability')=1 AND COUNT(*) FILTER (WHERE l.credit=f.amount AND l.debit=0 AND a.account_type='asset')=1 ok
+       FROM obligation_offsets f JOIN journal_entries j ON j.id=$2 AND j.company_id=f.company_id JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id JOIN accounts a ON a.id=l.account_id AND a.company_id=l.company_id
+      WHERE f.id=$3 AND f.company_id=$1`, [companyId, journalId, offsetId])).rows[0]?.ok === true;
 }
 
 /** G-07: the other side of a settlement is the recognised receivable or payable. A split across opening-balance accounts is the accountant's choice, so it is recorded. */
@@ -244,6 +252,10 @@ export async function postJournalInTransaction(
         !(await depreciationAdjustmentIsExact(client, companyId, id, internal.depreciationAdjustmentId))) {
       throw new JournalPostingValidationError('Depreciation corrections can only be posted by the fixed assets workflow');
     }
+  } else if (journal.source_type === 'obligation_offset') {
+    if (!internal.obligationOffsetId || internal.obligationOffsetId !== journal.source_id || journal.entry_type !== 'standard' || !(await obligationOffsetIsExact(client, companyId, id, internal.obligationOffsetId))) {
+      throw new JournalPostingValidationError('Offset journals can only be posted by the offset workflow');
+    }
   } else if (journal.source_type === 'vat_correction') {
     if (!internal.vatCorrectionId || internal.vatCorrectionId !== journal.source_id || journal.entry_type !== 'standard' || !(await vatCorrectionIsExact(client, companyId, id, internal.vatCorrectionId))) {
       throw new JournalPostingValidationError('VAT correction journals can only be posted by the VAT correction workflow');
@@ -278,7 +290,7 @@ export async function postJournalInTransaction(
     }
 
     // Manual / government obligation recognition: exact two-line contract (amount, direction, control account type), no free-form lines.
-    if (journal.source_type === 'obligation' && operationalSource.context?.obligation_source_type === 'manual') {
+    if (journal.source_type === 'obligation' && ['manual', 'advance', 'credit_note'].includes(String(operationalSource.context?.obligation_source_type))) {
       try { await verifyManualObligationRecognitionJournal(client, companyId, id, operationalSource.context?.direction, operationalSource.amount); }
       catch (error) { if (error instanceof RecognitionJournalBlockedError) throw new JournalPostingValidationError(`${error.message} [${error.code}]`); throw error; }
     }

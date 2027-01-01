@@ -123,7 +123,7 @@ describeDatabase(`Package 1 acceptance: year ${YEAR} and the first months of ${N
     await close(YEAR, 12);
 
     // ---- the year: the fourth tax period is missing, then filed; the tax paper is approved ----
-    const findings = await co.yearFindings(); expect(findings.blocker('vat_periods_missing')).toMatchObject({ count: 1 }); expect(findings.warning('payable_subledger_difference')).toBeUndefined(); expect(findings.warning('receivable_subledger_difference')).toBeUndefined();
+    const findings = await co.yearFindings(); expect(findings.blocker('vat_periods_missing')).toMatchObject({ count: 1 }); expect(findings.codes).not.toContain('payable_subledger_difference'); expect(findings.codes).not.toContain('receivable_subledger_difference');
     ok(await co.fileVat(d('10-01'), d('12-31')), 200);
     ok(await req('POST', `/tax-working-papers/${co.fy}`, {})); const paper = async () => ok(await req('GET', `/tax-working-papers/${co.fy}`), 200).workpaper.version as number;
     for (const step of ['reconcile', 'submit-review', 'review', 'approve']) ok(await req('POST', `/tax-working-papers/${co.fy}/${step}`, { version: await paper() }), 200);

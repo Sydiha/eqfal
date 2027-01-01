@@ -171,7 +171,7 @@ async function adjustmentWork(res: Response, work: (svc: InvoiceAdjustmentServic
   try {
     await work(new InvoiceAdjustmentService(pool));
   } catch (error) {
-    if (error instanceof InvoiceError) { res.status(error.status).json({ error: error.message, code: error.code }); return; }
+    if (error instanceof InvoiceError) { res.status(error.status).json({ error: error.message, code: error.code, ...(error.details ? { details: error.details } : {}) }); return; }
     throw error;
   }
 }
@@ -227,6 +227,9 @@ invoiceRouter.post('/invoice-adjustments/:id/approve', ...write, requireCapabili
   if (!UUID.test(req.params.id!)) { noteNotFound(res); return; }
   const version = parseVersion(req);
   const ctx = getAuthenticatedContext(req)!;
-  const result = await svc.approve(ctx.activeCompanyId!, ctx.user.id, ctx.capabilities, req.params.id!, version);
-  res.json({ adjustment: result.adjustment, journal_id: result.journal_id });
+  // Only a credit above what is still owed needs the account that carries the remaining balance.
+  const creditAccount = (req.body as Record<string, unknown> | undefined)?.credit_account_id ?? null;
+  if (creditAccount !== null && (typeof creditAccount !== 'string' || !UUID.test(creditAccount))) throw new InvoiceError(400, 'INVOICE_VALIDATION', 'credit_account_id must be a UUID');
+  const result = await svc.approve(ctx.activeCompanyId!, ctx.user.id, ctx.capabilities, req.params.id!, version, creditAccount);
+  res.json({ adjustment: result.adjustment, journal_id: result.journal_id, credit_journal_id: result.credit_journal_id });
 })));

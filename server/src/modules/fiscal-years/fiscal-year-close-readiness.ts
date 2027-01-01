@@ -246,9 +246,9 @@ export async function getFiscalYearCloseReadiness(
   const completeness = await loadCloseCompleteness(client, companyId, nativeStart, year.end_date);
   if (completeness.draft_invoices > 0) warn('draft_invoices', completeness.draft_invoices);
   if (completeness.employees_without_payroll > 0) warn('employees_without_payroll', completeness.employees_without_payroll);
-  // G-07: visible and actionable, and never a statement that the books are ready for real accounting (policy 7; a blocker only with the corrections of package 3).
+  // G-07: blocks, as in the monthly close, now that every cause has a correction (G-08, G-12, G-13).
   const subledger = await loadSubledgerReconciliation(client, companyId, year.end_date);
-  for (const kind of ['receivable', 'payable'] as const) if (subledger[kind].difference !== '0.00') warn(`${kind}_subledger_difference`, 1, subledger[kind].difference);
+  for (const kind of ['receivable', 'payable'] as const) if (subledger[kind].difference !== '0.00') blockers.push({ code: `${kind}_subledger_difference`, count: 1, detail: subledger[kind].difference });
   if (apply.vatRequiresResolution && !num(d.vat!.summary.vat_status_needs_review)) warn('vat_profile_needs_review', 1);
   if (cutover) {
     warn('cutover_account_level_only', 1, cutover.to_date);

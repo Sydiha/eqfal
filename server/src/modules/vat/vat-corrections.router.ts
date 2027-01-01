@@ -58,7 +58,7 @@ export class VatCorrectionService {
                 AND NOT EXISTS(SELECT 1 FROM bank_account_ledger_links b WHERE b.company_id=a.company_id AND b.account_id=a.id) ok,
               EXISTS(SELECT 1 FROM invoice_account_mappings m WHERE m.company_id=a.company_id AND m.account_id=a.id AND m.mapping_key IN ('receivable','payable'))
                 OR EXISTS(SELECT 1 FROM obligations o JOIN journal_entries j ON j.company_id=o.company_id AND j.source_type='obligation' AND j.source_id=o.id AND j.status='posted' JOIN journal_lines l ON l.journal_entry_id=j.id AND l.company_id=j.company_id
-                           WHERE o.company_id=a.company_id AND (o.document_id=$3 OR o.invoice_id=$3) AND l.account_id=a.id AND CASE o.direction WHEN 'payable' THEN l.credit ELSE l.debit END=o.original_amount) control
+                           WHERE o.company_id=a.company_id AND o.corrected_on IS NULL AND (o.document_id=$3 OR o.invoice_id=$3) AND l.account_id=a.id AND CASE o.direction WHEN 'payable' THEN l.credit ELSE l.debit END=o.original_amount) control
          FROM accounts a WHERE a.id=$1 AND a.company_id=$2`, [id, companyId, subjectId])).rows[0];
     // The total owed by or to the other party was right: only the split between VAT and the net amount was wrong.
     if (!account?.ok || (account.control && type !== 'journal')) throw new VatCorrectionError(400, 'VAT_CORRECTION_OFFSET_INVALID', 'Choose the income, expense or balance account that carried the VAT; not a VAT, bank, receivable or payable account');

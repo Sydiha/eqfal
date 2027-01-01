@@ -106,7 +106,7 @@ describe('DocumentService review workflow', () => {
     vi.spyOn(DocumentRepository.prototype, 'findByIdForUpdate').mockResolvedValue(uploaded);
     const submit = vi.spyOn(DocumentRepository.prototype, 'submitForReview');
     await expect(new DocumentService(pool, storage).submitReview({ documentId: 'doc-1', companyId: 'co-a', actorUserId: 'u2' })).rejects.toMatchObject({ code: 'DOCUMENT_COUNTERPARTY_INVALID' });
-    expect(client.query).toHaveBeenCalledWith(expect.stringContaining('type = $3'), ['cp-1', 'co-a', expectedType]);
+    expect(client.query).toHaveBeenCalledWith(expect.stringContaining('type = ANY($3::text[])'), ['cp-1', 'co-a', expectedType === 'supplier' && document_type === 'expense' ? ['supplier', 'government'] : [expectedType]]);
     expect(submit).not.toHaveBeenCalled();
   });
 
@@ -118,7 +118,7 @@ describe('DocumentService review workflow', () => {
     vi.mocked(client.query).mockImplementation(async sql => String(sql).startsWith('SELECT 1 FROM counterparties') ? { rows: [{ one: 1 }], rowCount: 1 } as never : { rows: [], rowCount: 0 } as never);
 
     await expect(new DocumentService(pool, storage).submitReview({ documentId: 'doc-1', companyId: 'co-a', actorUserId: 'u2' })).resolves.toMatchObject({ status: 'needs_review' });
-    expect(client.query).toHaveBeenCalledWith(expect.stringContaining('type = $3'), ['cp-supplier', 'co-a', 'supplier']);
+    expect(client.query).toHaveBeenCalledWith(expect.stringContaining('type = ANY($3::text[])'), ['cp-supplier', 'co-a', ['supplier']]);
   });
 
   it('allows other documents to submit without a counterparty', async () => {
@@ -154,7 +154,7 @@ describe('DocumentService review workflow', () => {
       documentId: 'doc-1', companyId: 'co-a', actorUserId: 'u2', decision: 'approved', note: null,
     })).resolves.toMatchObject({ status: 'approved' });
 
-    expect(client.query).toHaveBeenCalledWith(expect.stringContaining('type = $3'), ['cp-1', 'co-a', 'customer']);
+    expect(client.query).toHaveBeenCalledWith(expect.stringContaining('type = ANY($3::text[])'), ['cp-1', 'co-a', ['customer']]);
     expect(updateReview).toHaveBeenCalledOnce();
   });
 
@@ -173,7 +173,7 @@ describe('DocumentService review workflow', () => {
     vi.spyOn(DocumentRepository.prototype, 'findByIdForUpdate').mockResolvedValue(needsReview);
     const updateReview = vi.spyOn(DocumentRepository.prototype, 'updateReview');
     await expect(new DocumentService(pool, storage).review({ documentId: 'doc-1', companyId: 'co-a', actorUserId: 'u2', decision: 'approved', note: null })).rejects.toMatchObject({ code: 'DOCUMENT_COUNTERPARTY_INVALID' });
-    expect(client.query).toHaveBeenCalledWith(expect.stringContaining('type = $3'), ['cp-other', 'co-a', 'supplier']);
+    expect(client.query).toHaveBeenCalledWith(expect.stringContaining('type = ANY($3::text[])'), ['cp-other', 'co-a', ['supplier']]);
     expect(updateReview).not.toHaveBeenCalled();
   });
 
@@ -258,7 +258,7 @@ describe('DocumentService intake', () => {
     const update = vi.spyOn(DocumentRepository.prototype, 'updateIntake');
     vi.mocked(client.query).mockImplementation(async (sql, params) => {
       if (String(sql).includes('is_active = TRUE')) return { rows: [{ one: 1 }], rowCount: 1 } as never;
-      if (String(sql).includes('type = $3')) return { rows: [], rowCount: 0 } as never;
+      if (String(sql).includes('type = ANY($3::text[])')) return { rows: [], rowCount: 0 } as never;
       return { rows: [], rowCount: 0 } as never;
     });
 
@@ -266,7 +266,7 @@ describe('DocumentService intake', () => {
       documentId: 'doc-1', companyId: 'co-a', actorUserId: 'u2', intake: { document_type: 'purchase', counterparty_id: 'cp-customer' },
     })).rejects.toMatchObject({ code: 'DOCUMENT_COUNTERPARTY_INVALID' });
 
-    expect(client.query).toHaveBeenCalledWith(expect.stringContaining('type = $3'), ['cp-customer', 'co-a', 'supplier']);
+    expect(client.query).toHaveBeenCalledWith(expect.stringContaining('type = ANY($3::text[])'), ['cp-customer', 'co-a', ['supplier']]);
     expect(update).not.toHaveBeenCalled();
   });
 
@@ -280,7 +280,7 @@ describe('DocumentService intake', () => {
       documentId: 'doc-1', companyId: 'co-a', actorUserId: 'u2', intake: { document_type: 'purchase', counterparty_id: 'cp-supplier' },
     })).resolves.toMatchObject({ document_type: 'purchase', counterparty_id: 'cp-supplier' });
 
-    expect(client.query).toHaveBeenCalledWith(expect.stringContaining('type = $3'), ['cp-supplier', 'co-a', 'supplier']);
+    expect(client.query).toHaveBeenCalledWith(expect.stringContaining('type = ANY($3::text[])'), ['cp-supplier', 'co-a', ['supplier']]);
   });
 
   it('locks, updates, audits changed values, and commits in one transaction', async () => {
