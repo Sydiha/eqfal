@@ -1,27 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness } from './helpers/http-pg';
+import { collectRoutes } from './helpers/routes';
 
 // G7 / AUD-10: every registered API route is exercised twice against a real database.
 //  1. Unauthenticated: must be refused with 401 (only the documented public routes may answer otherwise).
 //  2. Authenticated member of a company whose role holds ZERO capabilities: must never succeed (no 2xx) and never crash (no 5xx).
 // A route that answers a capability-less member with anything but 401/403 is reported by name, so a missing guard cannot hide.
 const describeDatabase = process.env['DATABASE_URL'] ? describe : describe.skip;
-
-type RouteDef = { method: string; path: string };
-function collectRoutes(app: any): RouteDef[] {
-  const out: RouteDef[] = [];
-  const walk = (stack: any[], prefix: string) => {
-    for (const layer of stack) {
-      if (layer.route) for (const m of Object.keys(layer.route.methods)) out.push({ method: m.toUpperCase(), path: `${prefix}${layer.route.path}` });
-      else if (layer.handle?.stack) {
-        const mount = (layer.regexp?.source ?? '').match(/^\^\\\/([^\\?(]*)/);
-        walk(layer.handle.stack, prefix + (mount ? `/${mount[1]!.replace(/\\\//g, '/')}` : ''));
-      }
-    }
-  };
-  walk(app._router.stack, '');
-  return out;
-}
 
 /** Routes that are intentionally reachable without authentication (health probe, login, bootstrap of the first administrator, etc.). */
 const PUBLIC = [/^GET \/api\/health/, /^POST \/api\/auth\/login$/, /^GET \/api\/auth\/session$/, /^POST \/api\/auth\/logout$/, /^POST \/api\/bootstrap/, /^GET \/api\/bootstrap/];
