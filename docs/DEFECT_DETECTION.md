@@ -51,8 +51,9 @@ After adding a migration, refresh the expected structure and commit it (a test f
 node tools/verify/with-temp-postgres.js --no-migrate -- node tools/verify/schema-drift.js --update-manifest
 ```
 
-## Open confirmed defects
-| Id | Defect | Effect |
+## Confirmed defects
+None is open. Both below are fixed and stay covered by `confirmed-defects.postgres.test.ts`.
+| Id | Defect | Fix |
 |---|---|---|
-| D-01 | `DELETE /documents/:id/settlements/:id` answers 500 instead of 409 when the entry of the settlement is posted | The database refuses the deletion and the data stays right; the user sees "Internal server error" instead of the reason. |
-| D-02 | `DELETE /custodies/:id/documents/:id` does the same for a custody document whose entry is posted | The same. |
+| D-01 | `DELETE /documents/:id/settlements/:id` answered 500 instead of 409 when the entry of the settlement is posted (the database refused the deletion, the data stayed right) | 409 `SETTLEMENT_JOURNAL_POSTED`, with a text in both languages that leads to the correction of the entry. The database guard is unchanged. |
+| D-02 | `DELETE /custodies/:id/documents/:id` did the same for a custody document whose entry is posted | 409 `CUSTODY_ALLOCATION_JOURNAL_POSTED`, the same way. |

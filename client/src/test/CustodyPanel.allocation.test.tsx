@@ -101,4 +101,23 @@ describe('CustodyPanel document allocation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add document' }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/^Something unexpected$/));
   });
+
+  it.each(['en', 'ar'] as const)('a posted document that cannot be removed says why and what to do (%s)', async (lang) => {
+    await i18n.changeLanguage(lang);
+    const posted = { ...summary('c-a', 'Custody A'), allocations: [{ id: 'al-1', document_id: DOC.id, amount: '250.00', original_filename: 'inv.pdf', note: null }] };
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') return json({ error: 'RAW SERVER TEXT', code: 'CUSTODY_ALLOCATION_JOURNAL_POSTED' }, 409);
+      if (url === '/api/custodies') return json({ custodies: [posted] });
+      if (url === '/api/bank-transactions') return json({ transactions: [] });
+      if (url === '/api/custody/recipients') return json({ recipients: [] });
+      if (url === '/api/custody/account-mapping') return json({ mapping: { account_id: 'x', code: '1150', name: 'Advances', valid: true }, can_edit: false });
+      return json({ documents: [] });
+    }));
+    render(<MantineProvider><CustodyPanel canView canManage canClose onUnauthorized={vi.fn()} /></MantineProvider>);
+    const file = await screen.findByText('inv.pdf'); const labels = lang === 'ar' ? { reason: 'السبب', text: /مرحّل في دفتر الأستاذ.*تصحيح هذا القيد/ } : { reason: 'Reason', text: /posted in the ledger.*Correct this entry/ };
+    fireEvent.change(screen.getByLabelText(labels.reason), { target: { value: 'mistake' } });
+    fireEvent.click(file.closest('tr')!.querySelector('button')!);
+    const alert = await screen.findByRole('alert'); expect(alert).toHaveTextContent(labels.text); expect(alert).not.toHaveTextContent('RAW SERVER TEXT');
+    expect(screen.getByText('inv.pdf')).toBeInTheDocument();
+  });
 });

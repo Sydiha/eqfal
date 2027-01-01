@@ -31,7 +31,14 @@ const BANKING_CONFLICT_CODES: Readonly<Record<string, string>> = {
   'Settlement amount exceeds document remaining amount': 'SETTLEMENT_EXCEEDS_DOCUMENT_REMAINING',
   'Settlement amount exceeds linked obligation remaining amount': 'SETTLEMENT_EXCEEDS_OBLIGATION_REMAINING',
   'Obligation was already settled on that date by a payment reversed later': 'SETTLEMENT_OVERLAPS_REVERSED_PAYMENT',
+  'Settlement has a posted journal; correct that journal instead of deleting the settlement': 'SETTLEMENT_JOURNAL_POSTED',
 };
+
+/** The database guard (`guard_posted_operational_source`) refused a change because the record has a posted journal that is not reversed. */
+export function isPostedSourceRefusal(error: unknown): boolean {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  return code === '23505' && message === 'posted operational source is immutable';
+}
 
 /** `{ error, code? }` body for a banking 409 conflict. */
 export function bankingConflictBody(message: string): { error: string; code?: string } {

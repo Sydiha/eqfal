@@ -1,15 +1,15 @@
 # EQFAL Session Handoff
 
 **Date:** 2027-01-01
-**Session:** automated defect detection (tests and CI only)
+**Session:** fix of the confirmed defects D-01 and D-02
 
 ## Current Objective
-One PR that makes the tests look for unknown defects. No product code, schema or data changes.
+One PR on the Owner's approval: a clear refusal (409, Arabic and English) when a posted settlement is deleted or a posted document is removed from a custody.
 
 ## Completed This Session
-- Merged earlier on the Owner's approval: #692 and #693 (final remediation batch, migration 157).
-- Random accounting sequences against independent books, attacks on two full scenarios, races, structure check before migrations, nightly workflow. Everything is described in `docs/DEFECT_DETECTION.md`.
-- Two confirmed defects, not fixed: D-01 and D-02 (500 instead of 409, data unaffected).
+- #694 (automated defect detection) merged on the Owner's approval.
+- D-01 and D-02 fixed: 409 with `SETTLEMENT_JOURNAL_POSTED` and `CUSTODY_ALLOCATION_JOURNAL_POSTED`, texts on both screens. Database guards unchanged; both tests are normal regression tests now.
+- Read-only structure check prepared for the Owner's Replit Shell (`npm run db:drift`).
 
 ## Current Decisions
 - Confirmed defects are reported and covered by `it.fails` tests; a fix is a separate task.
@@ -18,12 +18,12 @@ One PR that makes the tests look for unknown defects. No product code, schema or
 - Locked by the Owner: `AccountingApproved.css`, `AccountClassificationPanel.tsx`, `Accounting.tsx`.
 
 ## Open Items
-- Owner decision: fix D-01 and D-02.
+- Result of the structure check on the Replit database.
 - Approved Zakat B9 decisions made before #688 need a new review.
 - Screens that pick from every record (settlement, balances of a party) still read the whole list when they are opened.
 
 ## Next Exact Step
-Read the state of the defect detection PR on GitHub, then wait for the Owner's merge decision.
+Read the state of the D-01/D-02 PR on GitHub, then wait for the Owner's merge decision.
 
 ## Do Not Repeat
 Gap audits, the final acceptance run, and the work of the merged PRs above.

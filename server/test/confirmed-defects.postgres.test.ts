@@ -37,8 +37,16 @@ describeDatabase('confirmed defects (PostgreSQL)', () => {
   /** A posted source must be refused with 409, so that the screen can say why. */
   const refusedAsConflict = async (operation: string, call: () => Promise<Reply>) => { const r = await call(); agree(operation, 409, r.status === 409 ? 409 : `${r.status} ${JSON.stringify(r.json)}`); };
 
-  it.fails('D-01 delete a settlement whose entry is posted', () => refusedAsConflict('DELETE /documents/:id/settlements/:id', () => co.req('DELETE', `/documents/${invoice}/settlements/${collected}`, reason)));
-  it.fails('D-02 remove a document from a custody after its entry is posted', () => refusedAsConflict('DELETE /custodies/:id/documents/:id', () => co.req('DELETE', `/custodies/${custody}/documents/${spent}`, reason)));
+  /** Also a stable code for the localized text, and no trace of the refused request: the record, its posted entry and the audit log stay as they were. */
+  const refusedAndKept = async (operation: string, url: string, code: string, table: string, id: string) => {
+    const state = async () => (await h.q<{ state: string }>(`SELECT json_build_object('record', (SELECT row_to_json(t) FROM ${table} t WHERE id=$1), 'entry', (SELECT status FROM journal_entries WHERE source_id=$1), 'audit', (SELECT count(*) FROM audit_log WHERE company_id=$2))::text AS state`, [id, co.id]))[0]!.state;
+    const before = await state(); agree(`${operation}: the record exists before`, true, JSON.parse(before).record !== null);
+    const r = await co.req('DELETE', url, reason);
+    agree(operation, `409 ${code}`, `${r.status} ${r.json?.code ?? JSON.stringify(r.json)}`); agree(`${operation}: nothing changed`, before, await state());
+  };
+
+  it('D-01 delete a settlement whose entry is posted', () => refusedAndKept('DELETE /documents/:id/settlements/:id', `/documents/${invoice}/settlements/${collected}`, 'SETTLEMENT_JOURNAL_POSTED', 'document_settlements', collected));
+  it('D-02 remove a document from a custody after its entry is posted', () => refusedAndKept('DELETE /custodies/:id/documents/:id', `/custodies/${custody}/documents/${spent}`, 'CUSTODY_ALLOCATION_JOURNAL_POSTED', 'custody_document_allocations', spent));
   // The neighbours of these two routes already answer as they should.
   it('delete a custody whose funding is posted', () => refusedAsConflict('DELETE /custodies/:id/funding', () => co.req('DELETE', `/custodies/${funded}/funding`, reason)));
   it('delete a settlement of an obligation without a document after its entry is posted', () => refusedAsConflict('DELETE /obligations/:id/settlements/:id', () => co.req('DELETE', `/obligations/${plain}/settlements/${plainSettlement}`, reason)));

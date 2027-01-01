@@ -153,6 +153,19 @@ describe('SettlementPanel',()=>{
       expect(st.log.filter(l=>l.startsWith('DELETE ')).length).toBe(1);
     });
 
+    it.each(['en','ar'] as const)('a posted settlement that cannot be deleted says why and what to do (%s)',async(lang)=>{
+      await i18n.changeLanguage(lang);
+      const {st,fetchMock}=makeServer({settled:4000}); const normal=fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async(url,init)=>init?.method==='DELETE'?new Response(JSON.stringify({error:'RAW SERVER TEXT',code:'SETTLEMENT_JOURNAL_POSTED'}),{status:409}):normal(url,init));
+      const labels=lang==='ar'?{tx:'الحركة البنكية المطابقة',reason:'سبب الحذف',remove:'حذف التسوية',text:/مرحّلة في دفتر الأستاذ.*تصحيح هذا القيد/}:{tx:'Matched bank transaction',reason:'Deletion reason',remove:'Delete settlement',text:/posted in the ledger.*Correct this entry/};
+      renderPanel({canView:true,canSettle:true,onUnauthorized:vi.fn()});
+      fireEvent.click((await screen.findAllByLabelText(labels.tx))[0]!);fireEvent.click(await screen.findByText(/Receipt/));
+      fireEvent.change(await screen.findByLabelText(labels.reason),{target:{value:'mistake'}});
+      fireEvent.click(screen.getByRole('button',{name:labels.remove}));
+      const alert=await screen.findByRole('alert'); expect(alert).toHaveTextContent(labels.text); expect(alert).not.toHaveTextContent('RAW SERVER TEXT');
+      expect(screen.getByRole('button',{name:labels.remove})).toBeInTheDocument(); expect(st.settlements).toHaveLength(1);
+    });
+
     it('a failed refresh after a successful save hides stale values and retry never repeats the mutation',async()=>{
       const {st}=makeServer();
       renderPanel({canView:true,canSettle:true,onUnauthorized:vi.fn()});

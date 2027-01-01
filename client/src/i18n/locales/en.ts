@@ -497,6 +497,7 @@ const en = {
     ANNUAL_PACKAGE_INVALID_TRANSITION: 'This step is not allowed from the package current status. Reload and follow the next available step.',
     ANNUAL_PACKAGE_CHANGED_AFTER_FINALIZATION: 'The package changed after it was finalized, so it cannot be accepted as current. Create a new package for this year.',
     ANNUAL_PACKAGE_SNAPSHOT_UNAVAILABLE: 'The final snapshot of this package is unavailable. Contact support before continuing.',
+    SETTLEMENT_JOURNAL_POSTED: 'This settlement is posted in the ledger, so it cannot be deleted here. Open its entry in the journal register and choose "Correct this entry"; the settlement is then released.',
     JOURNAL_ALREADY_REVERSED: 'This journal has already been reversed.',
     JOURNAL_IS_REVERSAL: 'A reversal journal cannot be reversed again.',
     JOURNAL_REVERSAL_NOT_POSTED: 'Only a posted journal can be reversed.',

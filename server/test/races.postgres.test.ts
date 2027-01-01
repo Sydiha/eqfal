@@ -73,10 +73,10 @@ describeDatabase('competing operations (PostgreSQL)', () => {
       for (const { id } of await h.q<{ id: string }>("SELECT id FROM journal_entries WHERE company_id=$1 AND status='draft'", [co.id])) ok(await co.req('DELETE', `/journals/${id}`), 200);
       books.post(`${month}-10`, entry); first.item.paid.push({ date: `${month}-10`, amount: value });
       const journal = (await h.q<{ id: string }>("SELECT id FROM journal_entries WHERE company_id=$1 AND source_id=$2 AND status='posted'", [co.id, source.source_id]))[0]!.id;
-      // The same payment: three corrections, a plain reversal and removing its bank match. Only one correction may win. (Deleting the settlement itself is defect D-01.)
+      // The same payment: three corrections, a plain reversal, removing its bank match and deleting the settlement itself. Only one correction may win.
       const correct = () => co.req('POST', `/journals/${journal}/correct-source`, { reason: 'race' });
-      const undone = (await race('correct one posted payment three times, reverse it and remove its bank match at once', next, [correct, correct, correct, () => co.req('POST', `/journals/${journal}/reverse`, { accounting_date: `${month}-10`, reason: 'race' }), () => co.req('DELETE', `/bank-transactions/${bank}/match`)])).filter((w) => w.index < 4); // the match may go once the payment is corrected
-      agree('correct one posted payment three times, reverse it and remove its bank match at once: corrections accepted', 1, undone.length);
+      const undone = (await race('correct one posted payment three times, reverse it, remove its bank match and delete it at once', next, [correct, correct, correct, () => co.req('POST', `/journals/${journal}/reverse`, { accounting_date: `${month}-10`, reason: 'race' }), () => co.req('DELETE', `/bank-transactions/${bank}/match`), () => co.req('DELETE', `/documents/${first.id}/settlements/${source.source_id}`, { reason: 'race' })])).filter((w) => w.index < 4); // the match and the settlement may go once the payment is corrected
+      agree('correct one posted payment three times, reverse it, remove its bank match and delete it at once: corrections accepted', 1, undone.length);
       const date = undone[0]!.json.reversal_date ?? `${month}-10`; books.post(date, entry.map(([k, v]) => [k, -v])); first.item.paid.push({ date, amount: -value });
     }
     await compareReports(co, books, '2025-01-01', '2025-12-31');
