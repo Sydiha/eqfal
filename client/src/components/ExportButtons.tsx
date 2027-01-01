@@ -11,7 +11,9 @@ import { formatMoney } from '../money-format';
 interface Props {
   language: string;
   /** Null/undefined when there is no report data yet: all buttons stay disabled. */
-  document: ExportDocument | null | undefined;
+  document: ExportDocument | (() => Promise<ExportDocument>) | null | undefined;
+  /** Needed with a function: a report that is put together only when asked for can fail then. */
+  onError?: (reason: unknown) => void;
   landscape?: boolean;
 }
 
@@ -55,9 +57,19 @@ function PrintDocument({ doc, ar, logo }: { doc: ExportDocument; ar: boolean; lo
   </div>;
 }
 
-export function ExportButtons({ language, document: doc, landscape = false }: Props) {
+export function ExportButtons({ language, document: source, onError, landscape = false }: Props) {
   const ar = language.startsWith('ar');
-  const off = !doc;
+  const lazy = typeof source === 'function';
+  // A report whose rows are not all on screen is put together by the first button pressed.
+  const [prepared, setPrepared] = useState<ExportDocument | null>(null);
+  const [preparing, setPreparing] = useState(false);
+  const doc = lazy ? prepared : source;
+  const off = !source || preparing;
+  const run = async (use: (ready: ExportDocument) => void) => {
+    if (!lazy) { if (source) use(source); return; }
+    setPreparing(true);
+    try { const ready = await source(); setPrepared(ready); use(ready); } catch (reason) { onError?.(reason); } finally { setPreparing(false); }
+  };
   // Optional company branding is loaded in the background; a missing/broken logo only means the fallback header.
   const companyId = useOptionalCompany()?.activeCompanyId ?? null;
   const [branding, setBranding] = useState<ReportBranding | null>(null);
@@ -82,9 +94,9 @@ export function ExportButtons({ language, document: doc, landscape = false }: Pr
   return <>
     {doc && printing && createPortal(<PrintDocument doc={doc} ar={ar} logo={branding?.logoDataUrl ?? null} />, document.body)}
     <div className="eqfal-export-actions" role="group" aria-label={ar ? 'تصدير التقرير' : 'Export report'}>
-      <button type="button" disabled={off} onClick={() => doc && downloadXlsx(doc, branding ? { company: branding.logoPng, eqfal: branding.eqfalPng } : undefined)}>{ar ? 'تصدير Excel' : 'Export Excel'}</button>
-      <button type="button" disabled={off} onClick={() => doc && downloadCsv(doc)}>{ar ? 'تصدير CSV' : 'Export CSV'}</button>
-      <button type="button" disabled={off} onClick={() => setPrinting(true)}>{ar ? 'طباعة / PDF' : 'Print / Save PDF'}</button>
+      <button type="button" disabled={off} onClick={() => void run((ready) => downloadXlsx(ready, branding ? { company: branding.logoPng, eqfal: branding.eqfalPng } : undefined))}>{ar ? 'تصدير Excel' : 'Export Excel'}</button>
+      <button type="button" disabled={off} onClick={() => void run(downloadCsv)}>{ar ? 'تصدير CSV' : 'Export CSV'}</button>
+      <button type="button" disabled={off} onClick={() => void run(() => setPrinting(true))}>{ar ? 'طباعة / PDF' : 'Print / Save PDF'}</button>
     </div>
   </>;
 }

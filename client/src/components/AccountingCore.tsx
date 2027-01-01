@@ -1,7 +1,8 @@
-import { ListPager, PageNumbers, usePagedRows } from './listPaging';
+import { ListPager, PageNumbers, useServerPage, useTypedText } from './listPaging';
+import type { Paging } from '../api/listPage';
 import { apiFieldErrors, dateRangeErrors, focusFirstInvalid, type FieldErrors } from "../forms/apiFieldErrors";
 import { FieldError, fieldA11y } from "./FieldError";
-import { localizeJournalDescription, sourceTypeLabel } from "../labels/generatedText";
+import { localizeJournalDescription, sourceTypeLabel, sourceTypesNamedAr } from "../labels/generatedText";
 import { formatMoney, sumMoney } from "../money-format";
 import { ApiError, apiErrorMessage, parseApiError, toApiError } from "../api/apiError";
 import { BankJournalUncertainties } from "./BankJournalUncertainties";
@@ -89,6 +90,8 @@ type OperationalSource = {
   reference: string | null;
   context?: Record<string, unknown>;
 };
+type JournalPage = { journals: Journal[]; included: Journal | null; paging: Paging; register_total: number };
+type SourcePage = { sources: OperationalSource[]; paging: Paging; types: string[]; register_total: number };
 type Tab = "accounts" | "journals" | "sources" | "trial" | "ledger" | "financialPosition" | "profitOrLoss" | "changesInEquity" | "cashFlow";
 type AccountTypeFilter = "" | Account["account_type"];
 type AccountStatusFilter = "" | "active" | "inactive";
@@ -235,7 +238,6 @@ export function Accounting({
   const [sourceFilters, setSourceFilters] = useState(readSourceFilters);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [years, setYears] = useState<Year[]>([]);
-  const [journals, setJournals] = useState<Journal[]>([]);
   const [selected, setSelected] = useState<Journal | null>(null);
   const journalFocusRef = useRef<string | null>(readQueryParameter("journalId", { pattern: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i }));
   const [lines, setLines] = useState<Line[]>([emptyLine(), emptyLine()]);
@@ -270,7 +272,6 @@ export function Accounting({
     setReportScope({});
     setExportMeta({});
   }, [scopeIdentity, reportOverride, profitBasis]);
-  const [sources, setSources] = useState<OperationalSource[]>([]);
   const [loading, setLoading] = useState(canView);
   const [error, setError] = useState(false);
   const [firstClassification, setFirstClassification] = useState<ClassifiableAccount | null>(null), [classified, setClassified] = useState<string | null>(null);
@@ -365,28 +366,43 @@ export function Accounting({
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
   }, []);
+  // B3: journals default to the selected financial period (dates of the entries themselves are never changed); explicit From/To win.
+  const journalScope = financialScope ? resolveReportScope(financialScope, years) : null;
+  const journalScopeRange = journalScope?.status === "ready" ? { from: journalScope.periodStart, to: journalScope.periodEnd } : null;
+  const journalScopeBlocked = !!financialScope && journalScope?.status !== "ready" && !journalFilters.from && !journalFilters.to;
+  const journalFrom = journalFilters.from || journalScopeRange?.from || "";
+  const journalTo = journalFilters.to || journalScopeRange?.to || "";
+  // Acceptance fix #4: a reversed effective range (manual, header period, or one of each) is invalid, never an empty result.
+  const journalRangeInvalid = !journalScopeBlocked && !!journalFrom && !!journalTo && journalFrom > journalTo;
+  const journalSearch = useTypedText(journalFilters.search), sourceSearch = useTypedText(sourceFilters.search).trim();
+  const journalRegister = useServerPage<JournalPage>("/api/journals", { search: journalSearch.trim(), status: journalFilters.status, entry_type: journalFilters.entryType, from: journalFrom, to: journalTo }, onUnauthorized);
+  const journalCount = journalScopeBlocked || journalRangeInvalid ? 0 : journalRegister.total;
+  const sourceAmount = (value: string) => validNumber(value) ? Number(value).toFixed(2) : null;
+  // The server does not know the Arabic names of the source types, so the types whose name matches the search go with it.
+  const sourceRegister = useServerPage<SourcePage>("/api/accounting/operational-sources", {
+    search: sourceSearch, search_types: sourceSearch && i18n.language.startsWith("ar") ? sourceTypesNamedAr(sourceSearch).join(",") : null, type: sourceFilters.type,
+    from: sourceFilters.from, to: sourceFilters.to, amount_min: sourceAmount(sourceFilters.amountMin), amount_max: sourceAmount(sourceFilters.amountMax),
+  }, onUnauthorized);
+  const sourceTypes = sourceRegister.body?.types ?? [];
+  const listFailure = journalRegister.failure ?? sourceRegister.failure;
+  useEffect(() => { if (listFailure) setError(true); }, [listFailure]);
   const load = async (afterMutation = false) => {
     setLoading(true);
     if (!afterMutation) setError(false);
     try {
-      const [a, y, j, o] = await Promise.all([
+      const [a, y, j] = await Promise.all([
         api("/api/accounts", {}, onUnauthorized),
         api("/api/fiscal-years", {}, onUnauthorized),
-        api("/api/journals", {}, onUnauthorized),
-        api("/api/accounting/operational-sources", {}, onUnauthorized),
+        journalRegister.load(journalFocusRef.current),
+        sourceRegister.load(),
       ]);
       setAccounts(((await a.json()) as { accounts: Account[] }).accounts);
       setYears(((await y.json()) as { fiscalYears: Year[] }).fiscalYears);
-      const loadedJournals = ((await j.json()) as { journals: Journal[] }).journals;
-      setJournals(loadedJournals);
-      // Contextual link from an invoice: open exactly this journal once (matched against the loaded list only).
+      // Contextual link from an invoice: open exactly this journal once (the server answers only with a journal of this company).
       const focusId = journalFocusRef.current;
       journalFocusRef.current = null;
-      const focused = focusId ? loadedJournals.find((x) => x.id === focusId) : undefined;
+      const focused = focusId && j.included?.id === focusId ? j.included : undefined;
       if (focused) void openJournal(focused);
-      setSources(
-        ((await o.json()) as { sources: OperationalSource[] }).sources,
-      );
       setRefreshError(null);
     } catch {
       if (afterMutation) setRefreshError("workspace");
@@ -411,32 +427,6 @@ export function Accounting({
     };
   }, [lines]);
   const balanced = totals.valid && totals.debit === totals.credit && totals.debit !== "0.00";
-  // B3: journals default to the selected financial period (dates of the entries themselves are never changed); explicit From/To win.
-  const journalScope = financialScope ? resolveReportScope(financialScope, years) : null;
-  const journalScopeRange = journalScope?.status === "ready" ? { from: journalScope.periodStart, to: journalScope.periodEnd } : null;
-  const journalScopeBlocked = !!financialScope && journalScope?.status !== "ready" && !journalFilters.from && !journalFilters.to;
-  const journalFrom = journalFilters.from || journalScopeRange?.from || "";
-  const journalTo = journalFilters.to || journalScopeRange?.to || "";
-  // Acceptance fix #4: a reversed effective range (manual, header period, or one of each) is invalid, never an empty result.
-  const journalRangeInvalid = !journalScopeBlocked && !!journalFrom && !!journalTo && journalFrom > journalTo;
-  const visibleJournals = useMemo(() => {
-    if (journalScopeBlocked || journalRangeInvalid) return [];
-    const search = journalFilters.search.trim().toLocaleLowerCase();
-    return journals.filter(
-      (j) =>
-        (!search ||
-          [j.description, j.reference, j.id, j.entry_type].some((value) =>
-            String(value ?? "")
-              .toLocaleLowerCase()
-              .includes(search),
-          )) &&
-        (!journalFilters.status || j.status === journalFilters.status) &&
-        (!journalFilters.entryType ||
-          j.entry_type === journalFilters.entryType) &&
-        (!journalFrom || j.accounting_date >= journalFrom) &&
-        (!journalTo || j.accounting_date <= journalTo),
-    );
-  }, [journals, journalFilters, journalFrom, journalTo, journalScopeBlocked, journalRangeInvalid]);
   const visibleAccounts = useMemo(() => {
     const search = accountSearch.trim().toLocaleLowerCase();
     return accounts.filter(
@@ -484,40 +474,6 @@ export function Accounting({
     setDraft(null);
     setEditError(null);
   };
-  const sourceTypes = useMemo(
-    () => [...new Set(sources.map((source) => source.source_type))].sort(),
-    [sources],
-  );
-  const visibleSources = useMemo(() => {
-    const search = sourceFilters.search.trim().toLocaleLowerCase();
-    return sources.filter(
-      (source) =>
-        (!search ||
-          [
-            source.description,
-            source.reference,
-            source.source_type,
-            sourceTypeLabel(source.source_type, i18n.language.startsWith("ar") ? "ar" : "en"),
-            source.source_id,
-            source.amount,
-          ].some((value) =>
-            String(value ?? "")
-              .toLocaleLowerCase()
-              .includes(search),
-          )) &&
-        (!sourceFilters.type ||
-          !sourceTypes.includes(sourceFilters.type) ||
-          source.source_type === sourceFilters.type) &&
-        (!sourceFilters.from || source.accounting_date >= sourceFilters.from) &&
-        (!sourceFilters.to || source.accounting_date <= sourceFilters.to) &&
-        (!sourceFilters.amountMin ||
-          Number(source.amount) >= Number(sourceFilters.amountMin)) &&
-        (!sourceFilters.amountMax ||
-          Number(source.amount) <= Number(sourceFilters.amountMax)),
-    );
-  }, [sources, sourceFilters, sourceTypes]);
-  const pagedSources = usePagedRows(visibleSources, sourceFilters);
-  const pagedJournals = usePagedRows(visibleJournals, journalFilters);
   const changesInEquityYear = years.find((year) => year.id === changesInEquityYearId) ?? years[0];
   const resolvedScope = financialScope ? resolveReportScope(financialScope, years) : null;
   const globalReports = !!financialScope && !reportOverride;
@@ -1354,14 +1310,14 @@ export function Accounting({
             <div className="ac-tab__head">
               <h2 id="accounting-sources-title">{t("accounting.operationalSources")}</h2>
               <span className="ac-tab__muted" role="status" aria-live="polite">
-                {t("accounting.discovery.sourceCount", { count: visibleSources.length })}
+                {t("accounting.discovery.sourceCount", { count: sourceRegister.total })}
               </span>
             </div>
-            {sources.length === 0 ? (
+            {!sourceRegister.body?.register_total ? (
               <WorkspaceState kind="empty">
                 {t("accounting.discovery.noSources")}
               </WorkspaceState>
-            ) : visibleSources.length === 0 ? (
+            ) : sourceRegister.total === 0 ? (
               <WorkspaceState
                 kind="no-results"
                 action={
@@ -1387,7 +1343,7 @@ export function Accounting({
                     </tr>
                   </thead>
                   <tbody>
-                    {pagedSources.pageRows.map((source) => (
+                    {sourceRegister.body.sources.map((source) => (
                       <tr key={`${source.source_type}-${source.source_id}`}>
                         <td className="ac-tab__num">{source.accounting_date}</td>
                         <td>{sourceTypeLabel(source.source_type, i18n.language.startsWith("ar") ? "ar" : "en")}</td>
@@ -1465,7 +1421,7 @@ export function Accounting({
                   </tbody>
                 </table>
               </div>
-              <ListPager className="ac-approved__pager" current={pagedSources.current} count={pagedSources.count} onPage={pagedSources.setPage} />
+              <ListPager className="ac-approved__pager" current={sourceRegister.current} count={sourceRegister.count} onPage={sourceRegister.setPage} />
               </>
             )}
           </section>
@@ -1611,7 +1567,7 @@ export function Accounting({
                   </p>
                 )}
                 <span className="ac-tab__muted" role="status" aria-live="polite">
-                  {t("accounting.discovery.journalCount", { count: visibleJournals.length })}
+                  {t("accounting.discovery.journalCount", { count: journalCount })}
                 </span>
               </div>
               {journalRangeInvalid ? (
@@ -1632,11 +1588,11 @@ export function Accounting({
                     })}
                   </span>
                 </WorkspaceState>
-              ) : journals.length === 0 ? (
+              ) : !journalRegister.body?.register_total ? (
                 <WorkspaceState kind="empty">
                   {t("accounting.discovery.noJournals")}
                 </WorkspaceState>
-              ) : visibleJournals.length === 0 ? (
+              ) : journalCount === 0 ? (
                 <WorkspaceState
                   kind="no-results"
                   action={
@@ -1659,7 +1615,7 @@ export function Accounting({
                       </tr>
                     </thead>
                     <tbody>
-                      {pagedJournals.pageRows.map((j) => (
+                      {journalRegister.body.journals.map((j) => (
                         <tr key={j.id} className={selected?.id === j.id ? "is-selected" : undefined}>
                           <td className="ac-tab__num">{j.accounting_date}</td>
                           <td className="ac-tab__wide">
@@ -1678,7 +1634,7 @@ export function Accounting({
                     </tbody>
                   </table>
                 </div>
-                <ListPager className="ac-approved__pager" current={pagedJournals.current} count={pagedJournals.count} onPage={pagedJournals.setPage} />
+                <ListPager className="ac-approved__pager" current={journalRegister.current} count={journalRegister.count} onPage={journalRegister.setPage} />
                 </>
               )}
             </section>

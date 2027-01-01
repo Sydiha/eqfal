@@ -1,7 +1,13 @@
 import { Pool, PoolClient } from 'pg';
+import { ListFilters, ListPage, servedPage } from '../../shared/list-page';
 import { CreateDocumentInput, DocumentCounterparty, DocumentDuplicate, DocumentIntakeUpdate, DocumentRecord, DocumentStatus } from './document.types';
 
 type QueryRunner = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
+
+export const DOCUMENT_BUCKETS = ['uploaded', 'needs_review', 'approved', 'issues'] as const;
+export const DOCUMENT_STATUSES = ['uploaded', 'needs_review', 'approved', 'incomplete', 'rejected'] as const;
+export const DOCUMENT_TYPES = ['purchase', 'expense', 'sale', 'other'] as const;
+export type DocumentListFilters = { search: string | null; bucket: string | null; status: string | null; type: string | null; counterparty: string | null; from: string | null; to: string | null; id: string | null };
 
 export class DocumentRepository {
   constructor(private readonly pool: Pool) {}
@@ -36,6 +42,37 @@ export class DocumentRepository {
       [companyId],
     );
     return rows;
+  }
+
+  /** One page of the documents that match the filters, with the counts the screen shows beside the list (whole company, unfiltered). */
+  async findPage(companyId: string, page: ListPage, f: DocumentListFilters) {
+    const where = new ListFilters(companyId)
+      .search(f.search, ['d.original_filename', 'd.reference_number', 'COALESCE(c.name,d.counterparty_name)', 'd.intake_note', 'd.review_note'])
+      .add(f.bucket, (p) => `(CASE WHEN d.status IN ('uploaded','needs_review','approved') THEN d.status ELSE 'issues' END)=${p}`)
+      .add(f.status, (p) => `d.status=${p}`)
+      .add(f.type, (p) => `d.document_type=${p}`)
+      .add(f.counterparty, (p) => `(d.counterparty_id=${p} OR NOT EXISTS (SELECT 1 FROM counterparties x WHERE x.id=${p} AND x.company_id=d.company_id))`)
+      .add(f.from, (p) => `d.document_date>=${p}::date`)
+      .add(f.to, (p) => `d.document_date<=${p}::date`)
+      .add(f.id, (p) => `d.id=${p}`);
+    const from = 'FROM documents d LEFT JOIN counterparties c ON c.id=d.counterparty_id AND c.company_id=d.company_id WHERE d.company_id=$1';
+    const columns = 'd.*, d.document_date::text, c.name AS relational_counterparty_name';
+    const [matched, groups] = await Promise.all([
+      this.pool.query<{ n: number }>(`SELECT COUNT(*)::int n ${from}${where.sql}`, where.values),
+      this.pool.query<{ status: string; document_type: string | null; n: number }>('SELECT status,document_type,COUNT(*)::int n FROM documents WHERE company_id=$1 GROUP BY status,document_type', [companyId]),
+    ]);
+    const { paging, offset } = servedPage(page, matched.rows[0]!.n);
+    const [rows, included] = await Promise.all([
+      this.pool.query<DocumentRecord>(`SELECT ${columns} ${from}${where.sql} ORDER BY d.document_date DESC NULLS LAST,d.created_at DESC,d.id LIMIT ${page.size} OFFSET ${offset}`, where.values),
+      page.include ? this.pool.query<DocumentRecord>(`SELECT ${columns} ${from}${where.sql} AND d.id=$${where.values.length + 1}`, [...where.values, page.include]) : null,
+    ]);
+    const counts = { all: 0, uploaded: 0, needs_review: 0, approved: 0, issues: 0 }, typeCounts: Record<string, number> = { purchase: 0, expense: 0, sale: 0, other: 0 };
+    for (const g of groups.rows) {
+      counts.all += g.n;
+      counts[g.status === 'uploaded' || g.status === 'needs_review' || g.status === 'approved' ? g.status : 'issues'] += g.n;
+      if (g.document_type) typeCounts[g.document_type] = (typeCounts[g.document_type] ?? 0) + g.n;
+    }
+    return { documents: rows.rows, included: included?.rows[0] ?? null, paging, counts, type_counts: typeCounts };
   }
 
   async findCounterpartiesByCompany(companyId: string): Promise<DocumentCounterparty[]> {

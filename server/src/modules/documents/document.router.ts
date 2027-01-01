@@ -13,7 +13,8 @@ import {
 import { allowSameOriginPreview } from '../../shared/security-headers';
 import { requireSameOrigin } from '../auth/origin.middleware';
 import { AuthSessionContext } from '../auth/session.service';
-import { DocumentRepository } from './document.repository';
+import { DOCUMENT_BUCKETS, DOCUMENT_STATUSES, DOCUMENT_TYPES, DocumentRepository } from './document.repository';
+import { listChoice, listDate, listSearch, listUuid, listUuidOrNone, parseListPage } from '../../shared/list-page';
 import { DocumentDeleteBlockedError, DocumentNotFoundError, DocumentReviewConflictError, DocumentService } from './document.service';
 import { DocumentIntakeUpdate, DocumentReviewDecision, DocumentType, isValidDocumentDate, isValidDocumentTotalAmount } from './document.types';
 import { AccountingPeriodClosedError } from '../monthly-close/accounting-period.guard';
@@ -181,6 +182,16 @@ documentRouter.get(
     if (!context) return;
     const repository = repositoryOr503(res);
     if (!repository) return;
+    const page = parseListPage(req.query);
+    if (page) {
+      const filters = {
+        search: listSearch(req.query), bucket: listChoice(req.query, 'bucket', DOCUMENT_BUCKETS), status: listChoice(req.query, 'status', DOCUMENT_STATUSES), type: listChoice(req.query, 'type', DOCUMENT_TYPES),
+        counterparty: listUuidOrNone(req.query, 'counterparty'), from: listDate(req.query, 'from'), to: listDate(req.query, 'to'), id: listUuid(req.query, 'id'),
+      };
+      const [result, parties] = await Promise.all([repository.findPage(context.activeCompanyId, page, filters), repository.findCounterpartiesByCompany(context.activeCompanyId)]);
+      res.status(200).json({ ...result, counterparties: parties });
+      return;
+    }
     const [documents, counterparties] = await Promise.all([
       repository.findByCompany(context.activeCompanyId),
       repository.findCounterpartiesByCompany(context.activeCompanyId),

@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
-import { isUsableSessionSecret } from '../../config/production-config';
+import { isPubliclyExposed, isUsableSessionSecret } from '../../config/production-config';
 import { Pool, PoolClient } from 'pg';
 import config from '../../config';
 import { recordAuthEvent } from './auth-events';
@@ -15,8 +15,8 @@ const RECOVERY_CODES = 10;
 const hashRecovery = (code: string) => crypto.createHash('sha256').update(code.replace(/[\s-]/g, '').toLowerCase()).digest('hex');
 
 export type MfaPolicy = 'optional' | 'privileged';
-/** MFA_REQUIRED=privileged makes the second factor mandatory for System Admins and company/finance managers. To be set before any public address. */
-export function mfaPolicy(env: NodeJS.ProcessEnv = process.env): MfaPolicy { return env['MFA_REQUIRED'] === 'privileged' ? 'privileged' : 'optional'; }
+/** "privileged": the second factor is mandatory for System Admins and company/finance managers. Always so once the app is publicly exposed; MFA_REQUIRED=privileged asks for it earlier. */
+export function mfaPolicy(env: NodeJS.ProcessEnv = process.env): MfaPolicy { return env['MFA_REQUIRED'] === 'privileged' || isPubliclyExposed(env) ? 'privileged' : 'optional'; }
 
 export async function isMfaEnabled(db: Pick<Pool, 'query'> | PoolClient, userId: string): Promise<boolean> {
   const { rows } = await db.query('SELECT 1 FROM user_mfa WHERE user_id=$1 AND enabled_at IS NOT NULL', [userId]);

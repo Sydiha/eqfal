@@ -1,3 +1,4 @@
+import { ListQueryError } from './shared/list-page';
 import express, { Request, Response, NextFunction } from 'express';
 import { compressLargeJson } from './shared/compress-json';
 import { healthRouter } from './modules/health/health.router';
@@ -166,6 +167,10 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   const status = (err as { status?: unknown } | null)?.status;
   if (status === 400 || status === 413) {
     res.status(status).json({ error: status === 413 ? 'Payload too large' : 'Invalid request body', code: status === 413 ? 'PAYLOAD_TOO_LARGE' : 'INVALID_REQUEST_BODY' });
+    return;
+  }
+  if (err instanceof ListQueryError) {
+    res.status(400).json({ error: err.message, code: 'LIST_QUERY_INVALID' });
     return;
   }
   // PostgreSQL 22P02 (invalid_text_representation) / 22007 / 22008: a malformed identifier or date reached a typed column. It is a client error

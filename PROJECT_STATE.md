@@ -1,11 +1,11 @@
 # EQFAL Project State
 
-**Last updated:** 2026-12-31
+**Last updated:** 2027-01-01
 **Repository:** Sydiha/eqfal
 **Branch:** main
 
 ## Current Baseline
-- **Reconciled against main:** `4bd5bf4d7c9a00e2f6c993325af3cf9b83f254c7` (PR #684, squash of reviewed head `c69d9b4`; CI of the PR head green, main CI to be read on GitHub). Sections below that carry an older date are history from that date. Open old PRs #464 and #600 are untouched. GitHub `main` is the source of truth.
+- **Reconciled against main:** `ac515e0ae588bff31993a689c8c1a34c62f153f7` (PR #691). Sections below that carry an older date are history from that date. Open old PRs #464 and #600 are untouched. GitHub `main` is the source of truth.
 - **Wave 02 (B1–B6): DEVELOPMENT-COMPLETE, CONDITIONALLY ACCEPTED by the Owner.** Merged: #633 B1, #634 B2, #635 B3, #636 B4, #638 B5, #639 B6, #637 (CI flake fixes), #640 (acceptance fixes #3 cut-over messages, #4 reversed journal range). Client-only; no server, schema, accounting, or permission change. Not deployed.
 - **Owner manual UAT (stated by Owner, not repository evidence):** reversed journal date-range validation; monthly P&L scope; VAT missing-match; VAT manual selection; VAT quarterly matching; company switch in VAT UI.
 - **Wave 01 (#632):** localization integrity merged. **ADVANCE-PLAN-01:** #626 (PR-A, mig 138), #627, #628, #629 (installments UI) merged.
@@ -16,8 +16,9 @@
 - Package 1 = three PRs, one after the other. **PR-1 = #682: merged, updated on Replit and accepted for the experimental environment (Owner).**
 - **PR-2 = #683, merged 2026-12-31 (migration 151), experimental operation only.** Policies and limits: `docs/FIXED_ASSETS_DISPOSAL_AND_CASH_FLOW.md`.
 - **PR-3 = #684, merged 2026-12-31 (migration 152) after independent review, experimental operation only; Package 1 is complete (PR-1 #682, PR-2 #683, PR-3 #684).** VAT against the ledger and correction entries (G-04), tax period coverage (G-05), payroll and completeness (G-06, G-15), settlement accounts and sub-ledger warning (G-07), self-review of privileged roles (G-17), revalidation after carry-forward. Policies and limits: `docs/VAT_AND_CLOSING_CONTROLS.md`.
-- **Replit stays on PR-1 (deferred by the Owner).** One later update applies 151 and 152; instructions: `docs/REPLIT_PACKAGE_1_UPDATE.md`. After it, VAT-registered companies must map the three VAT accounts, and existing VAT differences block closing until corrected.
-- **Remaining 14 gaps (Owner GO 2026-12-31): four PRs on top of each other, open and NOT merged.** A access and security #686; B payment corrections and advances #687; C purchase lines, reverse-charge and import VAT #688; D large companies, alerts, CI. Merge in that order. Migrations 153–156. Policies: `docs/VAT_AND_CLOSING_CONTROLS.md`, `docs/PURCHASE_LINES_AND_SELF_ASSESSED_VAT.md`.
+- **Replit:** the Owner's update stopped at migration 154 (fixed by #691); whether it was completed is not recorded here. After it, VAT-registered companies must map the three VAT accounts, and existing VAT differences block closing until corrected.
+- **Remaining 14 gaps (Owner GO 2026-12-31): batches A #686, B #687, C #688, D #689 merged 2027-01-01; #691 made migration 154 tolerate a missing index.** Migrations 153–156. Policies: `docs/VAT_AND_CLOSING_CONTROLS.md`, `docs/PURCHASE_LINES_AND_SELF_ASSESSED_VAT.md`, `docs/PAYMENT_CORRECTIONS.md`.
+- **Final remediation batch (Owner GO 2027-01-01), two PRs:** technical (G-20, G-23, G-26) and accounting (G-08, G-22, migration 157). Read their state on GitHub.
 - **Qualified accountant confirmation of every policy is mandatory before real accounting operations.** Still open: G-11 (Production/Staging and a restore drill, paid infrastructure deferred); depreciation of the disposal month; warnings only for VAT timing differences.
 
 ## Phase Status (A–F)
@@ -50,7 +51,7 @@ Verified = Owner-confirmed as recorded in `_schema_migrations`. Historical repor
 | 138 | Employee advance installments (ADVANCE-PLAN-01 PR-A) | Current application status unverified; last historical report says not applied. |
 | 148–149 | Custody payments + reversal (148, #670); custody balance rule on every date (149, #671) | Applied on Replit (Owner, 2026-12-28). |
 | 150–152 | Audit log append-only (150, #679); asset disposal, cost corrections, cash flow exemptions (151, #683); VAT accounts and corrections, month revalidation (152, PR-3) | 150: not recorded here. 151–152: merged on main (#683, #684), NOT applied on Replit (deferred by the Owner); apply together later. |
-| 153–156 | Batches A–D (#686 to #688 and batch D) | In open PRs only; not applied on any shared environment. |
+| 153–156 | Batches A–D (#686–#689, 154 corrected by #691) | Merged on main. Replit: 154 failed before #691; completion not recorded here. |
 | 139–143 | Banking/partners/related parties (139–140), corrections (141), group reporting (142), eliminations/restatements (143) | Applied only on disposable local/CI databases; NOT applied on any shared environment. |
 Other environments (Production/Staging): Unknown for all. Server start applies pending migrations, so applying anywhere needs Owner approval. The historical 059/060 failure on an empty DB no longer occurs: all 146 files apply to an empty PostgreSQL 16 and re-run as a no-op (2026-12-25, `tools/verify/with-temp-postgres.js`).
 
@@ -82,17 +83,15 @@ Merge to main; applying any migration in any environment (incl. 138); Zakat poli
 14. Zakat preview and approval (no calculation).
 
 ## Next Exact Step
-- Owner: one merge approval for batches A–D, then the Replit update (`docs/REPLIT_PACKAGE_1_UPDATE.md`, plus 153–156) when they choose. Older Phase F note:
+- Owner: merge decision on the two PRs of the final remediation batch. Older Phase F note:
 - Owner decides whether to approve applying migrations 104–138 to Replit TEST. After that, run UAT on Replit TEST at one SHA (payroll and bonuses first), together with the PostgreSQL verification and the Wave 02 AR/EN desktop/mobile and Cutover checks. No new features.
 
 ## CI and PostgreSQL coverage (read from `.github/workflows/ci.yml`)
 - CI job `verify` starts a `postgres:16` service, sets `DATABASE_URL` and `REQUIRE_POSTGRES_TESTS=true`, runs typecheck, `migrate-cli.ts`, `npm test` and build. PostgreSQL-dependent tests therefore DO run in CI (older notes saying otherwise are wrong).
-
 ## C4/C5, group and corrections: implemented vs unsupported (after #647, #648, #649)
 - Implemented: post-closing correction cases (C1–C3); group aggregation, evidence-backed eliminations, group statements, group comparatives and approved restatement overlays (company scope only with an approved correction case; group scope on an approved run).
 - Unsupported / needs accountant policy: company-level comparative restatement policy, cumulative-effect entries, FX translation, associates/joint arrangements, goodwill/NCI, unrealized intercompany profit, carry-forward of prior-period adjustments. Group statements stay blocked unless complete and exactly reconciled.
-
-## External auditor access + audit package (2026-12-10, PR open, not merged; base ef2e048, migration 144 NOT applied anywhere)
+## External auditor access + audit package (2026-12-10)
 - Auditor = membership with the restricted External Auditor role (exactly `external_audit.access`) + revocable/expiring per-fiscal-year grant (`external_audit_grants`); manage via `external_audit.grant.manage`. Re-checked on every request; role is immutable via generic access APIs.
 - `/api/external-audit/*`: grants, options, years, package (live assembly of existing TB/GL/statements/readiness/package lifecycle), evidence file download (in-scope only). Access is audit-logged.
 - Review fixes: package read in one REPEATABLE READ snapshot; `meta.package_complete`; bounded paging (`/ledger`, `/documents`); exports embed TB, statements and full ledger via existing builders; later pages carry a content token (409 EXTERNAL_AUDIT_SOURCE_CHANGED if data moved; client disables export); Company Manager holds `external_audit.grant.manage` (mig 144). Downloaded files cannot be revoked.

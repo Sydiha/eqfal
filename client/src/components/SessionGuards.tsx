@@ -89,7 +89,7 @@ function GuardScreen({ intro, children }: { intro: string; children: ReactNode }
   const { logout } = useAuth();
   return <main className="login-shell">
     <div className="login-language"><button onClick={() => void i18n.changeLanguage(i18n.language === 'ar' ? 'en' : 'ar')}>{t('app.switchLanguage')}</button></div>
-    <section className="login-layout" aria-labelledby="mfa-title"><div className="login-card">
+    <section className="login-layout login-layout--guard" aria-labelledby="mfa-title"><div className="login-card">
       <div className="login-card-header"><div className="login-card-mobile-brand"><EqfalBrandLockup subtitle={t('app.subtitle')} /></div><h2 id="mfa-title">{t('accessSecurity.mfaTitle')}</h2><p>{intro}</p></div>
       {children}
       <button className="acc-ghost" onClick={() => void logout()}>{t('accessSecurity.mfaSignOut')}</button>

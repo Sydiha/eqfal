@@ -12,7 +12,7 @@
 ```
 npm ci
 npm run build        # orchestrator + server/dist + client/dist
-NODE_ENV=production DATABASE_URL=... APP_PUBLIC_ORIGINS=https://<النطاق> TRUST_PROXY=<قفزات> npm start
+NODE_ENV=production DATABASE_URL=... APP_PUBLIC_ORIGINS=https://<النطاق> TRUST_PROXY=<قفزات> SESSION_SECRET=<16 حرفاً فأكثر> npm start
 ```
 - الخادم يرفض الإقلاع في الإنتاج إذا لم يجد `client/dist/index.html`. يمكن تغيير المسار بـ `FRONTEND_DIST_DIR` (اختياري).
 - إن اختفى `index.html` أثناء التشغيل: صفحات الواجهة تُرجع `503 {"error":"Frontend build unavailable"}` والـ API يبقى يعمل.

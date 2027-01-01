@@ -1,27 +1,29 @@
 # EQFAL Session Handoff
 
-**Date:** 2026-12-31
-**Session:** EQFAL-REMEDIATION-001, batches A–D (remaining 14 gaps)
+**Date:** 2027-01-01
+**Session:** final remediation batch (G-08, G-20, G-22, G-23, G-26)
 
 ## Current Objective
-One consolidated Owner approval to merge four PRs, in order: A #686, B #687, C #688, D (branch `claude/project-thread-iz7axb-d`). Experimental operation only.
+Two PRs for one Owner merge decision: technical (G-20, G-23, G-26), then accounting (G-08, G-22, migration 157). Experimental operation only.
 
 ## Completed This Session
-- A: company binding of writes, approved roles and mandatory reconciliation, PDF preview, idle timeout, login log, TOTP, dependency patches.
-- B: linked reversal and reposting, credit notes, advances and over-payments, government payments with a document.
-- C: purchase lines with fixed assets, reverse-charge and import VAT, restricted other account of a VAT correction.
-- D: month close with 5,000 records of each kind under 2 seconds, paged lists, compressed answers, follow-up alerts, Node 24 in CI, one database per PostgreSQL test file, clipped VAT filter labels.
+- Merged on the Owner's approval: #686–#689 (batches A–D) and #691 (migration 154 on databases without the old index).
+- G-20: the second factor is optional in private testing and mandatory for privileged accounts once the app is publicly exposed.
+- G-23: documents, bank transactions, obligations, journals and waiting sources are filtered, counted and paged by the server.
+- G-26: jsdom 31, i18next 26, react-i18next 17; `npm audit` reports nothing.
 
 ## Current Decisions
+- The Owner approved six accounting policies for G-08 and G-22 with safeguards (IAS 8 and materiality for payroll; estimate changes apart from prior-period errors; eligible accounts only for a note after a disposal).
 - Qualified accountant confirmation is mandatory before real accounting operations.
-- G-11 (paid infrastructure, restore drill) is deferred and stays a production-readiness requirement.
-- Replit stays on PR-1 until the Owner chooses one update. No deployment, no change to existing data.
+- G-11 (paid infrastructure, restore drill) stays deferred and is a production-readiness requirement.
 - Locked by the Owner: `AccountingApproved.css`, `AccountClassificationPanel.tsx`, `Accounting.tsx`.
 
 ## Open Items
-- Approved Zakat B9 decisions become stale with C (presentation of prior-year VAT corrections) and need a new review.
-- Major upgrades not done: jsdom/parse5 (test tools), i18next.
-- Lists are paged on screen; the server still sends the whole list, except invoices.
+- Approved Zakat B9 decisions made before #688 need a new review.
+- Screens that pick from every record (settlement, balances of a party) still read the whole list when they are opened.
 
 ## Next Exact Step
-Wait for the Owner's merge approval.
+Read the state of the two PRs on GitHub, then wait for the Owner's merge decision.
+
+## Do Not Repeat
+Gap audits, and the work of the merged PRs above.

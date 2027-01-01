@@ -65,7 +65,7 @@ describe('Bank API security boundary',()=>{
     expect((await request(app).post('/api/bank-accounts').send({display_name:'Main',currency_code:'SAR'})).status).toBe(201);
   });
   it('scopes account lists to the server-trusted active company',async()=>{setContext(['bank.view']);mocks.query.mockResolvedValueOnce({rows:[account]});const res=await request(app).get('/api/bank-accounts?company_id=co-b');expect(res.status).toBe(200);expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining('company_id=$1'),['co-a']);});
-  it('scopes transaction lists to the server-trusted active company',async()=>{setContext(['bank.view']);mocks.query.mockResolvedValueOnce({rows:[]});const res=await request(app).get('/api/bank-transactions?company_id=co-b');expect(res.status).toBe(200);expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining('company_id=$1'),['co-a']);});
+  it('scopes transaction lists to the server-trusted active company',async()=>{setContext(['bank.view']);mocks.query.mockResolvedValueOnce({rows:[]});const res=await request(app).get('/api/bank-transactions?company_id=co-b');expect(res.status).toBe(200);expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining('company_id=$1'),['co-a',null]);});
   it('returns linked obligation settlement and journal data in the company-scoped transaction query',async()=>{
     setContext(['bank.view']);
     mocks.query.mockResolvedValueOnce({rows:[{id:'tx-1',reconciliation_status:'unmatched',obligation_settlement:{id:'settlement-1',counterparty:'R9 UAT TEST SUPPLIER',amount:'23.00',journal_status:'posted'}}]});
